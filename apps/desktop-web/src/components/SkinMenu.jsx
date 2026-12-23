@@ -27,7 +27,7 @@ export default function SkinMenu({ cur }) {
       <div className="sh">主题</div>
       {SkinsCore.SKINS.map((s) => (
         <button key={s.k} type="button" data-k={s.k} aria-current={String(s.k === cur)}>
-          <span className="sw" style={{ background: s.bg, borderColor: s.ac }}></span>
+          <span className="sw" style={{ background: s.bg, borderColor: s.ac, '--sw-ac': s.ac }}></span>
           <span className="nm">{s.n}</span><span className="tg">{s.t}</span>
         </button>
       ))}

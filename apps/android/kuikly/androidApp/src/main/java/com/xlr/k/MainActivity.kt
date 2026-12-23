@@ -37,6 +37,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { if (!isFinishing && !isDestroyed) RecallSystemReminder.setEnabled(this, value) }
         }
         syncRecallNotificationSwitch()
+        handleRecallNotificationIntent(intent)
         com.xlr.k.pages.Platform.hourCycle = { detectAndroidHourCycle(applicationContext) }
         com.xlr.k.UpdHost.install(applicationContext)
         /* ★
@@ -185,6 +186,20 @@ class MainActivity : AppCompatActivity() {
         if (::delegator.isInitialized) delegator.onPause()
         /* 切后台立刻把备份落盘（防着起完一卦就被系统杀掉，3 秒的合并窗口还没到） */
         com.xlr.k.BackupHost.flush()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleRecallNotificationIntent(intent)
+    }
+
+    private fun handleRecallNotificationIntent(intent: android.content.Intent?) {
+        if (intent?.getBooleanExtra("xlr_recall_tap", false) == true) {
+            val monthly = intent.getBooleanExtra("xlr_recall_monthly", false)
+            intent.removeExtra("xlr_recall_tap")
+            com.xlr.k.pages.requestRecallReminderFromNotification(monthly)
+        }
     }
 
     internal fun syncRecallNotificationSwitch() {

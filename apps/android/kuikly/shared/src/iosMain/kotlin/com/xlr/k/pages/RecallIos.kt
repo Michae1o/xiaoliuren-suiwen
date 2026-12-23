@@ -70,6 +70,7 @@ internal object IosRecall {
     var composeHomeEligible = false
     private var shownOn: LocalDate? = null
     private var offered: Offer? = null
+    private var pendingNotificationMonthly: Boolean? = null
     private var openPayload: String? = null
     private var observerInstalled = false
 
@@ -89,19 +90,29 @@ internal object IosRecall {
             }
             when (info["action"]?.toString()) {
                 "systemNotificationsState" -> active()?.let { systemNotificationsEnabled = it }
+                "notificationTap" -> {
+                    pendingNotificationMonthly = active() ?: false
+                    shownOn = null
+                    updateOffer(localNow())
+                }
                 "ready" -> {
                     nativeReady = true
                     openPayload?.let(::publish)
-                    if (canOffer()) offered?.let(::publishOffer)
+                    if (canOffer()) {
+                        if (pendingNotificationMonthly != null) updateOffer(localNow())
+                        else offered?.let(::publishOffer)
+                    }
                 }
                 "foreground" -> active()?.let { value ->
                     if (!foreground && value) shownOn = null
                     foreground = value
                     if (!value) hideOffer()
+                    else if (pendingNotificationMonthly != null) updateOffer(localNow())
                 }
                 "visibility" -> active()?.let { blocked ->
                     nativeBlocked = blocked
                     if (blocked) hideOffer()
+                    else if (pendingNotificationMonthly != null) updateOffer(localNow())
                 }
                 "reminderShown" -> matching(key)?.takeIf { canOffer() }?.let(::rememberShown)
                 "dismissReminder" -> matching(key)?.let { rememberShown(it); hideOffer() }
@@ -129,6 +140,15 @@ internal object IosRecall {
 
     fun updateOffer(now: LocalDateTime) {
         if (!canOffer() || Platform.get == null || Platform.put == null) return
+        val fromTap = pendingNotificationMonthly
+        if (fromTap != null) {
+            pendingNotificationMonthly = null
+            val period = RecallReminderPeriod(now.date, fromTap)
+            val next = Offer(period)
+            offered = next
+            publishOffer(next)
+            return
+        }
         offered?.let { current ->
             if (current.period.covers(now)) return
             hideOffer()

@@ -147,3 +147,9 @@ internal fun NativeFollowText(question: String, answer: String, identity: String
     if (answer.isNotEmpty()) paragraphs.put(paragraph(richRuns(answer, 13f, 22.75f, KY_INK)))
     NativeSelectableText(paragraphs, identity, active)
 }
+
+@Composable
+internal fun NativeFollowAnswer(answer: String, identity: String, active: Boolean) {
+    val paragraphs = JSONArray().put(paragraph(richRuns(answer, 13.5f, 23f, KY_INK)))
+    NativeSelectableText(paragraphs, identity, active)
+}

@@ -16,6 +16,9 @@ import com.tencent.kuikly.compose.animation.fadeOut
 import com.tencent.kuikly.compose.animation.slideInVertically
 import com.tencent.kuikly.compose.animation.slideOutVertically
 import com.tencent.kuikly.compose.animation.core.Animatable
+import com.tencent.kuikly.compose.animation.core.animateDpAsState
+import com.tencent.kuikly.compose.animation.core.animateFloatAsState
+import com.tencent.kuikly.compose.animation.core.spring
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.foundation.Canvas
 import com.tencent.kuikly.compose.foundation.background
@@ -150,6 +153,7 @@ private fun RecallOverlayContent() {
     val selected = position.roundToInt().coerceIn(0, 2)
     fun settle(target: Int) {
         val page = target.coerceIn(0, 2)
+        if (page != settledPage) Platform.haptic?.invoke(0)
         val from = if (animating) glide.value else dragPosition
         motion?.cancel()
         dragPosition = from
@@ -186,7 +190,9 @@ private fun RecallOverlayContent() {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    modifier = Modifier.size(44.dp).tapNoIndication { RecallScreen.back() },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .pressSpring(scale = 0.94f, haptic = true) { RecallScreen.back() },
                     contentAlignment = Alignment.Center,
                 ) {
                     Canvas(Modifier.size(20.dp)) {
@@ -277,13 +283,25 @@ private fun RecallOverlayContent() {
             }
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
                 recallFrameNames.forEachIndexed { i, label ->
+                    val barW by animateDpAsState(
+                        targetValue = if (selected == i) 22.dp else 5.dp,
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                    )
                     Column(
-                        modifier = Modifier.weight(1f).height(44.dp).tapNoIndication { settle(i) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .pressSpring(scale = 0.96f, haptic = false) { settle(i) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Box(modifier = Modifier.width(if (selected == i) 22.dp else 5.dp).height(2.dp)
-                            .background(if (selected == i) ink.accent else ink.second.copy(alpha = .45f)))
+                        Box(
+                            modifier = Modifier
+                                .width(barW)
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected == i) ink.accent else ink.second.copy(alpha = .45f))
+                        )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text_(label, fontSize = 11f, lineHeight = 17f,
                             color = paper.copy(alpha = if (selected == i) 1f else .66f))
@@ -296,10 +314,11 @@ private fun RecallOverlayContent() {
 
 @Composable
 private fun RecallChoice(label: String, active: Boolean, ink: RecallInk, action: () -> Unit) {
+    val bgA by animateFloatAsState(if (active) 0.18f else 0f, tween(200, easing = KY_EASE_OUT))
     Box(
         modifier = Modifier.width(54.dp).height(40.dp).clip(RoundedCornerShape(20.dp))
-            .background(if (active) ink.accent.copy(alpha = .16f) else Color.Transparent)
-            .tapNoIndication { action() },
+            .background(ink.accent.copy(alpha = bgA))
+            .pressSpring(scale = 0.96f, haptic = true) { action() },
         contentAlignment = Alignment.Center,
     ) {
         Text_(label, fontSize = 11.5f, lineHeight = 18f, color = if (active) ink.accent else paper.copy(alpha = .70f))

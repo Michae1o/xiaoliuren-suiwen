@@ -28,6 +28,10 @@ struct ContentView: View {
     @ObservedObject private var ask = AskCardModel()
     /* 原生记录抽屉的状态（数据由 Kotlin 推 JSON 过来） */
     @StateObject private var drawer = DrawerModel()
+    /* 原生皮肤菜单浮层（iOS 26 液态玻璃） */
+    @StateObject private var skinMenu = SkinMenuModel()
+    /* 原生全局提示胶囊（非阻塞、iOS 26 液态玻璃） */
+    @StateObject private var toast = ToastModel()
     /// 三页轨道的横向位移**单独**存：逐帧变化只让这层薄壳重算，
     /// 不牵动起卦卡（卡里有 UITextView + 液态玻璃，跟着重算就是掉帧来源）。
     @StateObject private var shift = PageShiftModel()
@@ -80,7 +84,7 @@ struct ContentView: View {
 
     private var recallReminderBlocked: Bool {
         recallScenePhase != .active || !askShown || !ask.ready || ask.moreOpen || kbShift > 0 ||
-            imeAllowed || drawer.open || drawer.prog > 0.001 ||
+            imeAllowed || drawer.open || drawer.prog > 0.001 || skinMenu.open ||
             pickerCenter.show || sheetShown || recallReport != nil
     }
 
@@ -218,6 +222,10 @@ struct ContentView: View {
             }
             /* 原生记录抽屉（iOS）：整块 SwiftUI，数据由 Kotlin 推 JSON */
             NativeDrawer(m: ask, s: drawer)
+            /* 原生皮肤菜单（iOS 26 液态玻璃浮层，贴顶栏右下方展开） */
+            NativeSkinMenuOverlay(m: ask, menu: skinMenu)
+            /* 原生全局提示胶囊（非阻塞、iOS 26 液态玻璃） */
+            NativeToastOverlay(m: ask, toast: toast)
         }
             /* ⚠ 必须忽略**所有**区域（container + keyboard）：
                只写 .container 时 SwiftUI 仍会按键盘把容器压矮（实机实测 874 → 546），
@@ -334,9 +342,15 @@ struct ContentView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) { xlrEndEditing() }
                 }
             }
-            /* 详情开合的那一刻记下键盘位移：卡片底边与长高用同一条曲线，键盘收起不再另起一段 */
+            /* 详情开合的那一刻记下键盘位移：卡片底边与长高用同一条弹簧曲线，键盘收起不再另起一段 */
             .onChange(of: ask.moreOpen) { on in
-                withAnimation(.easeInOut(duration: 0.26)) { kbSnap = on ? kbShift : 0 }
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { kbSnap = on ? kbShift : 0 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("xlrSkinMenu"))) { note in
+                skinMenu.apply(note.userInfo)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("xlrToast"))) { note in
+                toast.show((note.userInfo?["msg"] as? String) ?? "")
             }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("xlrThemeChanged"))) { note in
                 // Kotlin 侧传的是 0/1，桥过来是 NSNumber

@@ -114,19 +114,19 @@ internal object RecDrawer {
                 if (target <= 0.5f) leaveTrash()
                 return@launch
             }
-            val dur = if (target > from) 300 else 240
-            var t = 0
-            while (t <= dur) {
-                if (Session.recDragging) return@launch
-                val k = (t.toFloat() / dur).coerceIn(0f, 1f)
-                val e = if (target > from) 1f - (1f - k) * (1f - k) * (1f - k) else k * k * k
-                Session.recProg = from + (target - from) * e
-                kotlinx.coroutines.delay(16)
-                t += 16
+            val dur = if (target > from) 290 else 230
+            val easing = if (target > from) KY_EASE_OUT else KY_EASE_IN
+            val a = Animatable(from)
+            a.animateTo(target, tween(dur, easing = easing)) {
+                if (!Session.recDragging) {
+                    Session.recProg = value
+                }
             }
-            Session.recProg = target
-            Session.recordsOpen = target > 0.5f
-            if (target <= 0.5f) leaveTrash()
+            if (!Session.recDragging) {
+                Session.recProg = target
+                Session.recordsOpen = target > 0.5f
+                if (target <= 0.5f) leaveTrash()
+            }
         }
     }
 
@@ -159,6 +159,7 @@ internal fun RecordsOverlay() {
     val caseList = rememberLazyListState()
     val ruleList = rememberLazyListState()
     var menuId by remember { mutableStateOf("") }
+    var removingRecId by remember { mutableStateOf("") }
     var menuX by remember { mutableStateOf(0f) }      /* 锚点（根坐标 px） */
     var menuY by remember { mutableStateOf(0f) }
     var menuDots by remember { mutableStateOf(false) } /* true = 从 ⋮ 打开，菜单右沿对齐它 */
@@ -214,9 +215,10 @@ internal fun RecordsOverlay() {
     }
     val detail = if (detailId.isBlank()) null else rows.firstOrNull { it["id"] == detailId }
     val ruleDetail = if (ruleId.isBlank()) null else rules.firstOrNull { it["id"] == ruleId }
+    val inDetail = detail != null || ruleDetail != null
     val canPageByGesture by rememberUpdatedState(
         !trashOpen && !trashMoving && !RecallScreen.open && !CardSelection.active && menuId.isEmpty() &&
-            (pagerSettling || if (settledPage == 0) detail == null else ruleDetail == null),
+            (pagerSettling || !inDetail),
     )
 
     Box(modifier = Modifier.fillMaxSize().onGloballyPositioned {
@@ -232,13 +234,13 @@ internal fun RecordsOverlay() {
         )
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.72f)
+                .fillMaxWidth(0.82f)
                 .fillMaxHeight()
                 .align(Alignment.CenterStart)
                 .onGloballyPositioned { panelW = it.size.width.toFloat() }
                 .graphicsLayer { translationX = -panelW * (1f - Session.recProg) }
-                .clip(RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp))
-                .glassMaterial(RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp), drawer = true)
+                .clip(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp))
+                .glassMaterial(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp), drawer = true)
                 /* ⚠ 面板自己吃掉空白处的点击：否则会**穿透到后面那层**（点了就关抽屉/跳回主界面）。
                    ★ 用 tapSwallow 不用 tapNoIndication：后者按下会把整块压到 0.82（长按=整屏变透明）。 */
                 .tapSwallow { menuId = "" }
@@ -251,35 +253,39 @@ internal fun RecordsOverlay() {
                         alpha = if (trashFrame >= 1f) 0f else 1f
                     },
                 ) {
-                    /* 搜索框 */
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 56.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    if (!inDetail) {
+                        /* 搜索框 */
                         Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp)
-                                .clip(RoundedCornerShape(19.dp))
-                                .glassMaterial(RoundedCornerShape(19.dp), control = true)
-                                .padding(horizontal = 12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            SearchGlyph()
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(modifier = Modifier.weight(1f).height(20.dp)) {
-                                if (q.isEmpty()) {
-                                    Text_(text = "搜索卦例内容…", fontSize = 12f, lineHeight = 18f, color = KY_DIM2)
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .glassMaterial(RoundedCornerShape(22.dp), control = true)
+                                    .padding(horizontal = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SearchGlyph()
+                                Spacer(modifier = Modifier.width(9.dp))
+                                Box(modifier = Modifier.weight(1f).height(22.dp)) {
+                                    if (q.isEmpty()) {
+                                        Text_(text = "搜索卦例内容…", fontSize = 14.5f, lineHeight = 22f, color = KY_DIM2)
+                                    }
+                                    BasicTextField(
+                                        value = q,
+                                        onValueChange = { q = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textStyle = TextStyle(fontSize = 14.5f.sp, lineHeight = 22f.sp, color = KY_INK),
+                                        cursorBrush = SolidColor(KY_INK),
+                                    )
                                 }
-                                BasicTextField(
-                                    value = q,
-                                    onValueChange = { q = it },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textStyle = TextStyle(fontSize = 12f.sp, lineHeight = 18f.sp, color = KY_INK),
-                                    cursorBrush = SolidColor(KY_INK),
-                                )
                             }
                         }
+                    } else {
+                        Spacer(modifier = Modifier.height(48.dp))
                     }
                     val frame = pageFrame
                     val viewport = panelW
@@ -341,12 +347,14 @@ internal fun RecordsOverlay() {
                             }
                         },
                     ) {
-                        RecordPagerTabs(
-                            ruleCount = rules.size,
-                            position = frame,
-                            onTab = { page -> settlePage(page) },
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        if (!inDetail) {
+                            RecordPagerTabs(
+                                ruleCount = rules.size,
+                                position = frame,
+                                onTab = { page -> settlePage(page) },
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
                         Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                             Box(
                                 modifier = Modifier.fillMaxSize().graphicsLayer {
@@ -387,18 +395,32 @@ internal fun RecordsOverlay() {
                                                 item(key = "d-$index-$day") { DayHeader(day) }
                                             }
                                             item(key = "r-" + id.ifBlank { "missing-$index" }) {
-                                                RecRow(
-                                                    r = r,
-                                                    onOpen = { detailId = id },
-                                                    onMenu = { mx, my, dots ->
-                                                        /* 长按记录 / 点 ⋮ 都走这里：重档震动一下 */
-                                                        Platform.haptic?.invoke(2)
-                                                        menuId = id
-                                                        menuX = mx
-                                                        menuY = my
-                                                        menuDots = dots
-                                                    },
+                                                val isRemoving = id.isNotBlank() && removingRecId == id
+                                                val exitP by animateFloatAsState(
+                                                    targetValue = if (isRemoving) 1f else 0f,
+                                                    animationSpec = tween(if (reducedMotion) 0 else 210, easing = KY_EASE_OUT),
                                                 )
+                                                Box(
+                                                    modifier = Modifier.graphicsLayer {
+                                                        alpha = 1f - exitP
+                                                        translationX = -26f * exitP * density
+                                                        scaleX = 1f - 0.04f * exitP
+                                                        scaleY = 1f - 0.04f * exitP
+                                                    }
+                                                ) {
+                                                    RecRow(
+                                                        r = r,
+                                                        onOpen = { detailId = id },
+                                                        onMenu = { mx, my, dots ->
+                                                            /* 长按记录 / 点 ⋮ 都走这里：重档震动一下 */
+                                                            Platform.haptic?.invoke(2)
+                                                            menuId = id
+                                                            menuX = mx
+                                                            menuY = my
+                                                            menuDots = dots
+                                                        },
+                                                    )
+                                                }
                                             }
                                         }
                                         item { Spacer(modifier = Modifier.height(12.dp)) }
@@ -494,63 +516,65 @@ internal fun RecordsOverlay() {
                                 )
                             },
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                            if (!inDetail) {
                                 Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(36.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .glassMaterial(RoundedCornerShape(18.dp), control = true)
-                                        .tapNoIndication {
-                                            menuId = ""
-                                            dismissIme()
-                                            CardSelection.cancel()
-                                            RecDrawer.openTrash()
-                                        }
-                                        .padding(horizontal = 12.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text_(
-                                        text = "回收站 · " + dead.size + " 则",
-                                        fontSize = 11.5f,
-                                        lineHeight = 18f,
-                                        color = KY_DIM2,
-                                    )
-                                    Spacer(modifier = Modifier.weight(1f))
-                                    RecordDrawerGlyph("enter")
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .glassMaterial(RoundedCornerShape(18.dp), control = true)
+                                            .pressSpring(scale = 0.97f, haptic = true) {
+                                                menuId = ""
+                                                dismissIme()
+                                                CardSelection.cancel()
+                                                RecDrawer.openTrash()
+                                            }
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text_(
+                                            text = "回收站 · " + dead.size + " 则",
+                                            fontSize = 11.5f,
+                                            lineHeight = 18f,
+                                            color = KY_DIM2,
+                                        )
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        RecordDrawerGlyph("enter")
+                                    }
                                 }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .tapNoIndication {
-                                        RecDrawer.close(scope)
-                                        dismissIme()
-                                        Session.settingsOpen = true
-                                    },
-                                horizontalArrangement = com.tencent.kuikly.compose.foundation.layout.Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                /* ⛔ 别用 "⚙" 这个字符：iOS 会把它渲染成彩色 emoji（安卓是单色），
-                                   两端看起来就是「图标变成 emoji 了」。改成 Canvas 画的齿轮。 */
-                                GearIcon(color = KY_DIM)
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text_(text = "设置", fontSize = 12.5f, lineHeight = 20f, color = KY_DIM)
-                                /* 缺 Key 的小圆点（早期版本 #setDot：`.dot` 空心、配好了 `.dot.on` 变实心绿）
-                                   —— K 里设置入口在抽屉底部，点就挂在这一行右端 */
-                                Spacer(modifier = Modifier.width(6.dp))
-                                val llmOk = LlmStore.missing(LlmStore.load()).isEmpty()
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (llmOk) KY_OK else Color.Transparent)
-                                        .border(1.dp, if (llmOk) KY_OK else KY_DIM2, CircleShape),
-                                )
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .pressSpring(scale = 0.98f, haptic = true) {
+                                            RecDrawer.close(scope)
+                                            dismissIme()
+                                            Session.settingsOpen = true
+                                        },
+                                    horizontalArrangement = com.tencent.kuikly.compose.foundation.layout.Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    /* ⛔ 别用 "⚙" 这个字符：iOS 会把它渲染成彩色 emoji（安卓是单色），
+                                       两端看起来就是「图标变成 emoji 了」。改成 Canvas 画的齿轮。 */
+                                    GearIcon(color = KY_DIM)
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text_(text = "设置", fontSize = 12.5f, lineHeight = 20f, color = KY_DIM)
+                                    /* 缺 Key 的小圆点（早期版本 #setDot：`.dot` 空心、配好了 `.dot.on` 变实心绿）
+                                       —— K 里设置入口在抽屉底部，点就挂在这一行右端 */
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    val llmOk = LlmStore.missing(LlmStore.load()).isEmpty()
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (llmOk) KY_OK else Color.Transparent)
+                                            .border(1.dp, if (llmOk) KY_OK else KY_DIM2, CircleShape),
+                                    )
+                                }
                             }
                         }
                     }
@@ -603,26 +627,30 @@ internal fun RecordsOverlay() {
                        Kuikly 只在 lambda 里读 state 时**不会**重新应用这一层 ⇒ alpha 停在首帧的
                        中间值（实测菜单区被压到 214/233，看着就是半透）。必须在组合作用域读一次。 */
                     val mpNow = mp
+                    val mScale = 0.93f + 0.07f * mpNow
                     /* 点空白关菜单（这一层同时吃点击）。 */
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .tapSwallow { menuId = "" }
                     )
+                    val popShape = RoundedCornerShape(15.dp)
                     Column(
                         modifier = Modifier
-                            .width(150.dp)
+                            .width(154.dp)
                             .offset(x = with(dens) { mx.toDp() }, y = with(dens) { my.toDp() })
                             /* ★ alpha 必须用**组合作用域**里读出来的 mpNow，
                                不能在 lambda 里直接读 mp（见上面 mpNow 那行注释）。 */
                             .graphicsLayer {
                                 alpha = mpNow
                                 translationY = (1f - mpNow) * (if (flip) -6f else 6f) * dens.density
+                                scaleX = mScale
+                                scaleY = mScale
                             }
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(popShape)
                             
-                            .glassMaterial(RoundedCornerShape(12.dp), popup = true)
-                            .padding(vertical = 4.dp)
+                            .glassMaterial(popShape, popup = true)
+                            .padding(vertical = 5.dp)
                     ) {
                         MenuItem("看这一卦") {
                             menuId = ""; detailId = rec["id"] ?: ""
@@ -646,7 +674,20 @@ internal fun RecordsOverlay() {
                             Session.say(if (d.isEmpty()) "这一卦没出过断辞。" else "断辞已复制。")
                         }
                         MenuItem("删除", danger = true) {
-                            RecStore.del(rec["id"] ?: ""); menuId = ""; ver++
+                            val delId = rec["id"] ?: ""
+                            menuId = ""
+                            if (delId.isEmpty()) return@MenuItem
+                            if (reducedMotion) {
+                                RecStore.del(delId); ver++
+                            } else {
+                                removingRecId = delId
+                                scope.launch {
+                                    kotlinx.coroutines.delay(215)
+                                    RecStore.del(delId)
+                                    removingRecId = ""
+                                    ver++
+                                }
+                            }
                         }
                     }
                 }
@@ -689,6 +730,8 @@ private fun Modifier.recordRowPress(
 @Composable
 private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () -> Unit) {
     val listState = rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var exitingId by remember { mutableStateOf("") }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 49.dp, bottom = 12.dp),
@@ -715,7 +758,22 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
                 dead.asReversed().forEachIndexed { index, record ->
                     val id = record["id"].orEmpty()
                     item(key = "trash-$index-$id") {
-                        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp)) {
+                        val isExiting = id.isNotBlank() && exitingId == id
+                        val exitProgress by animateFloatAsState(
+                            targetValue = if (isExiting) 1f else 0f,
+                            animationSpec = tween(210, easing = KY_EASE_OUT),
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 5.dp)
+                                .graphicsLayer {
+                                    alpha = 1f - exitProgress
+                                    translationX = -26f * exitProgress * density
+                                    scaleX = 1f - 0.04f * exitProgress
+                                    scaleY = 1f - 0.04f * exitProgress
+                                }
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(start = 9.dp, top = 7.dp, bottom = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -731,10 +789,16 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
                                 if (id.isNotBlank()) {
                                     Box(
                                         modifier = Modifier.height(44.dp).recordRowPress(onTap = {
+                                            if (exitingId.isNotEmpty()) return@recordRowPress
                                             RecDrawer.trashMenuId = ""
                                             RecDrawer.trashConfirmId = ""
-                                            RecStore.restore(id)
-                                            onChanged()
+                                            exitingId = id
+                                            scope.launch {
+                                                kotlinx.coroutines.delay(215)
+                                                RecStore.restore(id)
+                                                exitingId = ""
+                                                onChanged()
+                                            }
                                         }).padding(horizontal = 9.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -764,9 +828,15 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
                                         SetBtn("取消", small = true) { RecDrawer.trashConfirmId = "" }
                                         Spacer(modifier = Modifier.width(7.dp))
                                         SetBtn("确认彻底删除", danger = true, small = true) {
+                                            if (exitingId.isNotEmpty()) return@SetBtn
                                             RecDrawer.trashConfirmId = ""
-                                            RecStore.purge(id)
-                                            onChanged()
+                                            exitingId = id
+                                            scope.launch {
+                                                kotlinx.coroutines.delay(215)
+                                                RecStore.purge(id)
+                                                exitingId = ""
+                                                onChanged()
+                                            }
                                         }
                                     }
                                 }
@@ -829,42 +899,45 @@ private fun MenuItem(label: String, danger: Boolean = false, onClick: () -> Unit
     }
 }
 
-/** 每行点击、长按和 ⋮ 保持不变；横向拖动由外层页轨接管。 */
+/** 纯净无框条目：正常态轻盈克制，按压浮现柔和圆角高亮，长按弹出浮层菜单。 */
 @Composable
 private fun RecRow(
     r: Rec,
     onOpen: () -> Unit,
     onMenu: (Float, Float, Boolean) -> Unit,
 ) {
-    val dens = LocalDensity.current
     var qAt by remember { mutableStateOf(Offset.Zero) }
-    var dotAt by remember { mutableStateOf(Offset.Zero) }
+    val fb = r["fb"].orEmpty()
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).height(56.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 1.dp)
+            .height(48.dp)
+            .onGloballyPositioned { qAt = it.localToRoot(Offset.Zero) }
+            .recordRowPress(
+                onTap = onOpen,
+                onLongPress = { off -> onMenu(qAt.x + off.x, qAt.y + off.y, false) },
+            )
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier.weight(1f).height(56.dp)
-                .onGloballyPositioned { qAt = it.localToRoot(Offset.Zero) }
-                .recordRowPress(
-                    onTap = onOpen,
-                    onLongPress = { off -> onMenu(qAt.x + off.x, qAt.y + off.y, false) },
-                )
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Text_(text = recordQuestion(r), fontSize = 13f, lineHeight = 21f, weight = 500, maxLines = 2)
+        Box(modifier = Modifier.weight(1f)) {
+            Text_(
+                text = recordQuestion(r),
+                fontSize = 15.5f,
+                lineHeight = 22f,
+                weight = 400,
+                maxLines = 1,
+            )
         }
-        Box(
-            modifier = Modifier.size(42.dp)
-                .onGloballyPositioned { dotAt = it.localToRoot(Offset.Zero) }
-                .tapNoIndication {
-                    val sizePx = with(dens) { 42.dp.toPx() }
-                    onMenu(dotAt.x + sizePx, dotAt.y + sizePx, true)
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            RecordDrawerGlyph("more")
+        if (fb == "对") {
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(KY_ACCENT.copy(alpha = 0.75f)),
+            )
         }
     }
 }

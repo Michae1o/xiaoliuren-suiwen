@@ -72,10 +72,16 @@ export default function DivinationPane({ c }) {
         <span className="d" id="llmWho">未接模型</span>
         <button className={'doc-copy' + (copyState ? ' ' + copyState : '')} id="btnCopyIco" type="button"
           title="复制这一卦（问题＋卦＋断辞）" aria-label="复制" onClick={onCopy}>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="9" y="9" width="11" height="11" rx="2"></rect>
-            <path d="M5 15V5a2 2 0 0 1 2-2h10"></path>
-          </svg>
+          {copyState === 'ok' ? (
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path className="ico-check" d="M20 6L9 17l-5-5"></path>
+            </svg>
+          ) : (
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+              <path d="M5 15V5a2 2 0 0 1 2-2h10"></path>
+            </svg>
+          )}
         </button>
       </div>
       <div className="recap">

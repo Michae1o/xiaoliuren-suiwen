@@ -395,34 +395,21 @@ private fun mixc(a: Color, b: Color, t: Float): Color = Color(
    一眼能看出这套皮肤「底 / 卡 / 主色」三件，尺寸 18×22，跟设置里那套圆角/描边同一语言。 */
 @Composable
 internal fun SkinSwatch(d: SkinDef, w: com.tencent.kuikly.compose.ui.unit.Dp = 18.dp, h: com.tencent.kuikly.compose.ui.unit.Dp = 22.dp) {
+    val dSize = minOf(w, h)
     Box(
         modifier = Modifier
-            .size(w, h)
-            .clip(RoundedCornerShape(5.dp))
+            .size(dSize)
+            .clip(RoundedCornerShape(999.dp))
             .background(d.bg)
-            .border(Skin.borderW, d.line2, RoundedCornerShape(5.dp))
-            .padding(2.5.dp),
+            .border(0.7.dp, d.line2.copy(alpha = 0.55f), RoundedCornerShape(999.dp)),
+        contentAlignment = com.tencent.kuikly.compose.ui.Alignment.Center,
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            /* 里面那张卡 */
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(d.surface)
-                    .border(0.5.dp, d.line, RoundedCornerShape(2.dp))
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            /* 主按钮那条 */
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(1.5.dp))
-                    .background(d.accent)
-            )
-        }
+        Box(
+            modifier = Modifier
+                .size(dSize * 0.38f)
+                .clip(RoundedCornerShape(999.dp))
+                .background(d.accent)
+        )
     }
 }
 
@@ -494,10 +481,10 @@ internal fun Modifier.glassMaterial(
             .border(Skin.borderW, glassEdge, shape)
     }
     val profile = when (Skin.cur) {
-        "bw" -> GlassLight(0.48f, 0.15f, 0.055f, 0.045f)
-        "hei" -> GlassLight(0.30f, 0.12f, 0.035f, 0.035f)
-        "glass" -> GlassLight(0.68f, 0.24f, 0.055f, 0.07f)
-        else -> GlassLight(0.64f, 0.26f, 0.12f, 0.12f)
+        "bw" -> GlassLight(0.54f, 0.18f, 0.055f, 0.045f)
+        "hei" -> GlassLight(0.34f, 0.14f, 0.04f, 0.035f)
+        "glass" -> GlassLight(0.74f, 0.26f, 0.055f, 0.075f)
+        else -> GlassLight(0.68f, 0.26f, 0.12f, 0.12f)
     }
     // 小控件比阅读卡片稍凝实；深色控件用深底而非白雾。
     val face = when {
@@ -511,9 +498,9 @@ internal fun Modifier.glassMaterial(
         .background(d.accent.copy(alpha = 0.085f * pressed))
         .background(Brush.verticalGradient(
             0f to rim.copy(alpha = (profile.top + 0.18f * pressed).coerceAtMost(1f)),
-            0.012f to rim.copy(alpha = profile.top * 0.12f),
-            0.045f to Color.Transparent,
-            0.94f to Color.Transparent,
+            0.016f to rim.copy(alpha = profile.top * 0.16f),
+            0.06f to Color.Transparent,
+            0.93f to Color.Transparent,
             0.99f to d.ink.copy(alpha = profile.bottom * 0.35f),
             1f to d.ink.copy(alpha = profile.bottom),
         ))

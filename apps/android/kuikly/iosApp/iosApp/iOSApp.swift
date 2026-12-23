@@ -9,6 +9,12 @@ struct iOSApp: App {
         // 对应安卓 MainActivity 里那一段赋值；不接的话共享层会静默降级（能显示，但存不了、连不上模型）。
         PlatformIos.shared.install()
         PlatformIos.shared.setHourCycle { Self.detectHourCycle() }
+        // 若用户开过回观系统提醒，启动第一时间挂上通知点击代理（冷启动点通知也能收到 didReceive）；
+        // 从没开过时完全不碰 UNUserNotificationCenter，保留侧载包冷启动保护。
+        if UserDefaults.standard.bool(forKey: RecallSystemControls.key) ||
+           UserDefaults.standard.bool(forKey: RecallSystemControls.armedKey) {
+            RecallNotificationDelegate.shared.installIfNeeded()
+        }
     }
 
     private static func detectHourCycle() -> String {

@@ -143,6 +143,7 @@ struct NativeRecallView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isTouching = false
+    @Namespace private var recallLensNS
     @State private var lensKey: String
     @State private var motion = RecallPageMotion()
     @State private var seasonClock = RecallSeasonClock()
@@ -173,6 +174,9 @@ struct NativeRecallView: View {
         .onAppear { seasonClock.restart(at: CACurrentMediaTime(), active: scenePhase == .active) }
         .onChange(of: seasonArt) { _ in
             seasonClock.restart(at: CACurrentMediaTime(), active: scenePhase == .active)
+        }
+        .onChange(of: motion.target) { _ in
+            xlrHaptic(.light)
         }
         .onChange(of: scenePhase) { phase in seasonClock.setActive(phase == .active, at: CACurrentMediaTime()) }
         .task(id: deadline) {
@@ -218,7 +222,9 @@ struct NativeRecallView: View {
                         .padding(.horizontal, 24)
                         .padding(.top, 10)
                         .padding(.bottom, 3)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: lensKey)
                     pager(position: position, selected: selected, colors: colors)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: lensKey)
                     footer(selected: selected, colors: colors)
                 }
                 .padding(.bottom, 6)
@@ -231,43 +237,75 @@ struct NativeRecallView: View {
     }
 
     private func header(_ colors: RecallColors) -> some View {
-        HStack(spacing: 5) {
-            Button(action: onClose) {
-                Image(systemName: "arrow.left")
-                    .font(.system(size: 17, weight: .regular))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-            Text("回观")
-                .font(.system(.title3, design: .serif).weight(.medium))
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 6)
-            if report.lenses.count > 1 {
-                HStack(spacing: 0) {
-                    ForEach(report.lenses) { item in
-                        let selected = item.key == lensKey
-                        Button { lensKey = item.key } label: {
-                            Text(item.label)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(selected ? colors.accent : RecallColors.paper.opacity(paperOpacity(0.76)))
-                                .padding(.horizontal, 12)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .background(Capsule().fill(selected ? colors.accent.opacity(0.16) : Color.clear))
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
+        LiquidGlassContainer(spacing: 10) {
+            HStack(spacing: 8) {
+                Button(action: {
+                    xlrHaptic(.light)
+                    onClose()
+                }) {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: 16, weight: .regular))
+                        .frame(width: 38, height: 38)
+                        .liquidGlass(
+                            in: Circle(),
+                            tint: RecallColors.paper.opacity(0.06),
+                            interactive: true,
+                            fallbackFill: RecallColors.paper.opacity(0.08),
+                            strokeColor: RecallColors.paper.opacity(0.16),
+                            strokeWidth: 0.7
+                        )
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                .background(Capsule().fill(RecallColors.paper.opacity(0.055)))
-                .overlay(Capsule().strokeBorder(RecallColors.paper.opacity(0.13), lineWidth: 0.7)
-                    .allowsHitTesting(false))
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
+                Text("回观")
+                    .font(.system(.title3, design: .serif).weight(.medium))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 6)
+                if report.lenses.count > 1 {
+                    HStack(spacing: 2) {
+                        ForEach(report.lenses) { item in
+                            let selected = item.key == lensKey
+                            Button {
+                                guard item.key != lensKey else { return }
+                                xlrHaptic(.light)
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84)) {
+                                    lensKey = item.key
+                                }
+                            } label: {
+                                Text(item.label)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(selected ? colors.accent : RecallColors.paper.opacity(paperOpacity(0.76)))
+                                    .padding(.horizontal, 12)
+                                    .frame(minWidth: 44, minHeight: 36)
+                                    .background {
+                                        if selected {
+                                            Capsule()
+                                                .fill(colors.accent.opacity(0.20))
+                                                .matchedGeometryEffect(id: "recallLensPill", in: recallLensNS)
+                                        }
+                                    }
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                    .padding(3)
+                    .liquidGlass(
+                        in: Capsule(),
+                        tint: RecallColors.paper.opacity(0.05),
+                        interactive: true,
+                        fallbackFill: RecallColors.paper.opacity(0.06),
+                        strokeColor: RecallColors.paper.opacity(0.15),
+                        strokeWidth: 0.7
+                    )
+                }
             }
         }
         .foregroundStyle(RecallColors.paper)
-        .padding(.leading, 9)
+        .padding(.leading, 12)
         .padding(.trailing, 21)
     }
 
@@ -439,12 +477,15 @@ struct NativeRecallView: View {
         HStack(spacing: 0) {
             ForEach(Self.names.indices, id: \.self) { page in
                 Button {
-                    motion.settle(page, now: CACurrentMediaTime(), reduce: reduceMotion)
+                    if page != motion.target {
+                        motion.settle(page, now: CACurrentMediaTime(), reduce: reduceMotion)
+                    }
                 } label: {
                     VStack(spacing: 6) {
                         Capsule()
                             .fill(selected == page ? colors.accent : colors.second.opacity(0.47))
                             .frame(width: selected == page ? 23 : 6, height: 2)
+                            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: selected)
                             .accessibilityHidden(true)
                         Text(Self.names[page]).font(.caption2.weight(.medium))
                             .foregroundStyle(RecallColors.paper.opacity(paperOpacity(selected == page ? 1 : 0.67)))

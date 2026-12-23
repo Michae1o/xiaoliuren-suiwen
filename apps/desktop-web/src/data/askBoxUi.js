@@ -11,7 +11,7 @@
  */
 export var ASK_TIP = '在本卦的基础上接着问';
 
-/** 每次起卦后调一次：清列表、清消息槽、收起、补小字。返回本次的「卦序」。 */
+/** 每次起卦后调一次：清列表、清消息槽、清灵感胶囊、收起、补小字。返回本次的「卦序」。 */
 export function resetAskBox() {
   var box = document.getElementById('askBox');
   var seq = (window.__askSeq = (window.__askSeq | 0) + 1);
@@ -20,6 +20,8 @@ export function resetAskBox() {
   if (list) list.innerHTML = '';
   var note = document.getElementById('askNote');
   if (note) note.textContent = '';
+  var chips = document.getElementById('askChips');
+  if (chips) { chips.innerHTML = ''; chips.classList.add('off'); }
   /* 这一卦还没有模型断辞 ⇒ 「接着问」先收起来（解完 askModel 会把 off 去掉） */
   box.classList.add('off');
   ensureTip(box);
@@ -39,4 +41,19 @@ export function ensureTip(box) {
   return true;
 }
 
-export const AskBoxUi = { resetAskBox: resetAskBox, ensureTip: ensureTip, ASK_TIP: ASK_TIP };
+/** 确保 AI 追问灵感胶囊容器存在于输入行正上方 */
+export function ensureChips(box) {
+  box = box || document.getElementById('askBox');
+  if (!box) return null;
+  var el = document.getElementById('askChips');
+  if (el) return el;
+  el = document.createElement('div');
+  el.id = 'askChips';
+  el.className = 'ask-chips off';
+  var line = box.querySelector('.ask-line');
+  if (line && line.parentNode) line.insertAdjacentElement('beforebegin', el);
+  else box.appendChild(el);
+  return el;
+}
+
+export const AskBoxUi = { resetAskBox: resetAskBox, ensureTip: ensureTip, ensureChips: ensureChips, ASK_TIP: ASK_TIP };

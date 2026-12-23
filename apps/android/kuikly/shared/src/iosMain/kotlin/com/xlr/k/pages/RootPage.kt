@@ -607,10 +607,9 @@ private fun RootScreen() {
             LaunchedEffect(cardNearYi, drawerAway, Session.cardShellOn, CastFx.playing,
                            Session.splashOn, Session.guideOn, Session.settingsOpen,
                            Session.skinMenuOpen) {
-                /* ⛔ evidenceOpen 不算遮罩：断卦依据是**页内展开的一张卡**（JiePage 的 EvidenceCard），
-                   不是整屏浮层。以前把它算进来 ⇒ 点开依据之后顶栏和起卦卡一直不回来
-                   。 */
-                val overlays = Session.guideOn || Session.settingsOpen || Session.skinMenuOpen ||
+                /* 皮肤菜单打开时不隐藏首页起卦卡，方便用户边切皮肤边实时预览卡片与文字效果
+                   （NativeSkinMenuOverlay 自带透明遮罩防误触）。 */
+                val overlays = Session.guideOn || Session.settingsOpen ||
                     drawerAway
                 Platform.askVisible?.invoke(
                     cardNearYi && !overlays && !CastFx.playing &&
@@ -737,7 +736,7 @@ private fun TopBar(step: XlrStep, trackX: Float, wPx: Float) {
                 /* iOS 的选择器是系统 sheet（半屏、上方页面还看得见），顶栏不必躲；
                    安卓自绘弹层是全屏遮罩，顶栏要躲开。 */
                 (!iosOnly() && Session.picker != null) ||
-                Session.settingsOpen || Session.skinMenuOpen ||
+                Session.settingsOpen ||
                 Session.recProg > 0.35f
         }
     }

@@ -78,7 +78,7 @@ struct NativeAskCard: View {
         .padding(.bottom, 8)
         /* 回落时里面的字要跟着收起：内容按卡片圆角裁掉，玻璃壳画在裁切之外。 */
         .clipShape(RoundedRectangle(cornerRadius: m.rCard, style: .continuous))
-        .animation(.easeInOut(duration: 0.26), value: m.moreOpen)
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: m.moreOpen)
         .background(cardGlass)
         /* 把卡片的屏幕矩形报给 Kotlin：开屏那颗球要落在它上面（以前是 Kuikly 自己量，
            卡改成原生之后没人报了 ⇒ 小球没有落点，整段动画错乱）。 */
@@ -98,7 +98,7 @@ struct NativeAskCard: View {
             })
             .frame(height: m.moreOpen ? detailH : 0, alignment: .top)
             .clipped()
-            .animation(.easeInOut(duration: 0.26), value: m.moreOpen)
+            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: m.moreOpen)
             .onPreferenceChange(DetailHKey.self) { h in if h > 1 { detailH = h } }
     }
 
@@ -109,11 +109,11 @@ struct NativeAskCard: View {
         let shape = RoundedRectangle(cornerRadius: m.rCard, style: .continuous)
         let rim = m.dark ? m.ink : Color.white
         if #available(iOS 26.0, *) {
-            /* 系统液态玻璃：真折射 + 真透明。
-               ⛔ 不再「翻页时换成毛玻璃」——那套降级会让卡面颜色在手指一动就跳一下
-               。
-               逐帧重建已经在 ContentView 那边消掉了，这里保持一种材质。 */
-            Color.clear.glassEffect(.regular, in: shape)
+            /* 系统液态玻璃：真折射 + 极轻皮肤 tint，保持各皮肤文字对比度且不发灰。 */
+            LiquidGlassSurface(
+                shape: shape,
+                tint: m.surface.opacity(m.dark ? 0.14 : 0.10)
+            )
         } else {
             ZStack {
             shape.fill(m.face)
@@ -183,14 +183,16 @@ struct NativeAskCard: View {
     // MARK: - 取数方式（轨道 + 可拖的药丸）+ 两个圆按钮
 
     private var mainRow: some View {
-        HStack(spacing: 0) {
-            modeTrack
-            Spacer(minLength: 0)
-            detailButton
-            Spacer().frame(width: 8)
-            goButton
+        LiquidGlassContainer(spacing: 8) {
+            HStack(spacing: 0) {
+                modeTrack
+                Spacer(minLength: 0)
+                detailButton
+                Spacer().frame(width: 8)
+                goButton
+            }
+            .frame(height: 36)
         }
-        .frame(height: 36)
     }
 
     /* 轨道：36 高 = 2 + 32 + 2（和两个圆钮同径、同中线）；**宽度只包住三格**，
@@ -212,6 +214,7 @@ struct NativeAskCard: View {
                     })
                     .contentShape(Rectangle())
                     .onTapGesture {
+                        xlrHaptic(.light)
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                             m.mode = i
                         }
@@ -221,16 +224,14 @@ struct NativeAskCard: View {
         }
         .padding(2)
         /* 药丸画在 **background** 里、且在玻璃**之前**应用：
-           background 越晚应用越靠底 ⇒ 先铺药丸、再铺玻璃，药丸才压在玻璃上、文字压在药丸上。
-           （之前塞 overlay ⇒ 不透明的玻璃把「月日时」整个盖住；塞 ZStack ⇒ GeometryReader 撑满，
-             轨道一路长到 + 按钮。两张截图点名。） */
+           iOS 26+ 外层轨道已是液态玻璃，内部药丸改用纯净半透高亮胶囊，避免「玻璃套玻璃」双重折射发浑。 */
         .background(alignment: .topLeading) {
             GeometryReader { _ in
                 let r = dragRect ?? cellFrames[displayMode] ?? .zero
                 Capsule()
-                    .fill(m.pill.opacity(0.5))
+                    .fill(m.pill.opacity(m.dark ? 0.62 : 0.78))
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(m.dark ? 0.14 : 0.08), lineWidth: 0.6))
                     .frame(width: max(0, r.width), height: 32)
-                    .modifier(GlassCapsule(fallback: m.pill))
                     .offset(x: r.minX, y: 2)
                     .scaleEffect(x: 1, y: dragRect == nil ? 1 : 0.9)
             }
@@ -255,7 +256,7 @@ struct NativeAskCard: View {
                     dragRect = CGRect(x: l, y: 0, width: w, height: 32)
                 }
                 .onEnded { g in
-                    defer { withAnimation(.easeOut(duration: 0.18)) { dragRect = nil } }
+                    defer { withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { dragRect = nil } }
                     guard !cellFrames.isEmpty else { return }
                     let probe = (dragRect?.midX) ?? 0
                     var best = m.mode, bestD = CGFloat.greatestFiniteMagnitude
@@ -264,6 +265,7 @@ struct NativeAskCard: View {
                         if dd < bestD { bestD = dd; best = i }
                     }
                     if best != m.mode {
+                        xlrHaptic(.light)
                         m.mode = best
                         m.push("mode", "\(best)")
                     }
@@ -272,7 +274,7 @@ struct NativeAskCard: View {
     }
 
     private var detailButton: some View {
-        Pressable(action: { m.toggleDetail() }) {
+        Pressable(action: { m.toggleDetail() }, nativeGlassInteractive: true) {
             PlusGlyph(color: m.ink, open: m.moreOpen)
                 .frame(width: 14, height: 14)
                 .frame(width: 36, height: 36)
@@ -282,19 +284,27 @@ struct NativeAskCard: View {
 
     private func castNow() {
         guard !m.q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        xlrHaptic(.medium)
         /* 先把问句同步给 Kotlin，再触发起卦（否则它可能还拿着上一个字） */
         m.push("q", m.q)
         m.push("cast", "1")
     }
 
     private var goButton: some View {
-        Pressable(action: { castNow() }) {
-            ZStack {
-                Circle().fill(m.primary)
-                ArrowGlyph(color: m.onPrimary).frame(width: 19, height: 19)
-            }
-            .frame(width: 36, height: 36)
-            .opacity(m.q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.3 : 1)
+        let ready = !m.q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return Pressable(action: { castNow() }, active: ready, nativeGlassInteractive: true) {
+            ArrowGlyph(color: m.onPrimary)
+                .frame(width: 19, height: 19)
+                .frame(width: 36, height: 36)
+                .liquidGlass(
+                    in: Circle(),
+                    tint: m.primary.opacity(0.92),
+                    interactive: true,
+                    fallbackFill: m.primary,
+                    strokeColor: m.primary.opacity(0.25)
+                )
+                .opacity(ready ? 1 : 0.35)
+                .animation(.easeOut(duration: 0.16), value: ready)
         }
     }
 
@@ -484,20 +494,8 @@ private struct GlassCapsule: ViewModifier {
     var fallback: Color
     var interactive: Bool = false
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            if interactive {
-                /* .interactive()：按下去玻璃自己软一下（系统同款动画） */
-                content.glassEffect(.regular.interactive(), in: Capsule())
-            } else {
-                content.glassEffect(.regular, in: Capsule())
-            }
-        } else {
-            content
-                .background(Capsule().fill(fallback))
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
-        }
+        content.liquidGlass(in: Capsule(), interactive: interactive, fallbackFill: fallback)
     }
 }
 
@@ -505,40 +503,42 @@ private struct GlassCircle: ViewModifier {
     var fallback: Color
     var interactive: Bool = false
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            if interactive {
-                content.glassEffect(.regular.interactive(), in: Circle())
-            } else {
-                content.glassEffect(.regular, in: Circle())
-            }
-        } else {
-            content
-                .background(Circle().fill(fallback))
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
-        }
+        content.liquidGlass(in: Circle(), interactive: interactive, fallbackFill: fallback)
     }
 }
 
-// MARK: - 按压反馈（按下缩一点 + 提亮，松手执行）
+// MARK: - 按压反馈（iOS 26 交互玻璃交由系统原生弹性，低版本与非玻璃控件保留微缩）
 
 private struct Pressable<Content: View>: View {
     var action: () -> Void
     var active: Bool = true
+    var nativeGlassInteractive: Bool = false
     @ViewBuilder var content: () -> Content
     @GestureState private var down = false
 
+    private var applyCustomScale: Bool {
+        if !active { return false }
+        if nativeGlassInteractive {
+            if #available(iOS 26.0, *) { return false }
+        }
+        return true
+    }
+
     var body: some View {
         content()
-            .scaleEffect(down && active ? 0.95 : 1)
-            .brightness(down && active ? 0.06 : 0)
-            .animation(.easeOut(duration: 0.12), value: down)
+            .scaleEffect(down && applyCustomScale ? 0.95 : 1)
+            .brightness(down && applyCustomScale ? 0.05 : 0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.84), value: down)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($down) { _, s, _ in s = true }
-                    .onEnded { _ in action() }
+                    .onEnded { _ in
+                        guard active else { return }
+                        if nativeGlassInteractive { xlrHaptic(.light) }
+                        action()
+                    }
             )
     }
 }

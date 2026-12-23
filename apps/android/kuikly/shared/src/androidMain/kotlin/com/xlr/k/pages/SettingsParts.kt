@@ -165,7 +165,7 @@ internal fun SettingsOverlay() {
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .glassMaterial(RoundedCornerShape(999.dp), control = true)
-                    .tapNoIndication { Session.settingsOpen = false }
+                    .pressSpring(scale = 0.95f, haptic = true) { Session.settingsOpen = false }
                     .padding(horizontal = 13.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -208,7 +208,7 @@ internal fun SettingsOverlay() {
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
-                            .tapNoIndication {
+                            .pressSpring(scale = 0.96f, haptic = !on) {
                                 if (!on) Session.settingsTab = pg.k
                             },
                         contentAlignment = Alignment.Center,
@@ -504,7 +504,15 @@ internal fun SetBtn(
                         pressed = if (press && enabled) 1f else 0f)
                 }
             )
-            .tapPressable(onPress = { p -> press = p && enabled }, onTap = { if (enabled) onClick() })
+            .tapPressable(
+                onPress = { p -> press = p && enabled },
+                onTap = {
+                    if (enabled) {
+                        Platform.haptic?.invoke(if (danger) 1 else 0)
+                        onClick()
+                    }
+                },
+            )
             .padding(horizontal = if (small) 12.dp else 15.dp)
             .graphicsLayer {
                 scaleX = sc

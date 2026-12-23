@@ -23,9 +23,15 @@ import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
 import com.tencent.kuikly.compose.foundation.text.BasicTextField
 import com.tencent.kuikly.compose.foundation.text.KeyboardActions
 import com.tencent.kuikly.compose.foundation.text.KeyboardOptions
+import com.tencent.kuikly.compose.animation.core.Animatable
+import com.tencent.kuikly.compose.animation.core.FastOutSlowInEasing
+import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
+import com.tencent.kuikly.compose.ui.draw.drawBehind
+import com.tencent.kuikly.compose.ui.geometry.Size
+import com.tencent.kuikly.compose.ui.graphics.Brush
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.graphics.SolidColor
 import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
@@ -211,7 +217,7 @@ internal fun FollowAsk(r: Rec, onChange: () -> Unit) {
             .height(40.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(KY_ACCENT)
-            .tapNoIndication { send() },
+            .pressSpring(scale = 0.96f, haptic = true) { send() },
         contentAlignment = Alignment.Center,
     ) {
         if (busy) {
@@ -232,11 +238,61 @@ internal fun FollowAsk(r: Rec, onChange: () -> Unit) {
         }
         Spacer(modifier = Modifier.height(3.dp))
         if (pendingA.isEmpty()) {
-            ThreeDots(KY_DIM2)
+            DetailWaitShimmer(KY_DIM2)
         } else {
             SelectableCardText(textKey = listOf(id, pendingA, Session.recordsOpen)) { Text_(text = pendingA, fontSize = 12f, lineHeight = 20f, color = KY_DIM) }
         }
         Spacer(modifier = Modifier.height(9.dp))
+    }
+}
+
+private val DETAIL_WAIT_PHRASES = listOf(
+    "细参前卦，斟酌断辞",
+    "凝神推演，稍候片刻",
+    "察微观象，正在落笔",
+    "顺势而推，细核脉络",
+)
+
+/* 详情页等待模型回复时的纯文字浮光掠过（与叁页同款） */
+@Composable
+private fun DetailWaitShimmer(color: Color) {
+    var idx by remember { mutableStateOf(kotlin.random.Random.nextInt(DETAIL_WAIT_PHRASES.size)) }
+    val shimmer = remember { Animatable(0f) }
+    val alpha = remember { Animatable(1f) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            shimmer.snapTo(0f)
+            shimmer.animateTo(1f, tween(1850, easing = FastOutSlowInEasing))
+            kotlinx.coroutines.delay(220)
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(2600)
+            alpha.animateTo(0f, tween(180, easing = KY_EASE_IN))
+            idx = (idx + 1) % DETAIL_WAIT_PHRASES.size
+            alpha.animateTo(1f, tween(260, easing = KY_EASE_OUT))
+        }
+    }
+
+    val base = color.copy(alpha = if (Skin.dark) 0.45f else 0.48f)
+    val peak = if (Skin.dark) Color(0xFFFFFFFF) else Color(0xFFD8D2C6)
+    Box(
+        modifier = Modifier
+            .padding(vertical = 3.dp)
+            .graphicsLayer { this.alpha = alpha.value }
+    ) {
+        ShimmerWaveText(
+            text = DETAIL_WAIT_PHRASES[idx],
+            phase = shimmer.value,
+            baseColor = base,
+            peakColor = peak,
+            fontSize = 12.5f,
+            lineHeight = 20f,
+            weight = 400,
+            letterSpacing = 0.5f,
+        )
     }
 }
 

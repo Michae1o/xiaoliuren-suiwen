@@ -36,12 +36,14 @@ struct NativeTopBar: View {
             Color.clear.frame(height: statusBarH)
             ZStack {
                 badge
-                HStack(spacing: 0) {
-                    menuButton
-                    Spacer(minLength: 0)
-                    rightCapsule
+                LiquidGlassContainer(spacing: 12) {
+                    HStack(spacing: 0) {
+                        menuButton
+                        Spacer(minLength: 0)
+                        rightCapsule
+                    }
+                    .padding(.horizontal, sidePad)
                 }
-                .padding(.horizontal, sidePad)
             }
             .frame(height: rowH)
         }
@@ -111,9 +113,12 @@ struct NativeTopBar: View {
             .font(.system(size: 15, weight: .regular))
             .foregroundStyle(.primary.opacity(0.85))
             .frame(width: 40, height: rowH)
-            .modifier(GlassPlate(shape: Capsule()))
+            .liquidGlass(in: Capsule(), interactive: true, strokeWidth: hairline)
             .contentShape(Capsule())
-            .onTapGesture { send("menu") }
+            .onTapGesture {
+                xlrHaptic(.light)
+                send("menu")
+            }
     }
 
     private var rightCapsule: some View {
@@ -122,19 +127,26 @@ struct NativeTopBar: View {
             SkinGlyph(color: .primary.opacity(0.85))
                 .frame(width: 43, height: rowH)
                 .contentShape(Rectangle())
-                .onTapGesture { send("skin") }
+                .onTapGesture {
+                    xlrHaptic(.light)
+                    send("skin")
+                }
             Rectangle()
                 .fill(Color.primary.opacity(0.10))
                 .frame(width: hairline, height: 22)
             Image(systemName: dark ? "sun.max" : "moon")
                 .font(.system(size: 15, weight: .regular))
                 .foregroundStyle(.primary.opacity(0.85))
+                .symbolReplaceTransition()
                 .frame(width: 43, height: rowH)
                 .contentShape(Rectangle())
-                .onTapGesture { send("daynight") }
+                .onTapGesture {
+                    xlrHaptic(.light)
+                    send("daynight")
+                }
         }
         .frame(height: rowH)
-        .modifier(GlassPlate(shape: Capsule()))
+        .liquidGlass(in: Capsule(), interactive: true, strokeWidth: hairline)
     }
 
     // MARK: - 动作回传
@@ -170,23 +182,5 @@ private struct SkinGlyph: View {
             }
         }
         .frame(width: 16, height: 16)
-    }
-}
-
-/// iOS 26+ 用系统液态玻璃；低版本退回系统材质 + 细描边（保证有底）。
-private struct GlassPlate<S: InsettableShape>: ViewModifier {
-    let shape: S
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            /* .interactive()：按下去玻璃自己会「软一下」（系统液态玻璃的同款动画）；
-               ⛔ 无参的 glassEffect() 是静态玻璃，按下去毫无反应 —— 点名「不是同款动画」 */
-            content.glassEffect(.regular.interactive())
-        } else {
-            content
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
-        }
     }
 }

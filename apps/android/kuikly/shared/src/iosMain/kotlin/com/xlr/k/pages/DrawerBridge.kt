@@ -110,8 +110,14 @@ internal fun applyDrawerAct(k: String, v: String) {
         /* 回收站：单条还原 / 彻底删（老接口留着），以及整页那颗「一键还原 / 清理」 */
         "restore" -> RecStore.restore(v)
         "purge" -> RecStore.purge(v)
-        "restoreAll" -> RecStore.loadDeleted().forEach { RecStore.restore(it["id"] ?: "") }
-        "purgeAll" -> RecStore.loadDeleted().forEach { RecStore.purge(it["id"] ?: "") }
+        "restoreAll" -> {
+            RecStore.loadDeleted().forEach { RecStore.restore(it["id"] ?: "") }
+            Session.say("已全部还原")
+        }
+        "purgeAll" -> {
+            RecStore.loadDeleted().forEach { RecStore.purge(it["id"] ?: "") }
+            Session.say("回收站已清空")
+        }
         "ruleDel" -> RecStore.delRule(v)
         "fb" -> {
             val i = v.indexOf('|')

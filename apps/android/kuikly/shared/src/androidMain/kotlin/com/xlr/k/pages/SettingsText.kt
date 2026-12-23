@@ -131,7 +131,7 @@ private fun SkinTile(d: SkinDef) {
                 selected = on
                 onClick { Skin.apply(d.key); true }
             }
-            .tapNoIndication { Skin.apply(d.key) },
+            .pressSpring(scale = 0.96f, haptic = true) { Skin.apply(d.key) },
     ) {
         Box(Modifier.fillMaxWidth().height(59.dp).background(d.bg)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 9.dp)) {

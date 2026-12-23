@@ -212,15 +212,16 @@ internal fun MenuGlyph() {
     }
 }
 
+/* 与 iOS 对齐的同心色珠皮肤图标：外圈映射当前皮肤底色，圆心点缀强调色 */
 @Composable
 internal fun SkinGlyph() {
+    val d = Skin.def
     Canvas(modifier = Modifier.size(16.dp)) {
-        val c = KY_DIM
         val k = size.width / 16f
-        drawCircle(c, radius = 6.2f * k, center = Offset(8f * k, 8f * k), style = Stroke(1.07f * k))
-        drawCircle(c, radius = 1.1f * k, center = Offset(5.1f * k, 7.6f * k))
-        drawCircle(c, radius = 1.1f * k, center = Offset(6.9f * k, 4.9f * k))
-        drawCircle(c, radius = 1.1f * k, center = Offset(10.1f * k, 5.2f * k))
+        val center = Offset(8f * k, 8f * k)
+        drawCircle(d.bg.copy(alpha = 0.92f), radius = 6.2f * k, center = center)
+        drawCircle(d.line2.copy(alpha = if (Skin.dark) 0.72f else 0.58f), radius = 6.2f * k, center = center, style = Stroke(1.05f * k))
+        drawCircle(d.accent, radius = 2.65f * k, center = center)
     }
 }
 

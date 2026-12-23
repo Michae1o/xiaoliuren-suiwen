@@ -598,30 +598,59 @@ private fun TopBar(step: XlrStep) {
         Spacer(modifier = Modifier.height(46.dp))
         Box(modifier = Modifier.fillMaxWidth().height(40.dp)) {
             GlassSurface(
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp).size(40.dp)
-                    .tapNoIndication { dismissIme(); RecDrawer.open(scope) },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 16.dp)
+                    .size(40.dp)
+                    .pressSpring(scale = 0.92f, haptic = true) {
+                        dismissIme()
+                        RecDrawer.open(scope)
+                    },
                 shape = RoundedCornerShape(999.dp),
             ) { MenuGlyph() }
             Box(modifier = Modifier.align(Alignment.Center)) {
                 StepBadge(step = step.ch, label = step.label)
             }
-            Row(modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)) {
-                /* 左：皮肤 —— 单独唤起皮肤菜单浮层（早期版本 .skinmenu；⛔ 不是进设置的外观页） */
-                GlassSurface(
-                    modifier = Modifier.width(43.dp).height(40.dp).tapNoIndication {
-                        dismissIme()
-                        Session.skinMenuOpen = !Session.skinMenuOpen
-                    },
-                    shape = RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp),
-                ) { SkinGlyph() }
-                /* 右：日夜 —— 照早期版本 #btnDN：深色套亮太阳（点了回浅色），浅色套亮月亮（点了进黑夜） */
-                GlassSurface(
-                    modifier = Modifier.width(43.dp).height(40.dp).tapNoIndication {
-                        dismissIme()
-                        Skin.toggleDayNight()
-                    },
-                    shape = RoundedCornerShape(topEnd = 999.dp, bottomEnd = 999.dp),
-                ) { if (Skin.dark) SunGlyph() else MoonGlyph() }
+            /* 右侧合并为一枚完整玻璃胶囊（左：换肤色珠；右：昼夜切换），消除双层竖缝 */
+            GlassSurface(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 16.dp)
+                    .width(86.dp)
+                    .height(40.dp),
+                shape = RoundedCornerShape(999.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .pressSpring(scale = 0.90f, haptic = true) {
+                                dismissIme()
+                                Session.skinMenuOpen = !Session.skinMenuOpen
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { SkinGlyph() }
+                    Box(
+                        modifier = Modifier
+                            .width(0.6.dp)
+                            .height(18.dp)
+                            .background(KY_LINE.copy(alpha = if (Skin.dark) 0.55f else 0.72f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .pressSpring(scale = 0.90f, haptic = true) {
+                                dismissIme()
+                                Skin.toggleDayNight()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { if (Skin.dark) SunGlyph() else MoonGlyph() }
+                }
             }
         }
     }

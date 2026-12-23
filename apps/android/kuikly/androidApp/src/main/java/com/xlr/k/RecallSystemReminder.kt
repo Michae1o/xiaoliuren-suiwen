@@ -97,7 +97,9 @@ internal object RecallSystemReminder {
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "回观", NotificationManager.IMPORTANCE_DEFAULT))
         }
         val open = PendingIntent.getActivity(c, 922, Intent(c, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("xlr_recall_tap", true)
+            .putExtra("xlr_recall_monthly", monthly),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(c, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)

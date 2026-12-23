@@ -16,19 +16,48 @@ struct NativePickerSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button("取消") { c.finish(cancelled: true) }
-                Spacer()
-                Text(c.title).font(.headline)
-                Spacer()
-                Button("完成") { c.finish(cancelled: false) }
-                /* ⛔ 别写 .fontWeight(...)：它要 iOS 16+，本工程 deployment target 是 15（r58 就是被它编译失败的）。
-                   想加粗用 Text 包一层 .bold()。 */
+            LiquidGlassContainer(spacing: 10) {
+                HStack {
+                    Button(action: {
+                        xlrHaptic(.light)
+                        c.finish(cancelled: true)
+                    }) {
+                        Text("取消")
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                            .liquidGlass(in: Capsule(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+                    Text(c.title).font(.headline)
+                    Spacer()
+
+                    Button(action: {
+                        xlrHaptic(.light)
+                        c.finish(cancelled: false)
+                    }) {
+                        Text("完成").bold()
+                            .font(.system(size: 15))
+                            .foregroundColor(.primary)
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                            .liquidGlass(
+                                in: Capsule(),
+                                tint: Color.accentColor.opacity(0.16),
+                                interactive: true
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    /* ⛔ 别写 .fontWeight(...)：它要 iOS 16+，本工程 deployment target 是 15（r58 就是被它编译失败的）。
+                       想加粗用 Text 包一层 .bold()。 */
+                }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider()
+            .padding(.top, 14)
+            .padding(.bottom, 8)
 
             Picker("", selection: $c.index) {
                 ForEach(Array(c.labels.enumerated()), id: \.offset) { i, s in

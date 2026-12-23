@@ -197,3 +197,458 @@ html body #q:focus, html body #bg:focus {
   box-shadow: none !important;
   outline: none !important;
 }
+
+/* ══ 桌面端 UI 控件与微动效收口（不改布局与皮肤资产，仅增强交互精度） ══════════════ */
+:root {
+  --dur-press: 110ms;
+  --dur-ui: 200ms;
+  --dur-stage: 340ms;
+  --ease-spring: cubic-bezier(.34, 1.25, .64, 1);
+}
+
+/* 1. 高频按钮轻压微反馈（保持铜古等皮肤自有材质与色值不动） */
+.btn:not([disabled]),
+.sbtn:not([disabled]),
+.tbtn:not([disabled]),
+.ibt:not([disabled]),
+.doc-copy {
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform, filter;
+  transition-duration: var(--dur-ui);
+  transition-timing-function: var(--m-ease, cubic-bezier(.22, 1, .36, 1));
+}
+
+.btn:not([disabled]):active,
+.sbtn:not([disabled]):active,
+.tbtn:not([disabled]):active,
+.ibt:not([disabled]):active,
+.doc-copy:active {
+  transform: scale(0.97);
+  transition-duration: var(--dur-press);
+}
+
+.cbar .go:not([disabled]):active {
+  transform: scale(0.95);
+  transition-duration: var(--dur-press);
+}
+
+/* 2. 模式分段滑块轻弹性曲线 */
+.seg .spill {
+  transition: transform 280ms var(--ease-spring), left 280ms var(--ease-spring), width 280ms var(--ease-spring), background-color var(--dur-ui) var(--m-ease, ease);
+}
+
+/* 3. 弹层锚点展开（从触发按钮方向自然生长） */
+.skinmenu {
+  transform-origin: top right;
+}
+
+.gpop,
+.dp {
+  transform-origin: top left;
+  animation: xlrPopIn var(--dur-ui) var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+}
+
+/* 4. 判据折叠正文柔和淡入，配合 grid-template-rows 展开 */
+.blkw > *,
+.evi-b > .evi-bi {
+  opacity: 0.72;
+  transition: opacity 220ms var(--m-ease, ease) 40ms;
+}
+.blk.open .blkw > *,
+.evi.open .evi-b > .evi-bi {
+  opacity: 1;
+}
+
+/* 5. 流式断辞光标：平滑呼吸替代生硬阶跃闪烁 */
+@keyframes xlrCursorBreathe {
+  0%, 100% { opacity: 0.92; }
+  50% { opacity: 0.16; }
+}
+.cur {
+  border-radius: 1.5px;
+  animation: xlrCursorBreathe 1.1s ease-in-out infinite;
+}
+
+/* 6. 复制按钮勾选图标描边画入动画 */
+@keyframes xlrCheckDraw {
+  from { stroke-dashoffset: 24; opacity: 0.5; }
+  to { stroke-dashoffset: 0; opacity: 1; }
+}
+.doc-copy.ok .ico-check {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: xlrCheckDraw 240ms var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+}
+
+@keyframes xlrWaitIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes xlrWaitShimmer {
+  0% { background-position: 140% 0; }
+  100% { background-position: -140% 0; }
+}
+@keyframes xlrGoldBurst {
+  0% { opacity: 0; transform: scale(0.92); }
+  30% { opacity: 0.34; }
+  100% { opacity: 0; transform: scale(1.06); }
+}
+.xlr-wait {
+  position: relative;
+  padding: 18px 2px 14px;
+  animation: xlrWaitIn 280ms var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+}
+.xlr-wait-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.xlr-wait-mark {
+  color: var(--accent);
+  font-size: 14px;
+}
+.xlr-wait-text {
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ink) 42%, transparent) 0%,
+    color-mix(in srgb, var(--ink) 42%, transparent) 34%,
+    color-mix(in srgb, var(--ink) 96%, #fff) 48%,
+    #fff 50%,
+    color-mix(in srgb, var(--ink) 96%, #fff) 52%,
+    color-mix(in srgb, var(--ink) 42%, transparent) 66%,
+    color-mix(in srgb, var(--ink) 42%, transparent) 100%
+  );
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: xlrWaitShimmer 1.75s linear infinite;
+}
+html[data-skin="hei"] .xlr-wait-text,
+html[data-skin="mg"] .xlr-wait-text {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ink) 40%, transparent) 0%,
+    color-mix(in srgb, var(--ink) 40%, transparent) 34%,
+    #ffffff 50%,
+    color-mix(in srgb, var(--ink) 40%, transparent) 66%,
+    color-mix(in srgb, var(--ink) 40%, transparent) 100%
+  );
+}
+.xlr-wait.gold .xlr-wait-text {
+  font-weight: 500;
+  background-image: linear-gradient(
+    90deg,
+    rgba(182, 134, 44, 0.50) 0%,
+    rgba(182, 134, 44, 0.50) 34%,
+    #E6BC5A 46%,
+    #FFF8D6 50%,
+    #E6BC5A 54%,
+    rgba(182, 134, 44, 0.50) 66%,
+    rgba(182, 134, 44, 0.50) 100%
+  );
+}
+html[data-skin="hei"] .xlr-wait.gold .xlr-wait-text,
+html[data-skin="mg"] .xlr-wait.gold .xlr-wait-text {
+  background-image: linear-gradient(
+    90deg,
+    rgba(217, 179, 95, 0.48) 0%,
+    rgba(217, 179, 95, 0.48) 34%,
+    #FFF8DC 50%,
+    rgba(217, 179, 95, 0.48) 66%,
+    rgba(217, 179, 95, 0.48) 100%
+  );
+}
+.xlr-wait.gold .cur {
+  background: #C59534;
+}
+.xlr-wait-sub {
+  margin-top: 6px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #B6862C;
+  opacity: 0.82;
+}
+html[data-skin="hei"] .xlr-wait-sub,
+html[data-skin="mg"] .xlr-wait-sub {
+  color: #E8C572;
+}
+.xlr-wait.gold.burst::before {
+  content: "";
+  position: absolute;
+  inset: 8px -6px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 24% 50%, #F5D88A, transparent 72%);
+  pointer-events: none;
+  animation: xlrGoldBurst 820ms var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+}
+
+/* 7. 皮肤菜单双层圆色珠（与手机端一脉相承，悬停轻缩放） */
+.skinmenu .sw {
+  position: relative;
+  width: 15px !important;
+  height: 15px !important;
+  flex: 0 0 15px !important;
+  border-radius: 999px !important;
+  border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--dur-ui) var(--ease-spring);
+}
+.skinmenu .sw::after {
+  content: "";
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 999px;
+  background: var(--sw-ac, var(--accent));
+}
+.skinmenu button:hover .sw {
+  transform: scale(1.12);
+}
+
+/* 8. 追问与复盘等待态：清雅小候语 + 流光扫过 */
+.xlr-wait-mini {
+  display: inline-block;
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  font-size: 12.5px;
+  letter-spacing: 0.05em;
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--dim) 46%, transparent) 0%,
+    color-mix(in srgb, var(--dim) 46%, transparent) 34%,
+    color-mix(in srgb, var(--ink) 92%, #fff) 48%,
+    #fff 50%,
+    color-mix(in srgb, var(--ink) 92%, #fff) 52%,
+    color-mix(in srgb, var(--dim) 46%, transparent) 66%,
+    color-mix(in srgb, var(--dim) 46%, transparent) 100%
+  );
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: xlrWaitShimmer 1.75s linear infinite;
+}
+
+/* 9. 排盘页「看断辞 · 结果 →」柔和上浮渐显 */
+@keyframes xlrRiseIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.vnext {
+  animation: xlrRiseIn 300ms var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+}
+
+/* 10. 桌面专属悬停微光 + 轻压微缩（设置主题卡、记录行、危险操作） */
+#stThemes .theme:hover,
+.case-row:hover {
+  transform: translateY(-1px);
+}
+#stThemes .theme:active,
+.case-row:active,
+.rt-control:active,
+.stab:active {
+  transform: scale(0.98);
+  transition-duration: var(--dur-press);
+}
+.btn.sm.dang,
+.rt-danger,
+[data-act="del"] {
+  transition: color var(--dur-ui) var(--m-ease, ease), border-color var(--dur-ui) var(--m-ease, ease), background-color var(--dur-ui) var(--m-ease, ease), transform var(--dur-press) var(--m-ease, ease);
+}
+
+/* 11. 电脑端回观页：周/月切换与底部指示条平滑弹性呼应 */
+.hg-lens button,
+.hg-foot button {
+  transition: color var(--dur-ui) var(--m-ease, ease), background-color var(--dur-ui) var(--m-ease, ease), transform var(--dur-press) var(--m-ease, ease);
+}
+.hg-lens button:active,
+.hg-foot button:active {
+  transform: scale(0.96);
+}
+.hg-foot i,
+.hg-dot {
+  transition: width 280ms var(--ease-spring), background-color var(--dur-ui) var(--m-ease, ease), opacity var(--dur-ui) var(--m-ease, ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn:not([disabled]):active,
+  .sbtn:not([disabled]):active,
+  .tbtn:not([disabled]):active,
+  .ibt:not([disabled]):active,
+  .doc-copy:active,
+  .cbar .go:not([disabled]):active,
+  .skinmenu button:hover .sw,
+  #stThemes .theme:hover,
+  .case-row:hover,
+  #stThemes .theme:active,
+  .case-row:active,
+  .rt-control:active,
+  .stab:active,
+  .hg-lens button:active,
+  .hg-foot button:active {
+    transform: none;
+  }
+  .gpop,
+  .dp,
+  .cur,
+  .vnext,
+  .doc-copy.ok .ico-check,
+  .xlr-wait,
+  .xlr-wait-text,
+  .xlr-wait-mini,
+  .xlr-wait.gold.burst::before {
+    animation: none !important;
+  }
+  .xlr-wait-text {
+    color: var(--ink);
+    background-image: none;
+  }
+  .xlr-wait-mini {
+    color: var(--dim);
+    background-image: none;
+  }
+  .xlr-wait.gold .xlr-wait-text {
+    color: #B6862C;
+  }
+  .blkw > *,
+  .evi-b > .evi-bi {
+    opacity: 1;
+    transition: none !important;
+  }
+  #right > #askBox:not(.off),
+  .ask-item,
+  .ask-chip {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+/* 12. 叁页「接着问」质感升级（一体胶囊输入栏 + AI 顺势追问胶囊 + 问答层次拉开） */
+#right > #askBox:not(.off) {
+  animation: xlrRiseIn 300ms var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+}
+#right > #askBox .ask-item {
+  border-top: 1px solid color-mix(in srgb, var(--line2) 70%, transparent);
+  padding: 10px 0 6px;
+  animation: xlrRiseIn 260ms var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+}
+#right > #askBox .ask-item:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+#right > #askBox .ask-q {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.55;
+}
+#right > #askBox .ask-q::before {
+  content: "问";
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent, #9c3b28);
+  flex: 0 0 auto;
+}
+#right > #askBox .ask-a {
+  padding: 0 4px;
+  font-size: 13.5px;
+  line-height: 1.8;
+}
+.ask-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+.ask-chips.off {
+  display: none !important;
+}
+.ask-chips-lbl {
+  width: 100%;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--dim2, #999);
+  margin-bottom: 1px;
+}
+.ask-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line2) 85%, transparent);
+  background: color-mix(in srgb, var(--surface, #fff) 55%, transparent);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  animation: xlrRiseIn 260ms var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+  transition: transform var(--dur-press, 140ms) var(--ease-spring, ease),
+              border-color var(--dur-ui, 180ms) ease,
+              background-color var(--dur-ui, 180ms) ease;
+}
+.ask-chip:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line2));
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface, #fff));
+}
+.ask-chip:active {
+  transform: scale(0.97);
+}
+.ask-chip::after {
+  content: "↗";
+  font-size: 11px;
+  color: var(--dim2, #999);
+}
+#right > #askBox .ask-line {
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 2px 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+}
+#right > #askBox .ask-line:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+#right > #askBox .ask-line input {
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 4px 2px !important;
+  height: 40px !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  font-size: 13.5px;
+}
+#right > #askBox .ask-line #btnAskMore {
+  height: 36px;
+  min-width: 76px;
+  border-radius: 999px;
+}
+#right > #askBox .ask-line #btnAskMore.asking {
+  height: 48px;
+  min-width: 48px;
+  border-radius: 50%;
+}
+#right > #askBox .ask-tip {
+  display: none;
+}
+#right > #askBox .ask-note:empty {
+  display: none;
+  min-height: 0;
+  margin-top: 0;
+}
+
+

@@ -92,15 +92,22 @@ final class DrawerModel: ObservableObject {
             ls.append(RuleItem(id: s("id"), at: s("at"), gua: s("gua"), rule: s("rule"), why: s("why"),
                                q: s("q"), from: s("from")))
         }
-        recs = rs
-        rules = ls
         var ds: [DeadItem] = []
         for r in (o["dead"] as? [[String: Any]]) ?? [] {
             func s(_ k: String) -> String { (r[k] as? String) ?? "" }
             ds.append(DeadItem(id: s("id"), q: s("q"), t: s("t")))
         }
-        dead = ds
-        if detailId != "" && !recs.contains(where: { $0.id == detailId }) { detailId = "" }
+        let apply = {
+            self.recs = rs
+            self.rules = ls
+            self.dead = ds
+            if self.detailId != "" && !rs.contains(where: { $0.id == self.detailId }) { self.detailId = "" }
+        }
+        if open {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { apply() }
+        } else {
+            apply()
+        }
     }
 
     func act(_ k: String, _ v: String) {
@@ -118,7 +125,7 @@ struct NativeDrawer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceTabMotion
 
     private var W: CGFloat { UIScreen.main.bounds.width }
-    private var panelW: CGFloat { W * 0.72 }
+    private var panelW: CGFloat { W * 0.82 }
 
     var body: some View {
         /* ⚠ 这里**不读** s.prog：它每帧都在变，一读就等于「开合动画的每一帧都重建整块面板」
@@ -157,34 +164,59 @@ struct NativeDrawer: View {
 
     private var panel: some View {
         ZStack(alignment: .topLeading) {
-            /* 面板材质：
-               iOS 26 走系统液态玻璃（真折射、真透明）；低版本退回实底 + 竖向渐变
-               （低版本没有 glassEffect，只能实底，不然整块透出来没法看）。 */
+            /* 面板材质（iOS 26 走系统液态玻璃，低版本退回实底 + 竖向渐变） */
             if #available(iOS 26.0, *) {
-                Color.clear.glassEffect(.regular, in: RightRoundedRect(radius: 22))
+                Color.clear.glassEffect(.regular, in: RightRoundedRect(radius: 26))
             } else {
-                RightRoundedRect(radius: 22).fill(m.surface)
-                RightRoundedRect(radius: 22)
+                RightRoundedRect(radius: 26).fill(m.surface)
+                RightRoundedRect(radius: 26)
                     .fill(LinearGradient(colors: [m.ink.opacity(0.025), .clear, m.ink.opacity(0.055)],
                                          startPoint: .leading, endPoint: .trailing))
             }
-            RightRoundedRect(radius: 22)
+            /* ⛔ 关键防穿透层：iOS 26 上 Color.clear.glassEffect 的透明区域默认不拦截命中测试，
+               不加这层实心极低透明拦截，点抽屉空白处或按钮边缘会直接穿透到背后的 DrawerBackdrop，
+               触发 close() 直接退回主页！点击面板空白仅收起长按菜单/左滑态，绝不关抽屉。 */
+            Color.black.opacity(0.001)
+                .contentShape(RightRoundedRect(radius: 26))
+                .onTapGesture {
+                    s.menuId = ""
+                    s.swipeId = ""
+                }
+            RightRoundedRect(radius: 26)
                 .stroke(m.edge.opacity(m.dark ? 0.18 : 0.50), lineWidth: 1)
+                .allowsHitTesting(false)
             content
         }
         .frame(width: panelW)
         .frame(maxHeight: .infinity)
-        /* ⛔ 面板上**不再挂任何横滑手势**」）。
-           收回方式只剩：点面板左边的遮罩、点「设置」行、系统返回键。
-           这样记录行的左滑（露删除键）跟抽屉完全解耦，不会互相抢。 */
-        .simultaneousGesture(TapGesture().onEnded { s.menuId = ""; s.swipeId = "" })
     }
+
+    private var inDetail: Bool { s.detail != nil || s.rule != nil }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            /* 记录页 ⇄ 回收站页：整块切换。 */
             ZStack(alignment: .top) {
-                if s.trashPage {
+                if let d = s.detail {
+                    RecDetailView(m: m, s: s, r: d)
+                        .transition(
+                            reduceTabMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .move(edge: .trailing).combined(with: .opacity),
+                                    removal: .move(edge: .trailing).combined(with: .opacity)
+                                )
+                        )
+                } else if let r = s.rule {
+                    RuleDetailView(m: m, s: s, r: r)
+                        .transition(
+                            reduceTabMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .move(edge: .trailing).combined(with: .opacity),
+                                    removal: .move(edge: .trailing).combined(with: .opacity)
+                                )
+                        )
+                } else if s.trashPage {
                     trashPage
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
@@ -193,16 +225,20 @@ struct NativeDrawer: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .animation(.spring(response: 0.34, dampingFraction: 0.88), value: s.trashPage)
+            .animation(reduceTabMotion ? nil : xlrSpringUI, value: s.trashPage)
+            .animation(reduceTabMotion ? nil : xlrSpringUI, value: s.detailId)
+            .animation(reduceTabMotion ? nil : xlrSpringUI, value: s.ruleId)
 
-            /* 底部这条胶囊两个页都在：记录页点它升起回收站，回收站页点它收回去。
-               详情页里不占地方（Kuikly 就是 detail == null 才画）。 */
-            if s.detail == nil { trashPill }
-            Rectangle().fill(m.line).frame(height: 1)
-            settingsRow
+            /* 底部「回收站」胶囊与「设置」入口仅属于列表/回收站层；
+               进入单条卦例或准则详情时全部收起，留出干净完整的阅读与复盘空间。 */
+            if !inDetail {
+                trashPill
+                Rectangle().fill(m.line).frame(height: 1)
+                settingsRow
+            }
         }
         .frame(width: panelW)
-        .clipShape(RightRoundedRect(radius: 22))
+        .clipShape(RightRoundedRect(radius: 26))
     }
 
     /* 记录页（搜索 + 页签 + 列表） */
@@ -210,7 +246,7 @@ struct NativeDrawer: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             tabs
-            Rectangle().fill(m.line).frame(height: 1)
+            Rectangle().fill(m.line.opacity(0.45)).frame(height: 0.5)
             body_list
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -219,24 +255,33 @@ struct NativeDrawer: View {
 
     /* 底部那条胶囊（记录页 / 回收站页都在）：显示条数，点一下升起回收站，再点一下收回去。 */
     private var trashPill: some View {
-        HStack(spacing: 0) {
-            Text("回收站 · \(s.dead.count) 则")
-                .font(.system(size: 11.5))
-                .foregroundColor(m.dim2)
-            Spacer(minLength: 0)
-            Text(s.trashPage ? "˄" : "˅")
-                .font(.system(size: 11))
-                .foregroundColor(m.dim2)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
-        .background(Capsule().fill(m.ctl))
-        .overlay(Capsule().strokeBorder(m.edge.opacity(0.5), lineWidth: 0.6))
-        .contentShape(Capsule())
-        .onTapGesture {
+        Button(action: {
             haptic(.light)
             s.trashPage.toggle()
+        }) {
+            HStack(spacing: 0) {
+                Text("回收站 · \(s.dead.count) 则")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(m.dim2)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(m.dim2)
+                    .rotationEffect(.degrees(s.trashPage ? 180 : 0))
+                    .animation(reduceTabMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: s.trashPage)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .liquidGlass(
+                in: Capsule(),
+                interactive: true,
+                fallbackFill: m.ctl,
+                strokeColor: m.edge.opacity(0.5),
+                strokeWidth: 0.6
+            )
+            .contentShape(Capsule())
         }
+        .buttonStyle(.plain)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
@@ -263,133 +308,184 @@ struct NativeDrawer: View {
 
             if s.dead.isEmpty {
                 Text("回收站是空的。")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 13))
                     .foregroundColor(m.dim2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
+                    .padding(20)
+                    .transition(.opacity)
                 Spacer(minLength: 0)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(s.dead) { d in
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(d.q.isEmpty ? "（没写所问）" : d.q)
-                                        .font(.system(size: 13))
-                                        .foregroundColor(m.ink)
-                                        .lineLimit(2)
-                                    Text(monthDay(d.t) + (d.t.count >= 16 ? "　" + String(d.t.suffix(5)) : ""))
-                                        .font(.system(size: 10))
-                                        .foregroundColor(m.dim2)
+                            VStack(spacing: 0) {
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(d.q.isEmpty ? "（没写所问）" : d.q)
+                                            .font(.system(size: 14))
+                                            .foregroundColor(m.ink)
+                                            .lineLimit(2)
+                                        Text(monthDay(d.t) + (d.t.count >= 16 ? "　" + String(d.t.suffix(5)) : ""))
+                                            .font(.system(size: 11))
+                                            .foregroundColor(m.dim2)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    /* 单条自己决定：还原回卦例本 / 彻底删 */
+                                    LiquidGlassContainer(spacing: 6) {
+                                        HStack(spacing: 6) {
+                                            miniCapsule("还原", danger: false) {
+                                                withAnimation(reduceTabMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
+                                                    s.dead.removeAll { $0.id == d.id }
+                                                }
+                                                s.act("restore", d.id)
+                                            }
+                                            miniCapsule("彻底删", danger: true) {
+                                                withAnimation(reduceTabMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
+                                                    s.dead.removeAll { $0.id == d.id }
+                                                }
+                                                s.act("purge", d.id)
+                                            }
+                                        }
+                                    }
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                /* 单条自己决定：还原回卦例本 / 彻底删 */
-                                miniCapsule("还原", danger: false) { s.act("restore", d.id) }
-                                miniCapsule("彻底删", danger: true) { s.act("purge", d.id) }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                Rectangle().fill(m.line.opacity(0.6)).frame(height: 0.5)
+                                    .padding(.leading, 16)
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            Rectangle().fill(m.line.opacity(0.7)).frame(height: 0.6)
+                            .transition(
+                                reduceTabMotion
+                                    ? .opacity
+                                    : .asymmetric(
+                                        insertion: .opacity,
+                                        removal: .opacity
+                                            .combined(with: .scale(scale: 0.94))
+                                            .combined(with: .move(edge: .leading))
+                                    )
+                            )
                         }
                         Spacer(minLength: 8)
                     }
+                    .animation(reduceTabMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: s.dead)
                 }
             }
 
             /* 一键两颗（禁用的那颗自动降透明度：没东西可还原/清理时不许点） */
-            HStack(spacing: 10) {
-                bigCapsule("一键还原", danger: false, enabled: !s.dead.isEmpty) {
-                    s.act("restoreAll", "")
-                }
-                bigCapsule("清理", danger: true, enabled: !s.dead.isEmpty) {
-                    s.act("purgeAll", "")
+            LiquidGlassContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    bigCapsule("一键还原", danger: false, enabled: !s.dead.isEmpty) {
+                        withAnimation(reduceTabMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+                            s.dead.removeAll()
+                        }
+                        s.act("restoreAll", "")
+                    }
+                    bigCapsule("清理", danger: true, enabled: !s.dead.isEmpty) {
+                        withAnimation(reduceTabMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+                            s.dead.removeAll()
+                        }
+                        s.act("purgeAll", "")
+                    }
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(reduceTabMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: s.dead.isEmpty)
     }
 
     private func bigCapsule(_ t: String, danger: Bool, enabled: Bool,
                             tap: @escaping () -> Void) -> some View {
-        Button(action: { if enabled { haptic(.light); tap() } }) {
+        let dangerRed = Color(.sRGB, red: 0.72, green: 0.20, blue: 0.16)
+        return Button(action: { if enabled { haptic(danger ? .medium : .light); tap() } }) {
             Text(t)
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundColor(enabled ? (danger ? Color(.sRGB, red: 0.72, green: 0.20, blue: 0.16) : m.ink)
-                                         : m.dim2)
+                .foregroundColor(enabled ? (danger ? dangerRed : m.ink) : m.dim2)
                 .frame(maxWidth: .infinity)
                 .frame(height: 38)
-                .background(Capsule().fill(m.ctl))
-                .overlay(Capsule().strokeBorder(m.edge.opacity(0.5), lineWidth: 0.6))
+                .liquidGlass(
+                    in: Capsule(),
+                    tint: danger && enabled ? dangerRed.opacity(0.10) : nil,
+                    interactive: enabled,
+                    fallbackFill: m.ctl,
+                    strokeColor: (danger && enabled ? dangerRed.opacity(0.38) : m.edge.opacity(0.5)),
+                    strokeWidth: 0.6
+                )
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.45)
     }
 
     private func miniCapsule(_ t: String, danger: Bool, tap: @escaping () -> Void) -> some View {
-        Button(action: { haptic(.light); tap() }) {
+        let dangerRed = Color(.sRGB, red: 0.72, green: 0.20, blue: 0.16)
+        return Button(action: { haptic(danger ? .medium : .light); tap() }) {
             Text(t)
                 .font(.system(size: 11))
-                .foregroundColor(danger ? Color(.sRGB, red: 0.72, green: 0.20, blue: 0.16) : m.ink)
+                .foregroundColor(danger ? dangerRed : m.ink)
                 .padding(.horizontal, 10)
                 .frame(height: 26)
-                .background(Capsule().fill(m.ctl))
-                .overlay(Capsule().strokeBorder(m.edge.opacity(0.5), lineWidth: 0.6))
+                .liquidGlass(
+                    in: Capsule(),
+                    tint: danger ? dangerRed.opacity(0.09) : nil,
+                    interactive: true,
+                    fallbackFill: m.ctl,
+                    strokeColor: (danger ? dangerRed.opacity(0.36) : m.edge.opacity(0.5)),
+                    strokeWidth: 0.6
+                )
         }
         .buttonStyle(.plain)
     }
 
     /* 设置入口在抽屉**底部**（Kuikly 那版就是这样：48 高一行，齿轮 + 设置 + 缺 Key 小圆点） */
     private var settingsRow: some View {
-        HStack(spacing: 5) {
-            Spacer(minLength: 0)
-            GearGlyph(color: m.dim).frame(width: 11, height: 11)
-            Text("设置").font(.system(size: 12.5)).foregroundColor(m.dim)
-            if !s.modelReady {
-                Circle().fill(m.accent).frame(width: 5, height: 5)
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 48)
-        .contentShape(Rectangle())
-        .onTapGesture {
+        Button(action: {
             haptic(.light)
             s.open = false
             s.act("close", "")
             s.act("settings", "")
+        }) {
+            HStack(spacing: 5) {
+                Spacer(minLength: 0)
+                GearGlyph(color: m.dim).frame(width: 11, height: 11)
+                Text("设置").font(.system(size: 12.5)).foregroundColor(m.dim)
+                if !s.modelReady {
+                    Circle().fill(m.accent).frame(width: 5, height: 5)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(DrawerPressButtonStyle(ink: m.ink))
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                SearchGlyph(color: m.dim2).frame(width: 14, height: 14)
+        HStack(spacing: 10) {
+            HStack(spacing: 9) {
+                SearchGlyph(color: m.dim2).frame(width: 15, height: 15)
                 ZStack(alignment: .leading) {
                     if s.q.isEmpty {
                         Text("搜索卦例内容…")
-                            .font(.system(size: 13))
+                            .font(.system(size: 15))
                             .foregroundColor(m.dim2)
                     }
                     TextField("", text: Binding(get: { s.q }, set: { s.q = $0 }))
-                        .font(.system(size: 13))
+                        .font(.system(size: 15))
                         .foregroundColor(m.ink)
                         .accentColor(m.ink)
                 }
             }
-            .padding(.horizontal, 13)
+            .padding(.horizontal, 15)
             .frame(height: 44)
             /* 搜索栏也用系统液态玻璃 */
             .background { searchBg }
             .overlay(Capsule().strokeBorder(m.edge.opacity(0.45), lineWidth: 0.6))
         }
-        /* 左右边距收一点：搜索框占宽再大些 */
-        .padding(.leading, 12)
-        .padding(.trailing, 10)
-        .padding(.top, 56)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 16)
+        .padding(.top, 58)
+        .padding(.bottom, 12)
     }
 
     @ViewBuilder
@@ -414,8 +510,8 @@ struct NativeDrawer: View {
                 HStack(spacing: 0) {
                     Color.clear.frame(width: rulesSelected ? half : 0, height: 0)
                     Capsule().fill(m.accent.opacity(m.dark ? 0.23 : 0.15))
-                        .frame(width: max(0, half - 6), height: 38)
-                        .frame(width: half, height: 44)
+                        .frame(width: max(0, half - 6), height: 32)
+                        .frame(width: half, height: 38)
                     Spacer(minLength: 0)
                 }
                 .animation(reduceTabMotion ? nil : .spring(response: 0.28, dampingFraction: 0.88), value: rulesSelected)
@@ -433,10 +529,9 @@ struct NativeDrawer: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        .frame(height: 44)
-        .padding(.leading, 12)
-        .padding(.trailing, 10)
-        .padding(.bottom, 4)
+        .frame(height: 38)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
     }
 
     @ViewBuilder
@@ -449,14 +544,17 @@ struct NativeDrawer: View {
     }
 
     private func tabItem(_ label: String, width: CGFloat, on: Bool, tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
+        Button(action: {
+            if !on { haptic(.light) }
+            tap()
+        }) {
             Text(label)
-                .font(.system(size: 12.5, weight: on ? .medium : .regular))
+                .font(.system(size: 13.5, weight: on ? .medium : .regular))
                 .foregroundColor(on ? m.ink : m.dim2)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .padding(.horizontal, 6)
-                .frame(width: width, height: 44)
+                .frame(width: width, height: 38)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -465,45 +563,46 @@ struct NativeDrawer: View {
 
     @ViewBuilder
     private var body_list: some View {
-        if let d = s.detail {
-            RecDetailView(m: m, s: s, r: d)
-                .id(d.id)
-        } else if s.tab == "rules" {
-            if let rl = s.rule {
-                RuleDetailView(m: m, s: s, r: rl)
-            } else {
-                rulesList
-            }
+        if s.tab == "rules" {
+            rulesList
         } else if s.filtered.isEmpty {
             Text(s.q.isEmpty
                  ? "还没有记录。\n每起一卦都会自动记进这里。事后回来标一下准不准——错的卦才值钱。"
                  : "没有匹配「\(s.q)」的记录。")
-                .font(.system(size: 11.5))
-                .lineSpacing(4)
+                .font(.system(size: 13))
+                .lineSpacing(5)
                 .foregroundColor(m.dim2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
+                .padding(20)
             Spacer(minLength: 0)
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(s.grouped()) { g in
                         Text(dayLabel(g.id))
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundColor(m.dim2)
-                            .padding(.leading, 14)
-                            .padding(.top, 14)
+                            .padding(.leading, 20)
+                            .padding(.top, 18)
                             .padding(.bottom, 6)
                         ForEach(g.rows) { r in
-                            RecRowView(m: m, s: s, r: r)
+                            RecRowView(m: m, s: s, r: r, reduceMotion: reduceTabMotion)
+                                .transition(
+                                    reduceTabMotion
+                                        ? .opacity
+                                        : .asymmetric(
+                                            insertion: .opacity,
+                                            removal: .opacity
+                                                .combined(with: .scale(scale: 0.94))
+                                                .combined(with: .move(edge: .leading))
+                                        )
+                                )
                         }
                     }
-                    Spacer(minLength: 20)
+                    Spacer(minLength: 24)
                 }
+                .animation(reduceTabMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: s.recs)
             }
-            /* 点空白处：菜单收起、左滑露出的删除键也收回去
-               。
-               刚弹出来的 0.35s 内不响应菜单，免得松手就收。 */
             .simultaneousGesture(TapGesture().onEnded {
                 if s.menuId != "" && Date() > s.suppressUntil { s.menuId = "" }
                 if s.swipeId != "" { s.swipeId = "" }
@@ -515,38 +614,34 @@ struct NativeDrawer: View {
         Group {
             if s.rules.isEmpty {
                 Text("还没有准则。\n准则只从【你确认过的复盘】里来——不自动写、不偷偷学。")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 13))
                     .lineSpacing(5)
                     .foregroundColor(m.dim2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
+                    .padding(20)
                 Spacer(minLength: 0)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        /* 列表只出「关键句」（那条准则本身）——依据、来源都收进详情，
-                           照记录条那套。 */
                         ForEach(Array(s.rules.enumerated()), id: \.element.id) { i, r in
-                            /* ⚠ 用 onTapGesture 而不是 Button：Button 套在 LazyVStack 里
-                               会把纵向拖拽也吃掉（抽屉里就滑不动了）。卦例那几行也是这么做的。 */
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(r.rule)
-                                    .font(.system(size: 13.5, weight: .medium))
+                                    .font(.system(size: 15, weight: .regular))
                                     .lineSpacing(4)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
                                     .foregroundColor(m.ink)
                                 Text("第 \(i + 1) 条 · \(r.at)\(r.gua.isEmpty ? "" : " · " + r.gua)")
-                                    .font(.system(size: 10.5))
+                                    .font(.system(size: 11.5))
                                     .foregroundColor(m.dim2)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 11)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 12)
                             .contentShape(Rectangle())
                             .onTapGesture { s.ruleId = r.id }
-                            Rectangle().fill(m.line.opacity(0.7)).frame(height: 1)
-                                .padding(.leading, 14)
+                            Rectangle().fill(m.line.opacity(0.5)).frame(height: 0.5)
+                                .padding(.leading, 20)
                         }
                     }
                 }
@@ -568,273 +663,212 @@ struct NativeDrawer: View {
 
 // MARK: - 一行
 
-private struct RecordSwipe: ViewModifier {
-    let changed: (CGFloat) -> Void
-    let ended: (CGFloat, CGFloat) -> Void
-    let cancelled: () -> Void
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.gesture(HorizontalRecordPan(changed: changed, ended: ended, cancelled: cancelled))
-        } else {
-            content.simultaneousGesture(
-                DragGesture(minimumDistance: 8)
-                    .onChanged { value in
-                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                        changed(value.translation.width)
-                    }
-                    .onEnded { value in
-                        ended(value.translation.width,
-                              value.predictedEndTranslation.width - value.translation.width)
-                    }
-            )
-        }
-    }
-}
-
-@available(iOS 18.0, *)
-private struct HorizontalRecordPan: UIGestureRecognizerRepresentable {
-    let changed: (CGFloat) -> Void
-    let ended: (CGFloat, CGFloat) -> Void
-    let cancelled: () -> Void
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-        Coordinator()
-    }
-
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
-        pan.delegate = context.coordinator
-        return pan
-    }
-
-    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        // Use window coordinates so moving the row never changes the measured translation.
-        let translation = recognizer.translation(in: nil).x
-        switch recognizer.state {
-        case .began, .changed:
-            changed(translation)
-        case .ended:
-            let deceleration = CGFloat(UIScrollView.DecelerationRate.normal.rawValue)
-            let projectedDelta = recognizer.velocity(in: nil).x / 1000 * deceleration / (1 - deceleration)
-            ended(translation, projectedDelta)
-        case .cancelled, .failed:
-            cancelled()
-        default:
-            break
-        }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-            let velocity = pan.velocity(in: nil)
-            return abs(velocity.x) > abs(velocity.y)
-        }
-    }
-}
-
 private struct RecRowView: View {
     @ObservedObject var m: AskCardModel
     @ObservedObject var s: DrawerModel
     let r: DrawerModel.RecItem
+    let reduceMotion: Bool
 
-    /* 本行的横向位移放在**本地**：逐帧拖动只重绘这一行。
-       以前挂在共享 model 上，每帧 publish 一次 → 整个列表重算，所以拖起来一顿一顿的。 */
-    @State private var off: CGFloat = 0
-    @State private var opened = false
-    /* 这次拖动的起点与「已经白吃掉的那 8pt」：起步不跳、来回拖也不累加 */
-    @State private var dragging = false
-    @State private var startOff: CGFloat = 0
-    @State private var firstTx: CGFloat = 0
-    private var dx: CGFloat { off }
-
-    /// 高亮底色（长按浮起那张预览用）：浅色皮肤压一点墨，深色皮肤提一点亮
-    private var hl: Color { m.ink.opacity(m.dark ? 0.16 : 0.075) }
-
-    /* 菜单项：系统 contextMenu / Menu 共用（长按可从条目一直拖到某项再松手） */
-    @ViewBuilder private var menuItems: some View {
-        Button { s.detailId = r.id } label: {
-            Label("看这一卦", systemImage: "doc.text.magnifyingglass")
-        }
-        Button { s.act("fb", "\(r.id)|对") } label: {
-            Label("应验", systemImage: "checkmark.circle")
-        }
-        Button { s.act("fb", "\(r.id)|错"); s.detailId = r.id } label: {
-            Label("没应验", systemImage: "xmark.circle")
-        }
-        Button { s.detailId = r.id } label: {
-            Label("接着问", systemImage: "bubble.left.and.bubble.right")
-        }
-        Button { UIPasteboard.general.string = r.duanci } label: {
-            Label("复制断辞", systemImage: "doc.on.doc")
-        }
-        Divider()
-        Button(role: .destructive) { s.act("del", r.id) } label: {
-            Label("删除", systemImage: "trash")
-        }
+    private var titleText: String {
+        r.q.isEmpty ? "未命名卦例" : r.q
     }
 
     var body: some View {
-        ZStack(alignment: .trailing) {
-            /* 删除键**常驻布局**（不再按 dx 插入/移除）：以前一滑才插进来，SwiftUI 那一帧
-               先按 76 宽重排一次，看着就是「先往右闪一下再往左滑」。
-               位置常驻 + 平时 opacity 0（见下）⇒ 平时一点红都看不见，滑开多少露多少。 */
-            Button {
-                    haptic(.medium)
-                    s.act("del", r.id)
-                    s.swipeId = ""
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.9)) { off = 0; opened = false }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 15, weight: .medium))
-                        Text("删除").font(.system(size: 11.5))
-                    }
-                    .foregroundColor(.white)
-                    /* 拉开时图标「弹」一下：0.86 → 1（只做视觉，不占布局） */
-                    .scaleEffect(min(1.0, max(0.86, -off / 76)))
-                    /* 宽度跟着露出来的量走：拖过头（橡皮筋）时红块一起被拉长，
-                       否则行和红块之间会裂出一条面板色。 */
-                    .frame(width: max(76, -off), height: 58)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color(.sRGB, red: 1.0, green: 0.23, blue: 0.19)))
+        RecRowNativeCell(
+            title: titleText,
+            showDot: r.fb == "对",
+            dark: m.dark,
+            ink: UIColor(m.ink),
+            accent: UIColor(m.accent),
+            onTap: { s.detailId = r.id },
+            onOpen: { s.detailId = r.id },
+            onMarkYes: { s.act("fb", "\(r.id)|对") },
+            onMarkNo: { s.act("fb", "\(r.id)|错"); s.detailId = r.id },
+            onCopy: { UIPasteboard.general.string = r.duanci },
+            onDelete: {
+                haptic(.medium)
+                withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
+                    s.recs.removeAll { $0.id == r.id }
                 }
-                .buttonStyle(.plain)
-                .contentShape(Rectangle())
-                /* 没滑开就点不到它（它常驻，但被行盖着） */
-                .allowsHitTesting(off < -1)
-                /* ⚠ 还要「看不见」：长按时系统把行抬成预览卡，底下这块红就从卡片边上漏出来
-                   。只动 opacity 不动结构 ⇒ 不重排，也不会有「先往右闪一下」。 */
-                .opacity(off < -0.5 ? 1 : 0)
-            HStack(spacing: 8) {
-                Text(monthDay(r.t))
-                    .font(.system(size: 10.5))
-                    .foregroundColor(m.dim2)
-                Text(r.q)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundColor(m.ink)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        if dx < 0 { off = 0; opened = false; s.swipeId = "" } else { s.detailId = r.id }
-                    }
-                Menu { menuItems } label: {
-                    Text("⋮").font(.system(size: 16)).foregroundColor(m.dim2)
-                        .frame(width: 34, height: 34)
-                }
-                .menuStyle(BorderlessButtonMenuStyle())
+                s.act("del", r.id)
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 4)
-            .frame(height: 58)
-            .background(
-                /* 行底恒为面板色（和抽屉底同色）：不能随 dx 切换 ——
-                   切换那一下的观感就是「刚滑就闪一下」。
-                   按住高亮那层已删：系统 contextMenu 大约 0.5s 就把这一行换成预览卡，
-                   原来要等 0.9s 的那道高亮根本亮不出来（预览卡自己带高亮底，见 previewRow），
-                   而它挂的 DragGesture(minimumDistance: 0) 会在手指一碰下就成立，
-                   把 ScrollView 的 pan 按死 ⇒ 整个卦例列表滑不动。 */
-                RoundedRectangle(cornerRadius: 14).fill(m.surface)
-            )
-            .offset(x: dx)
-            .modifier(RecordSwipe(
-                changed: { translation in
-                    if !dragging {
-                        dragging = true
-                        startOff = off
-                        firstTx = translation
-                    }
-                    off = Self.rubber(startOff + translation - firstTx)
-                },
-                ended: { translation, projectedDelta in
-                    guard dragging else { return }
-                    dragging = false
-                    let predicted = startOff + translation + projectedDelta - firstTx
-                    let open = predicted < -76 * (startOff < -30 ? 0.60 : 0.52)
-                    let velocity = max(-1.8, min(1.8, projectedDelta / 900))
-                    if open {
-                        withAnimation(.interpolatingSpring(mass: 0.85, stiffness: 250,
-                                                          damping: 20, initialVelocity: velocity)) {
-                            off = -76
-                            opened = true
-                        }
-                    } else {
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.95)) {
-                            off = 0
-                            opened = false
-                        }
-                    }
-                    if open && s.swipeId != r.id { haptic(.light) }
-                    s.swipeId = open ? r.id : ""
-                },
-                cancelled: {
-                    guard dragging else { return }
-                    dragging = false
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.95)) {
-                        off = opened ? -76 : 0
-                    }
-                }
-            ))
-            /* 别的行被划开：本行自己收回去（不再经过共享 model 的逐帧值） */
-            .onChange(of: s.swipeId) { v in
-                if v != r.id && opened {
-                    /* 别的行被划开 ⇒ 本行按微信那支的「关」曲线收回（不回摆、长尾收干净） */
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.95)) { off = 0; opened = false }
-                }
-            }
-            /* 长按：仍是系统 contextMenu（条目能一直拖到某一项上再松手），
-               但预览换成**我们自己画的、带高亮的这一条** —— 。
-               系统把原行换成它自己的快照，高亮画不进快照 ⇒ 只能自己给预览。 */
-            .modifier(RowMenu(items: menuItems, preview: previewRow))
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-    }
-
-    /// 橡皮筋：拖过 76 之后不是硬停 —— 继续跟手，但越拖越沉（有上限），
-    private static func rubber(_ x: CGFloat) -> CGFloat {
-        let limit: CGFloat = 76
-        if x >= 0 { return 0 }                                  /* 闭合状态不能往右拖 */
-        if x >= -limit { return x }                             /* 正常区间：1:1 */
-        let over = -x - limit
-        return -(limit + over * 0.34 / (1 + over / 70))          /* 超出部分按阻尼折，最多再走 ~28pt */
-    }
-
-    /* 浮起那一张（系统 contextMenu 的预览）：同一条记录 + 高亮底。
-       宽度照抽屉面板：0.72 屏 − 行左右各 10。 */
-    private var previewRow: some View {
-        HStack(spacing: 8) {
-            Text(monthDay(r.t))
-                .font(.system(size: 10.5))
-                .foregroundColor(m.dim2)
-            Text(r.q)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundColor(m.ink)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .frame(width: UIScreen.main.bounds.width * 0.72 - 20, height: 58, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(m.surface))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hl))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: 46)
     }
 }
 
-/// 长按菜单：能带预览就用我们自己的预览（iOS 16+），否则退回系统快照。
-private struct RowMenu<M: View, P: View>: ViewModifier {
-    let items: M
-    let preview: P
+/// 纯原生单行条目（普通态 100% 透明无框；长按浮起瞬间由 UIPreviewParameters 衬上实心纯净胶囊，
+/// 阴影只落胶囊外、绝不透进字后发糊；且 previewProvider 为 nil，原地弹出原生液态玻璃菜单、绝不拖拽）
+private struct RecRowNativeCell: UIViewRepresentable {
+    let title: String
+    let showDot: Bool
+    let dark: Bool
+    let ink: UIColor
+    let accent: UIColor
+    let onTap: () -> Void
+    let onOpen: () -> Void
+    let onMarkYes: () -> Void
+    let onMarkNo: () -> Void
+    let onCopy: () -> Void
+    let onDelete: () -> Void
 
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 16.0, *) {
-            content.contextMenu(menuItems: { items }, preview: { preview })
-        } else {
-            content.contextMenu { items }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> RecRowHostView {
+        let v = RecRowHostView()
+        v.coordinator = context.coordinator
+        v.configure(title: title, showDot: showDot, dark: dark, ink: ink, accent: accent)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        tap.cancelsTouchesInView = false
+        v.addGestureRecognizer(tap)
+        let menu = UIContextMenuInteraction(delegate: context.coordinator)
+        v.addInteraction(menu)
+        return v
+    }
+
+    func updateUIView(_ uiView: RecRowHostView, context: Context) {
+        context.coordinator.parent = self
+        uiView.coordinator = context.coordinator
+        uiView.configure(title: title, showDot: showDot, dark: dark, ink: ink, accent: accent)
+    }
+
+    final class RecRowHostView: UIView {
+        weak var coordinator: Coordinator?
+        private let pressBg = UIView()
+        private let label = UILabel()
+        private let dot = UIView()
+        private var isDark = false
+        private var inkColor: UIColor = .label
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isOpaque = false
+
+            pressBg.backgroundColor = .clear
+            pressBg.layer.cornerRadius = 14
+            if #available(iOS 13.0, *) { pressBg.layer.cornerCurve = .continuous }
+            pressBg.isUserInteractionEnabled = false
+            pressBg.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(pressBg)
+
+            label.font = UIFont.systemFont(ofSize: 16, weight: .regular)
+            label.numberOfLines = 1
+            label.lineBreakMode = .byTruncatingTail
+            label.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(label)
+
+            dot.layer.cornerRadius = 2.5
+            dot.isUserInteractionEnabled = false
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(dot)
+
+            NSLayoutConstraint.activate([
+                pressBg.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+                pressBg.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+                pressBg.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+                pressBg.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+
+                label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+                label.centerYAnchor.constraint(equalTo: centerYAnchor),
+                label.trailingAnchor.constraint(lessThanOrEqualTo: dot.leadingAnchor, constant: -8),
+
+                dot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+                dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+                dot.widthAnchor.constraint(equalToConstant: 5),
+                dot.heightAnchor.constraint(equalToConstant: 5),
+            ])
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        func configure(title: String, showDot: Bool, dark: Bool, ink: UIColor, accent: UIColor) {
+            isDark = dark
+            inkColor = ink
+            label.text = title
+            label.textColor = ink
+            dot.backgroundColor = accent.withAlphaComponent(0.75)
+            dot.isHidden = !showDot
+        }
+
+        func setPressed(_ on: Bool) {
+            let target = on ? inkColor.withAlphaComponent(isDark ? 0.11 : 0.055) : .clear
+            UIView.animate(withDuration: on ? 0.08 : 0.16) {
+                self.pressBg.backgroundColor = target
+            }
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesBegan(touches, with: event)
+            setPressed(true)
+        }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesEnded(touches, with: event)
+            setPressed(false)
+        }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesCancelled(touches, with: event)
+            setPressed(false)
+        }
+    }
+
+    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
+        var parent: RecRowNativeCell
+        init(_ parent: RecRowNativeCell) { self.parent = parent }
+
+        @objc func handleTap() {
+            parent.onTap()
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                    configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+            if let host = interaction.view as? RecRowHostView {
+                host.setPressed(false)
+            }
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                guard let self = self else { return UIMenu() }
+                let open = UIAction(title: "看这一卦", image: UIImage(systemName: "doc.text.magnifyingglass")) { _ in
+                    self.parent.onOpen()
+                }
+                let yes = UIAction(title: "应验", image: UIImage(systemName: "checkmark.circle")) { _ in
+                    self.parent.onMarkYes()
+                }
+                let no = UIAction(title: "没应验", image: UIImage(systemName: "xmark.circle")) { _ in
+                    self.parent.onMarkNo()
+                }
+                let copy = UIAction(title: "复制断辞", image: UIImage(systemName: "doc.on.doc")) { _ in
+                    self.parent.onCopy()
+                }
+                let del = UIAction(title: "删除", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                    self.parent.onDelete()
+                }
+                let delGroup = UIMenu(title: "", options: .displayInline, children: [del])
+                return UIMenu(title: "", children: [open, yes, no, copy, delGroup])
+            }
+        }
+
+        private func makePreview(for interaction: UIContextMenuInteraction) -> UITargetedPreview? {
+            guard let view = interaction.view, view.window != nil else { return nil }
+            let params = UIPreviewParameters()
+            params.backgroundColor = parent.dark
+                ? UIColor(white: 0.20, alpha: 1.0)
+                : UIColor.white
+            let rect = view.bounds.insetBy(dx: 8, dy: 0)
+            params.visiblePath = UIBezierPath(roundedRect: rect, cornerRadius: 20)
+            return UITargetedPreview(view: view, parameters: params)
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                    previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+            makePreview(for: interaction)
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                    previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+            makePreview(for: interaction)
         }
     }
 }
@@ -864,10 +898,16 @@ private struct RecMenu: View {
             item("删除", action: onDelete, danger: true)
         }
         .frame(width: 148)
-        /* 原生菜单的质感：毛玻璃底 + 细描边 + 投影，行高压缩到 36（Kuikly 那版就是这样） */
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .strokeBorder(Color.white.opacity(m.dark ? 0.12 : 0.35), lineWidth: 0.6))
+        /* 原生菜单的质感：iOS 26+ 走液态玻璃，低版本保留毛玻璃 + 细描边 + 投影 */
+        .background {
+            LiquidGlassSurface(
+                shape: RoundedRectangle(cornerRadius: 13, style: .continuous),
+                tint: m.surface.opacity(m.dark ? 0.22 : 0.16),
+                strokeColor: Color.white.opacity(m.dark ? 0.12 : 0.35),
+                strokeWidth: 0.6
+            )
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .shadow(color: .black.opacity(0.22), radius: 16, y: 8)
     }
 
@@ -893,7 +933,18 @@ private struct RecMenu: View {
             .frame(width: 148, height: 36)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DrawerPressButtonStyle(ink: m.ink))
+    }
+}
+
+private struct DrawerPressButtonStyle: ButtonStyle {
+    var ink: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(ink.opacity(configuration.isPressed ? 0.06 : 0))
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -930,16 +981,33 @@ private struct RuleDetailView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Button { s.ruleId = "" } label: {
-                    Text("‹ 返回准则").font(.system(size: 13)).foregroundColor(m.dim)
-                        .frame(height: 30)
+                Button {
+                    haptic(.light)
+                    s.ruleId = ""
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text("返回准则").font(.system(size: 12.5))
+                    }
+                    .foregroundColor(m.ink)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .liquidGlass(
+                        in: Capsule(),
+                        interactive: true,
+                        fallbackFill: m.ctl,
+                        strokeColor: m.edge.opacity(0.5),
+                        strokeWidth: 0.6
+                    )
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Text("准则").font(.system(size: 10.5)).foregroundColor(m.dim2)
+                Text("准则详情").font(.system(size: 11.5)).foregroundColor(m.dim2)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.top, 54)
+            .padding(.bottom, 10)
             Rectangle().fill(m.line).frame(height: 1)
 
             ScrollView {
@@ -1078,16 +1146,33 @@ private struct RecDetailView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Button { s.detailId = "" } label: {
-                    Text("‹ 返回列表").font(.system(size: 13)).foregroundColor(m.dim)
-                        .frame(height: 30)
+                Button {
+                    haptic(.light)
+                    s.detailId = ""
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text("返回列表").font(.system(size: 12.5))
+                    }
+                    .foregroundColor(m.ink)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .liquidGlass(
+                        in: Capsule(),
+                        interactive: true,
+                        fallbackFill: m.ctl,
+                        strokeColor: m.edge.opacity(0.5),
+                        strokeWidth: 0.6
+                    )
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Text("复盘").font(.system(size: 10.5)).foregroundColor(m.dim2)
+                Text("卦例详情").font(.system(size: 11.5)).foregroundColor(m.dim2)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.top, 54)
+            .padding(.bottom, 10)
             Rectangle().fill(m.line).frame(height: 1)
 
             ScrollViewReader { sp in
@@ -1156,17 +1241,19 @@ private struct RecDetailView: View {
                     Text("这一卦的断辞（连追问一起）算不算应验")
                         .font(.system(size: 10.5)).foregroundColor(m.dim2)
                         .padding(.bottom, 8)
-                    HStack(spacing: 8) {
-                        setBtn(r.fb == "对" ? "应验 ✓" : "应验", primary: r.fb == "对") {
-                            s.act("fb", "\(r.id)|对")
-                        }
-                        setBtn(r.fb == "错" ? "没应验 ✓" : "没应验", primary: r.fb == "错") {
-                            s.act("fb", "\(r.id)|错")
-                        }
-                        Spacer()
-                        setBtn("删掉这则", primary: false, danger: true) {
-                            s.act("del", r.id)
-                            s.detailId = ""
+                    LiquidGlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            setBtn(r.fb == "对" ? "应验 ✓" : "应验", primary: r.fb == "对") {
+                                s.act("fb", "\(r.id)|对")
+                            }
+                            setBtn(r.fb == "错" ? "没应验 ✓" : "没应验", primary: r.fb == "错") {
+                                s.act("fb", "\(r.id)|错")
+                            }
+                            Spacer()
+                            setBtn("删掉这则", primary: false, danger: true) {
+                                s.act("del", r.id)
+                                s.detailId = ""
+                            }
                         }
                     }
                     Spacer().frame(height: 12)
@@ -1387,14 +1474,25 @@ private struct RecDetailView: View {
     }
 
     private func setBtn(_ t: String, primary: Bool, danger: Bool = false, tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
+        let dangerRed = Color(.sRGB, red: 0.72, green: 0.20, blue: 0.16)
+        return Button(action: {
+            haptic(danger ? .medium : .light)
+            tap()
+        }) {
             Text(t)
-                .font(.system(size: 13))
-                .foregroundColor(danger ? Color(.sRGB, red: 0.72, green: 0.20, blue: 0.16) : m.ink)
+                .font(.system(size: 13, weight: primary ? .medium : .regular))
+                .foregroundColor(danger ? dangerRed : (primary ? m.accent : m.ink))
                 .padding(.horizontal, 12)
                 .frame(height: 34)
-                .background(Capsule().fill(primary ? m.pill : m.ctl))
-                .overlay(Capsule().strokeBorder(m.edge.opacity(0.5), lineWidth: 0.6))
+                .liquidGlass(
+                    in: Capsule(),
+                    tint: danger ? dangerRed.opacity(0.09) : (primary ? m.accent.opacity(m.dark ? 0.22 : 0.14) : nil),
+                    interactive: true,
+                    fallbackFill: primary ? m.pill : m.ctl,
+                    strokeColor: danger ? dangerRed.opacity(0.36) : (primary ? m.accent.opacity(0.45) : m.edge.opacity(0.5)),
+                    strokeWidth: 0.6
+                )
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -1427,21 +1525,64 @@ private struct DrawerBackdrop: View {
     }
 }
 
-/// 加载态：三点跳动（记录详情与叁页同一套）
+/// 等待态：清雅候语 + ChatGPT 式流光掠过字面（详情页复盘 / 追问共用）
 struct ThreeDots: View {
     var color: Color
-    @State private var on = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sweep: CGFloat = -0.6
+    @State private var idx: Int = Int.random(in: 0..<Self.phrases.count)
+
+    private static let phrases = [
+        "细参前卦，斟酌断辞",
+        "凝神推演，稍候片刻",
+        "察微观象，正在落笔",
+        "顺势而推，细核脉络",
+    ]
+
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<3) { i in
-                Circle().fill(color).frame(width: 5, height: 5)
-                    .opacity(on ? 1 : 0.32)
-                    .scaleEffect(on ? 1.18 : 0.8)
-                    .animation(.easeInOut(duration: 0.42).repeatForever(autoreverses: true)
-                        .delay(Double(i) * 0.14), value: on)
+        let text = Self.phrases[idx % Self.phrases.count]
+        Text(text)
+            .font(.system(size: 12.5, design: .serif))
+            .kerning(0.6)
+            .foregroundColor(reduceMotion ? color : color.opacity(0.42))
+            .overlay(
+                Group {
+                    if !reduceMotion {
+                        GeometryReader { g in
+                            let w = g.size.width
+                            LinearGradient(
+                                colors: [.clear, color, Color.white.opacity(0.95), color, .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: max(36, w * 0.48))
+                            .offset(x: sweep * w)
+                        }
+                        .mask(
+                            Text(text)
+                                .font(.system(size: 12.5, design: .serif))
+                                .kerning(0.6)
+                        )
+                        .allowsHitTesting(false)
+                    }
+                }
+            )
+            .onAppear {
+                guard !reduceMotion else { return }
+                sweep = -0.6
+                withAnimation(.linear(duration: 1.65).repeatForever(autoreverses: false)) {
+                    sweep = 1.45
+                }
             }
-        }
-        .onAppear { on = true }
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_600_000_000)
+                    if Task.isCancelled { break }
+                    withAnimation(.easeInOut(duration: 0.24)) {
+                        idx = (idx + 1) % Self.phrases.count
+                    }
+                }
+            }
     }
 }
 

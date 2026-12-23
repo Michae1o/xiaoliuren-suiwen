@@ -1,6 +1,7 @@
 package com.xlr.k.pages
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +14,7 @@ import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.geometry.Offset
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.graphics.drawscope.Stroke
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -59,6 +61,14 @@ private fun kf(t: Float, times: FloatArray, values: FloatArray, ease: CubicBezie
 @Composable
 internal fun CastFxLayer() {
     if (!CastFx.playing) return
+    LaunchedEffect(CastFx.playing) {
+        delay(400)
+        if (CastFx.playing) Platform.haptic?.invoke(0)
+        delay(1000)
+        if (CastFx.playing) Platform.haptic?.invoke(0)
+        delay(1000)
+        if (CastFx.playing) Platform.haptic?.invoke(1)
+    }
     val t = CastFx.clockMs
     val bg = KY_BG
 

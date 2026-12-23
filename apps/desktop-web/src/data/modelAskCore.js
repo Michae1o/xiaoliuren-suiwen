@@ -29,6 +29,7 @@ import { fetchLLM } from '../llm/llmFetch.js';
 import { renderDoc, htmlEsc as esc } from './docRender.js';
 import { RecordsStore } from './recordsStore.js';
 import { ReviewCore } from '../review/reviewCore.js';   /* ruleBlock / reviewBlock：源里那两条钩子 */
+import { ensureChips } from './askBoxUi.js';
 
 var DEF = SettingsCore.DEF;   /* loadSet() 的兜底默认值——与设置界面同一份（一处定义） */
 var updateCaseDuanci = RecordsStore.updateCaseDuanci, markModelAnswered = RecordsStore.markModelAnswered;
@@ -122,33 +123,93 @@ function askModel() {
   if (c.withXiang) usrC += '\n\n【附】这一卦带三宫具象：请在断辞里把三盘读出来（前因 → 中段 → 后果），再合回落宫；只读象、不越出这一卦。';
   var ep = apiURL();
   btn.disabled = true; btn.textContent = '解卦中…';
-  doc.innerHTML = '<span class="cur"></span>'; stat.textContent = '';
+  stat.textContent = '模型推演中 · 请稍候';
   window.__md = '';
   var t0 = Date.now();
+
+  var waitNormal = [
+    '夜观天象，细参气机',
+    '静心起念，推演六宫',
+    '察体用生克，候时而断',
+    '观象玩辞，细辨吉凶',
+    '拨云见雾，寻迹落宫',
+    '三宫已定，正在细推',
+    '凝神静气，以象观事',
+    '顺时察微，斟酌断辞',
+    '五行流转，静候落子',
+    '起念已成，细察应期',
+    '审时度势，参悟此局',
+    '气机初动，正待落笔',
+    '虚静观复，细核盘象',
+    '执象而推，稍候片刻'
+  ];
+  var waitGold = [
+    '灵光忽现，气机豁然贯通',
+    '心念相感，此局机锋已明',
+    '天机微露，正合此时落笔',
+    '一念通明，象意自此而显',
+    '云开月见，此卦脉络已清',
+    '气机朗照，灵犀一点即通'
+  ];
+  var isGolden = Math.random() < 0.15;
+  var waitIdx = Math.floor(Math.random() * (isGolden ? waitGold.length : waitNormal.length));
+  var waitTimer = null;
+  function renderWait(burst) {
+    var txt = isGolden ? waitGold[waitIdx % waitGold.length] : waitNormal[waitIdx % waitNormal.length];
+    doc.innerHTML =
+      '<div class="xlr-wait' + (isGolden ? ' gold' : '') + (burst ? ' burst' : '') + '">' +
+        '<div class="xlr-wait-row">' +
+          '<span class="xlr-wait-text">' + esc(txt) + '</span>' +
+        '</div>' +
+        (isGolden ? '<div class="xlr-wait-sub">灵光一现 · 气机正合</div>' : '') +
+      '</div>';
+  }
+  function stopWait() {
+    if (waitTimer) { clearInterval(waitTimer); waitTimer = null; }
+  }
+  renderWait(isGolden);
+  waitTimer = setInterval(function () {
+    if (window.__md) { stopWait(); return; }
+    var burstNow = false;
+    if (!isGolden && Math.random() < 0.06) {
+      isGolden = true;
+      burstNow = true;
+      waitIdx = Math.floor(Math.random() * waitGold.length);
+    } else {
+      var len = isGolden ? waitGold.length : waitNormal.length;
+      waitIdx = (waitIdx + 1 + Math.floor(Math.random() * Math.max(1, len - 1))) % len;
+    }
+    renderWait(burstNow);
+  }, 2500);
 
   fetchLLM(s, [{ role: 'system', content: sysC }, { role: 'user', content: usrC }], true, 8192)
     .then(function (resp) {
       if (!resp.ok) return resp.text().then(function (t) { throw new Error('HTTP ' + resp.status + ' ' + String(t).slice(0, 260)); });
       if (!resp.body || !resp.body.getReader) {
         return resp.json().then(function (j) {
+          stopWait();
           window.__md = textOf(j) || '(空响应)';
           doc.innerHTML = renderDoc(window.__md);
         });
       }
       return readSSE(resp, function (d) {
+        stopWait();
         window.__md += d;
         doc.innerHTML = renderDoc(window.__md) + '<span class="cur"></span>';
-      }).then(function () { doc.innerHTML = renderDoc(window.__md); });
+      }).then(function () { stopWait(); doc.innerHTML = renderDoc(window.__md); });
     })
     .then(function () {
+      stopWait();
       var sec = ((Date.now() - t0) / 1000).toFixed(1);
       stat.textContent = '模型 ' + s.model + ' · 用时 ' + sec + ' 秒 · 连接方式：' + (ep.proxy ? '本地中转' : (LOCAL ? '本机直发' : '浏览器直连'));
       var ab = document.getElementById('askBox');
       if (ab) ab.classList.remove('off');   /* ★ 解过卦之后，「接着问」才出现 */
       updateCaseDuanci();                    /* ★ 自动记录的那一卦：补上断辞 */
       markModelAnswered();                   /* ★ 记录标记：模型解过（记录页「接着问」门槛） */
+      fetchFollowSuggestions(window.__ctx, window.__md, window.__askSeq | 0);
     })
     .catch(function (e) {
+      stopWait();
       var m = String(e && e.message || e);
       /* ★ 本机模型：上下文超限只说一句，其余不铺 */
       if (LOCAL && isCtxOverflow(m)) {
@@ -168,7 +229,7 @@ function askModel() {
       doc.innerHTML = '<span style="color:var(--bad)">' + (netFail ? '无法连接。' : '调用失败：' + esc(m)) + '</span>' +
         '<div class="warn" style="margin-top:10px">请检查网络设置，或更换供应商。</div>';
     })
-    .then(function () { btn.disabled = false; btn.textContent = '让模型解卦'; });
+    .then(function () { stopWait(); btn.disabled = false; btn.textContent = '让模型解卦'; });
 }
 
 function recAskHtml(r) {
@@ -234,7 +295,26 @@ function streamAsk(userText, elA, onDone) {
   var s = loadSet(), ep = apiURL(), answer = '';
   var LOCAL = isLocalBase(s.base);
   var sysAsk = SYS;
-  elA.innerHTML = '<span class="cur"></span>';
+  var askPhrases = [
+    '细参前卦，斟酌断辞',
+    '凝神推演，稍候片刻',
+    '察微观象，正在落笔',
+    '顺势而推，细核脉络'
+  ];
+  var askIdx = Math.floor(Math.random() * askPhrases.length);
+  var askTimer = null;
+  function renderAskWait() {
+    elA.innerHTML = '<span class="xlr-wait-mini">' + esc(askPhrases[askIdx % askPhrases.length]) + '</span>';
+  }
+  function stopAskWait() {
+    if (askTimer) { clearInterval(askTimer); askTimer = null; }
+  }
+  renderAskWait();
+  askTimer = setInterval(function () {
+    if (answer) { stopAskWait(); return; }
+    askIdx = (askIdx + 1) % askPhrases.length;
+    renderAskWait();
+  }, 2500);
   fetchLLM(s, [
     { role: 'system', content: SYS },
     { role: 'user', content: userText }
@@ -243,17 +323,20 @@ function streamAsk(userText, elA, onDone) {
       if (!resp.ok) return resp.text().then(function (t) { throw new Error('HTTP ' + resp.status + ' ' + String(t).slice(0, 240)); });
       if (!resp.body || !resp.body.getReader) {
         return resp.json().then(function (j) {
+          stopAskWait();
           answer = textOf(j) || '(空响应)';
           elA.innerHTML = renderDoc(answer);
         });
       }
       return readSSE(resp, function (d) {
+        stopAskWait();
         answer += d;
         elA.innerHTML = renderDoc(answer) + '<span class="cur"></span>';
-      }).then(function () { elA.innerHTML = renderDoc(answer); });
+      }).then(function () { stopAskWait(); elA.innerHTML = renderDoc(answer); });
     })
-    .then(function () { onDone(null, answer); })
+    .then(function () { stopAskWait(); onDone(null, answer); })
     .catch(function (e) {
+      stopAskWait();
       var m = String(e && e.message || e);
       /* 本机模型上下文超限：给出可操作的说明，不甩原始英文报错 */
       if (LOCAL && isCtxOverflow(m)) {
@@ -337,19 +420,83 @@ function askTaijiOff(btn) {
   btn.style.pointerEvents = '';
 }
 
+var FOLLOW_SUGGEST_SYS =
+  '你是道家小六壬解卦助手。请根据用户的所问、本卦结果和刚给出的断辞，提炼 3 个用户最可能紧接着追问的短问题。' +
+  '要求：1）必须紧扣本卦具体事由与断辞细节，绝不泛泛而谈；2）每条不超过 15 个字，自然口语、直接可发；' +
+  '3）只输出 3 行纯问题文本，每行一条，不要编号、不要引号、不要多余说明。';
+
+function parseFollowSuggestions(raw) {
+  var lines = String(raw || '').replace(/\r/g, '\n').split('\n');
+  var out = [], seen = {};
+  for (var i = 0; i < lines.length; i++) {
+    var s = lines[i].trim()
+      .replace(/^[\d.\-、·•●▪*①②③（）()\[\]【】「」"'“”‘’\s]+/, '')
+      .replace(/["'”’」】\s]+$/, '');
+    if (s.length >= 4 && s.length <= 26 && !seen[s]) {
+      seen[s] = 1;
+      out.push(s);
+      if (out.length >= 3) break;
+    }
+  }
+  return out;
+}
+
+function hideFollowChips() {
+  var el = document.getElementById('askChips');
+  if (el) { el.innerHTML = ''; el.classList.add('off'); }
+}
+
+function fetchFollowSuggestions(c, duanci, askSeq) {
+  if (!c || !duanci || (window.__thread && window.__thread.length)) return;
+  var s = loadSet();
+  if (needsKey(s)) return;
+  var box = document.getElementById('askBox');
+  var el = ensureChips(box);
+  if (!el) return;
+  el.classList.remove('off');
+  el.innerHTML = '<span class="xlr-wait-mini">正在结合本卦推敲追问思路</span>';
+  var user = '所问：' + String(c.q || '') + '\n' +
+    (c.bg ? '背景：' + String(c.bg) + '\n' : '') +
+    '卦象：' + String(c.g1 || '') + ' · ' + String(c.g2 || '') + ' · ' + String(c.g3 || '') + '\n' +
+    '断辞摘要：\n' + String(duanci).replace(/<[^>]+>/g, '').slice(0, 700);
+  fetchLLM(s, [
+    { role: 'system', content: FOLLOW_SUGGEST_SYS },
+    { role: 'user', content: user }
+  ], false, 256)
+    .then(function (resp) {
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.json();
+    })
+    .then(function (j) {
+      if ((window.__askSeq | 0) !== askSeq || (window.__thread && window.__thread.length)) return;
+      var items = parseFollowSuggestions(textOf(j));
+      if (!items.length) { hideFollowChips(); return; }
+      var html = '<div class="ask-chips-lbl">顺势追问</div>';
+      items.forEach(function (q) {
+        html += '<button type="button" class="ask-chip" data-askchip="' + esc(q) + '">' + esc(q) + '</button>';
+      });
+      el.innerHTML = html;
+      el.classList.remove('off');
+    })
+    .catch(function () {
+      if ((window.__askSeq | 0) === askSeq) hideFollowChips();
+    });
+}
+
 /* L638–662（改动见上方说明） */
-export function askMore() {
+export function askMore(overrideQ) {
   var c = window.__ctx, inp = document.getElementById('askQ'), list = document.getElementById('askList');
   if (!c || !inp || !list) return;
-  var q = (inp.value || '').trim();
+  var q = String(overrideQ != null ? overrideQ : (inp.value || '')).trim();
   if (!q) { inp.focus(); return; }
   if (needsKey(loadSet())) { noModelAskHint(document.getElementById('askNote')); return; }
   inp.value = '';                                          /* ② 提交即清 */
+  hideFollowChips();
   var note = document.getElementById('askNote');
   if (note) note.textContent = '';
   var item = document.createElement('div');
   item.className = 'ask-item';
-  item.innerHTML = '<div class="ask-q"></div><div class="ask-a"><span class="cur"></span></div>';
+  item.innerHTML = '<div class="ask-q"></div><div class="ask-a"></div>';
   item.querySelector('.ask-q').textContent = q;
   list.appendChild(item);
   var elA = item.querySelector('.ask-a');
@@ -364,7 +511,7 @@ export function askMore() {
     if (err) { elA.innerHTML = '<span style="color:var(--bad)">' + esc(err) + '</span>'; return; }
     window.__thread.push({ q: q, a: ans });
     persistThread();
-    if (note) note.textContent = '已答。要接着问就继续——够用即止。';
+    if (note) note.textContent = '已答。可继续追问，够用即止。';
   });
 }
 
@@ -376,6 +523,8 @@ document.addEventListener('click', function (ev) {
     if (t.id === 'btnXiang') { if (typeof askXiang === 'function') askXiang(); return; }
     /* ① 早期版本这里还有一条 `if (t.id === 'btnNew') { newCast(); return; }` —— 本仓由 DivinationPane 的 React onClick 接，不重复 */
     if (t.getAttribute) {
+      var chip = t.getAttribute('data-askchip');
+      if (chip) { askMore(chip); return; }
       var a1 = t.getAttribute('data-ask');
       if (a1) { if (typeof openRecAsk === 'function') openRecAsk(a1); return; }
       var a2 = t.getAttribute('data-askgo');

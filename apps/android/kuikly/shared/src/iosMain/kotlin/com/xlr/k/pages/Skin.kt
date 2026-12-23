@@ -395,34 +395,21 @@ private fun mixc(a: Color, b: Color, t: Float): Color = Color(
    一眼能看出这套皮肤「底 / 卡 / 主色」三件，尺寸 18×22，跟设置里那套圆角/描边同一语言。 */
 @Composable
 internal fun SkinSwatch(d: SkinDef, w: com.tencent.kuikly.compose.ui.unit.Dp = 18.dp, h: com.tencent.kuikly.compose.ui.unit.Dp = 22.dp) {
+    val dSize = minOf(w, h)
     Box(
         modifier = Modifier
-            .size(w, h)
-            .clip(RoundedCornerShape(5.dp))
+            .size(dSize)
+            .clip(RoundedCornerShape(999.dp))
             .background(d.bg)
-            .border(Skin.borderW, d.line2, RoundedCornerShape(5.dp))
-            .padding(2.5.dp),
+            .border(0.7.dp, d.line2.copy(alpha = 0.55f), RoundedCornerShape(999.dp)),
+        contentAlignment = com.tencent.kuikly.compose.ui.Alignment.Center,
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            /* 里面那张卡 */
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(d.surface)
-                    .border(0.5.dp, d.line, RoundedCornerShape(2.dp))
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            /* 主按钮那条 */
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(1.5.dp))
-                    .background(d.accent)
-            )
-        }
+        Box(
+            modifier = Modifier
+                .size(dSize * 0.38f)
+                .clip(RoundedCornerShape(999.dp))
+                .background(d.accent)
+        )
     }
 }
 

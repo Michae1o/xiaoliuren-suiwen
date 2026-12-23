@@ -117,6 +117,7 @@ actor RecallSystemSchedule {
                 content.title = monthly ? "本月回观" : "本周回观"
                 content.body = "打开遂问，回顾这段时间的卦例。"
                 content.sound = .default
+                content.userInfo = ["monthly": monthly]
                 let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
                 desired.append(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
             }
@@ -135,6 +136,47 @@ actor RecallSystemSchedule {
                 return
             }
         }
+    }
+}
+
+/// 捕获用户点击「本周回观 / 本月回观」系统通知的代理：
+/// 仅在用户开启过系统提醒时挂载，不破坏侧载冷启动保护；点击通知后立刻通知 Kotlin 强制弹出回观提醒弹窗。
+final class RecallNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = RecallNotificationDelegate()
+    private var installed = false
+
+    func installIfNeeded() {
+        guard !installed else { return }
+        installed = true
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        if notification.request.identifier.hasPrefix("xlr.recall.system.") {
+            completionHandler([.banner, .sound])
+        } else {
+            completionHandler([])
+        }
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let req = response.notification.request
+        if req.identifier.hasPrefix("xlr.recall.system.") {
+            let monthly = (req.content.userInfo["monthly"] as? Bool)
+                ?? req.content.title.contains("本月")
+            DispatchQueue.main.async {
+                NativeRecallBridge.send("notificationTap", active: monthly)
+            }
+        }
+        completionHandler()
     }
 }
 
@@ -176,6 +218,7 @@ struct RecallSystemControls: ViewModifier {
             NativeRecallBridge.send("systemNotificationsState", active: false)
             return
         }
+        RecallNotificationDelegate.shared.installIfNeeded()
         let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         let active = enabled && (status == .authorized || status == .provisional || status == .ephemeral)
         NativeRecallBridge.send("systemNotificationsState", active: active)
@@ -201,6 +244,7 @@ struct RecallSystemControls: ViewModifier {
         defer { requesting = false }
         enabled = true
         UserDefaults.standard.set(true, forKey: Self.key)
+        RecallNotificationDelegate.shared.installIfNeeded()
         let center = UNUserNotificationCenter.current()
         let status = await center.notificationSettings().authorizationStatus
         if status == .notDetermined {

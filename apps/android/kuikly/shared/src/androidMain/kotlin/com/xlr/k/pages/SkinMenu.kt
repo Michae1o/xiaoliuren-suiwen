@@ -40,16 +40,29 @@ import kotlinx.coroutines.delay
      button[aria-current=true]  底 accent-bg2、字 accent */
 @Composable
 internal fun SkinMenuOverlay() {
-    if (!Session.skinMenuOpen) return
-    /* 进出都走一段：淡入 + 8dp 上浮 + 0.98→1，关的时候反向播完再卸载（跟浮层三件套同一口径） */
+    val open = Session.skinMenuOpen
+    var mounted by remember { mutableStateOf(open) }
     var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(16)
-        shown = true
+
+    LaunchedEffect(open) {
+        if (open) {
+            mounted = true
+            delay(16)
+            shown = true
+        } else if (mounted) {
+            shown = false
+            delay(180)
+            mounted = false
+        }
     }
-    val a by animateFloatAsState(if (shown) 1f else 0f, tween(200, easing = FastOutSlowInEasing))
-    val dy by animateFloatAsState(if (shown) 0f else 8f, tween(200, easing = FastOutSlowInEasing))
-    val sc by animateFloatAsState(if (shown) 1f else 0.98f, tween(200, easing = FastOutSlowInEasing))
+    if (!mounted) return
+
+    val a by animateFloatAsState(if (shown) 1f else 0f, tween(180, easing = FastOutSlowInEasing))
+    val dy by animateFloatAsState(if (shown) 0f else -7f, tween(200, easing = KY_EASE_OUT))
+    val sc by animateFloatAsState(if (shown) 1f else 0.94f, tween(200, easing = KY_EASE_OUT))
+    val aNow = a
+    val dyNow = dy
+    val scNow = sc
 
     Box(modifier = Modifier.fillMaxSize()) {
         /* 只接收外部点击，不压暗页面，方便直接比较换肤效果。 */
@@ -58,21 +71,21 @@ internal fun SkinMenuOverlay() {
                 .fillMaxSize()
                 .tapSwallow { Session.skinMenuOpen = false }
         )
-        /* 浮层本体：贴顶栏下沿、靠右 16dp、210dp 宽 */
+        /* 浮层本体：贴顶栏下沿、靠右 16dp、212dp 宽 */
+        val menuShape = RoundedCornerShape(16.dp)
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 94.dp, end = 16.dp)
-                .width(210.dp)
+                .width(212.dp)
                 .graphicsLayer {
-                    alpha = a
-                    translationY = dy * density
-                    scaleX = sc
-                    scaleY = sc
+                    alpha = aNow
+                    translationY = dyNow * density
+                    scaleX = scNow
+                    scaleY = scNow
                 }
-                .clip(RoundedCornerShape(14.dp))
-                .background(KY_SURFACE.copy(alpha = 0.98f))
-                .border(Skin.borderW, KY_LINE, RoundedCornerShape(14.dp))
+                .clip(menuShape)
+                .glassMaterial(menuShape, popup = true)
                 .padding(6.dp)
         ) {
             Text_(
@@ -89,7 +102,7 @@ internal fun SkinMenuOverlay() {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (on) KY_ACCENT_BG2 else com.tencent.kuikly.compose.ui.graphics.Color(0f, 0f, 0f, 0f))
-                        .tapNoIndication {
+                        .pressSpring(scale = 0.97f, haptic = true) {
                             Skin.apply(d.key)
                             Session.skinMenuOpen = false
                         }

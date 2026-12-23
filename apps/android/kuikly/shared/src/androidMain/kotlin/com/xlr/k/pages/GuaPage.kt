@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.tencent.kuikly.compose.animation.core.Animatable
 import com.tencent.kuikly.compose.animation.core.CubicBezierEasing
 import com.tencent.kuikly.compose.animation.core.animateFloatAsState
 import com.tencent.kuikly.compose.animation.core.tween
@@ -282,11 +283,19 @@ private fun Chip(tag: String, value: String) {
 /* .vnext button：满宽、最小 58 高、实心 accent、字色用底色、圆角 999、18/600 字距 .24em */
 @Composable
 private fun PrimaryButton(label: String, onClick: () -> Unit) {
+    val rise = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        rise.animateTo(1f, tween(300, easing = KY_EASE_OUT))
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(58.dp)
-            .tapNoIndication { onClick() }
+            .graphicsLayer {
+                alpha = rise.value
+                translationY = (1f - rise.value) * 10f * density
+            }
+            .pressSpring(scale = 0.97f, haptic = true) { onClick() }
             .clip(RoundedCornerShape(999.dp))
             .glassMaterial(RoundedCornerShape(999.dp), control = true, primary = true),
         contentAlignment = Alignment.Center,
@@ -321,7 +330,7 @@ internal fun NoGuaHint(onBack: () -> Unit) {
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .glassMaterial(RoundedCornerShape(999.dp), control = true)
-                    .tapNoIndication { onBack() }
+                    .pressSpring(scale = 0.96f, haptic = true) { onBack() }
                     .padding(horizontal = 18.dp, vertical = 9.dp),
             ) {
                 Text_(text = "去问卦", fontSize = 13f, lineHeight = 20f, color = KY_INK)

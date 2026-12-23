@@ -156,6 +156,32 @@ internal fun Modifier.tapPressable(onPress: (Boolean) -> Unit, onTap: () -> Unit
     }
 }
 
+/* 统一轻压弹簧反馈：按下微缩、松手弹簧回弹，按需附带轻触觉（用于菜单项/胶囊钮/列表操作）。 */
+@Composable
+internal fun Modifier.pressSpring(
+    scale: Float = 0.97f,
+    haptic: Boolean = false,
+    onTap: () -> Unit,
+): Modifier {
+    var pressed by remember { mutableStateOf(false) }
+    val sc by animateFloatAsState(
+        targetValue = if (pressed) scale else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+    )
+    return this
+        .graphicsLayer {
+            scaleX = sc
+            scaleY = sc
+        }
+        .tapPressable(
+            onPress = { pressed = it },
+            onTap = {
+                if (haptic) Platform.haptic?.invoke(0)
+                onTap()
+            },
+        )
+}
+
 /* 点 / 长按两件事挂在同一块上（记录行长按出选项面板用；早期版本 520ms，Kuikly 默认长按阈值≈500ms）。
    两个都走 rememberUpdatedState；长按触发时不会再触发 onTap（detectTapGestures 自己的语义）。 */
 @Composable

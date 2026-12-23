@@ -42,10 +42,16 @@ import kotlinx.datetime.toLocalDateTime
 internal var recallForeground by mutableStateOf(false)
     private set
 private var recallForegroundSession by mutableStateOf(0)
+private var pendingRecallNotificationMonthly by mutableStateOf<Boolean?>(null)
 
 fun setRecallReminderForeground(foreground: Boolean) {
     if (foreground && !recallForeground) recallForegroundSession++
     recallForeground = foreground
+}
+
+fun requestRecallReminderFromNotification(monthly: Boolean) {
+    pendingRecallNotificationMonthly = monthly
+    recallForegroundSession++
 }
 
 private fun recallShownKey(monthly: Boolean) =
@@ -69,9 +75,16 @@ internal fun currentRecallReminder(eligible: Boolean): Pair<RecallBannerPhase?, 
         offered = true
     }
 
-    LaunchedEffect(eligible, session) {
+    val pendingTap = pendingRecallNotificationMonthly
+    LaunchedEffect(eligible, session, pendingTap) {
         if (!eligible) {
             candidate = null
+            return@LaunchedEffect
+        }
+        if (pendingTap != null) {
+            pendingRecallNotificationMonthly = null
+            val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+            candidate = RecallBannerPhase(RecallReminderPeriod(now.date, pendingTap))
             return@LaunchedEffect
         }
         delay(400)

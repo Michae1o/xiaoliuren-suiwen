@@ -200,24 +200,28 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
                             if (h > 0 && h != bodyPx) bodyPx = h
                         }
                 ) {
-                    SelectableCardText(textKey = listOf(answer.ifEmpty { quick }, active, Session.recordsOpen, Session.settingsOpen)) {
-                    LazyColumn(
-                        state = lst,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                    ) {
-                        items(docBlocks(if (answer.isNotEmpty()) answer else quick, bigFirst = answer.isEmpty())) { b ->
-                            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) { DocBlockView(b) }
+                    if (Session.askBusy && answer.isEmpty()) {
+                        SolvingWaitBanner()
+                    } else {
+                        SelectableCardText(textKey = listOf(answer.ifEmpty { quick }, active, Session.recordsOpen, Session.settingsOpen)) {
+                        LazyColumn(
+                            state = lst,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                        ) {
+                            items(docBlocks(if (answer.isNotEmpty()) answer else quick, bigFirst = answer.isEmpty())) { b ->
+                                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) { DocBlockView(b) }
+                            }
+                            item {
+                                if (Session.askBusy) BlinkCursor()
+                                Spacer(modifier = Modifier.height(12.dp))
+                            }
                         }
-                        item {
-                            if (Session.askBusy) BlinkCursor()
-                            Spacer(modifier = Modifier.height(12.dp))
                         }
+                        /* 滚动条：跟手、停 1 秒淡出（独立小块，只它自己重组） */
+                        ScrollHint(lst, bodyPx, density, Modifier.align(Alignment.TopEnd))
                     }
-                    }
-                    /* 滚动条：跟手、停 1 秒淡出（独立小块，只它自己重组） */
-                    ScrollHint(lst, bodyPx, density, Modifier.align(Alignment.TopEnd))
                 }
                 /* 两个按钮 + 状态行 —— 钉卡底，顺手量高度 */
                 Column(
@@ -236,8 +240,11 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
                         Text_(text = Session.askErr, fontSize = 11.5f, lineHeight = 20f, color = KY_ACCENT, weight = 500)
                     } else {
                         Text_(
-                            text = if (answer.isEmpty()) "本机速断 · 未用模型"
-                            else Session.askStat.ifEmpty { "模型 " + Session.askModelLabel },
+                            text = when {
+                                Session.askBusy && answer.isEmpty() -> "模型推演中 · 请稍候"
+                                answer.isEmpty() -> "本机速断 · 未用模型"
+                                else -> Session.askStat.ifEmpty { "模型 " + Session.askModelLabel }
+                            },
                             fontSize = 11.5f,
                             lineHeight = 21f,
                             color = KY_DIM2,
@@ -264,22 +271,204 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
     }
 }
 
-/* 解卦中的闪烁光标（早期版本 `#doc .cur`）：结论下面一根黑竖条，500ms 一明一灭 */
+private val WAIT_PHRASES_NORMAL = listOf(
+    "夜观天象，细参气机",
+    "静心起念，推演六宫",
+    "察体用生克，候时而断",
+    "观象玩辞，细辨吉凶",
+    "拨云见雾，寻迹落宫",
+    "三宫已定，正在细推",
+    "凝神静气，以象观事",
+    "顺时察微，斟酌断辞",
+    "五行流转，静候落子",
+    "起念已成，细察应期",
+    "审时度势，参悟此局",
+    "气机初动，正待落笔",
+    "虚静观复，细核盘象",
+    "执象而推，稍候片刻",
+)
+
+private val WAIT_PHRASES_GOLD = listOf(
+    "灵光忽现，气机豁然贯通",
+    "心念相感，此局机锋已明",
+    "天机微露，正合此时落笔",
+    "一念通明，象意自此而显",
+    "云开月见，此卦脉络已清",
+    "气机朗照，灵犀一点即通",
+)
+
+private fun lerpColor(a: Color, b: Color, t: Float): Color {
+    val k = t.coerceIn(0f, 1f)
+    return Color(
+        red = a.red + (b.red - a.red) * k,
+        green = a.green + (b.green - a.green) * k,
+        blue = a.blue + (b.blue - a.blue) * k,
+        alpha = a.alpha + (b.alpha - a.alpha) * k,
+    )
+}
+
+/* 逐字浮光掠过（ChatGPT 思考中同款文字流光）：每个字符随光波相位从沉稳基色平滑泛起高光再回落 */
 @Composable
-private fun BlinkCursor() {
-    var on by remember { mutableStateOf(true) }
+internal fun ShimmerWaveText(
+    text: String,
+    phase: Float,
+    baseColor: Color,
+    peakColor: Color,
+    fontSize: Float = 15.5f,
+    lineHeight: Float = 25f,
+    weight: Int = 400,
+    letterSpacing: Float = 0.8f,
+) {
+    val n = text.length.coerceAtLeast(1)
+    val center = -2.2f + phase * (n + 4.4f)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        for (i in 0 until n) {
+            val dist = kotlin.math.abs(i.toFloat() - center)
+            val raw = (1f - dist / 2.6f).coerceIn(0f, 1f)
+            val glow = raw * raw * (3f - 2f * raw)
+            Text_(
+                text = text[i].toString(),
+                fontSize = fontSize,
+                lineHeight = lineHeight,
+                serif = true,
+                weight = weight,
+                letterSpacing = letterSpacing,
+                color = lerpColor(baseColor, peakColor, glow),
+            )
+        }
+    }
+}
+
+/* 叁页等待模型首字时的仪式感候语：
+   · 无前缀点、无省略号、无光标，纯文字浮光掠过；
+   · 15% 灵光率触发「灵光突现」鎏金色模式（柔光轻扩 + 轻震动 + 专属候语）。 */
+@Composable
+private fun SolvingWaitBanner() {
+    var golden by remember { mutableStateOf(kotlin.random.Random.nextFloat() < 0.15f) }
+    var phraseIdx by remember {
+        mutableStateOf(
+            if (golden) kotlin.random.Random.nextInt(WAIT_PHRASES_GOLD.size)
+            else kotlin.random.Random.nextInt(WAIT_PHRASES_NORMAL.size)
+        )
+    }
+    val textAlpha = remember { Animatable(0f) }
+    val shimmer = remember { Animatable(0f) }
+    val burst = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        if (golden) {
+            Platform.haptic?.invoke(1)
+            burst.snapTo(0f)
+            burst.animateTo(1f, tween(820, easing = KY_EASE_OUT))
+        }
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.delay(520)
-            on = !on
+            shimmer.snapTo(0f)
+            shimmer.animateTo(1f, tween(1850, easing = FastOutSlowInEasing))
+            kotlinx.coroutines.delay(220)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        textAlpha.animateTo(1f, tween(280, easing = KY_EASE_OUT))
+        while (true) {
+            kotlinx.coroutines.delay(2600)
+            textAlpha.animateTo(0f, tween(200, easing = KY_EASE_IN))
+            if (!golden && kotlin.random.Random.nextFloat() < 0.06f) {
+                golden = true
+                phraseIdx = kotlin.random.Random.nextInt(WAIT_PHRASES_GOLD.size)
+                Platform.haptic?.invoke(1)
+                burst.snapTo(0f)
+                burst.animateTo(1f, tween(820, easing = KY_EASE_OUT))
+            } else {
+                val poolSize = if (golden) WAIT_PHRASES_GOLD.size else WAIT_PHRASES_NORMAL.size
+                phraseIdx = (phraseIdx + 1 + kotlin.random.Random.nextInt(maxOf(1, poolSize - 1))) % poolSize
+            }
+            textAlpha.animateTo(1f, tween(300, easing = KY_EASE_OUT))
+        }
+    }
+
+    val baseNormal = KY_INK.copy(alpha = if (Skin.dark) 0.42f else 0.44f)
+    val peakNormal = if (Skin.dark) Color(0xFFFFFFFF) else Color(0xFFD8D2C6)
+    val baseGold = if (Skin.dark) Color(0xFFC8A04A) else Color(0xFF9F711E)
+    val peakGold = if (Skin.dark) Color(0xFFFFF8DC) else Color(0xFFF6D98B)
+    val goldGlow = if (Skin.dark) Color(0xFFFFF3C4) else Color(0xFFF5D88A)
+    val text = if (golden) WAIT_PHRASES_GOLD[phraseIdx % WAIT_PHRASES_GOLD.size]
+               else WAIT_PHRASES_NORMAL[phraseIdx % WAIT_PHRASES_NORMAL.size]
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 28.dp)
+    ) {
+        if (golden && burst.value > 0f && burst.value < 0.99f) {
+            val bAlpha = (1f - burst.value) * 0.28f
+            val bScale = 0.88f + 0.18f * burst.value
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .graphicsLayer {
+                        alpha = bAlpha
+                        scaleX = bScale
+                        scaleY = bScale
+                    }
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(goldGlow)
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    alpha = textAlpha.value
+                    translationY = (1f - textAlpha.value) * 4f * density
+                }
+            ) {
+                ShimmerWaveText(
+                    text = text,
+                    phase = shimmer.value,
+                    baseColor = if (golden) baseGold else baseNormal,
+                    peakColor = if (golden) peakGold else peakNormal,
+                    fontSize = 15.5f,
+                    lineHeight = 25f,
+                    weight = if (golden) 500 else 400,
+                    letterSpacing = 0.9f,
+                )
+            }
+            if (golden) {
+                Text_(
+                    text = "灵光一现 · 气机正合",
+                    fontSize = 11f,
+                    lineHeight = 18f,
+                    letterSpacing = 0.8f,
+                    color = baseGold.copy(alpha = 0.82f),
+                )
+            }
+        }
+    }
+}
+
+/* 解卦中的柔和呼吸光标：平滑明暗过渡替代生硬闪烁 */
+@Composable
+private fun BlinkCursor(color: Color = KY_INK, inline: Boolean = false) {
+    val a = remember { Animatable(0.92f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            a.animateTo(0.16f, tween(550, easing = FastOutSlowInEasing))
+            a.animateTo(0.92f, tween(550, easing = FastOutSlowInEasing))
         }
     }
     Box(
         modifier = Modifier
-            .padding(start = 18.dp, top = 3.dp)
+            .padding(start = if (inline) 0.dp else 18.dp, top = if (inline) 0.dp else 3.dp)
             .width(2.5f.dp)
             .height(16.dp)
-            .background(if (on) KY_INK else Color(0f, 0f, 0f, 0f))
+            .clip(RoundedCornerShape(2.dp))
+            .graphicsLayer { alpha = a.value }
+            .background(color)
     )
 }
 
@@ -353,7 +542,7 @@ private fun copyCleanText(ctx: Context, cast: Cast, body: String): String {
 @Composable
 private fun CopyIcon(onTap: () -> Unit) {
     Box(
-        modifier = Modifier.size(28.dp).tapNoIndication { onTap() },
+        modifier = Modifier.size(28.dp).pressSpring(scale = 0.92f, haptic = true) { onTap() },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.size(13.dp)) {
@@ -452,7 +641,7 @@ private fun PrimarySmall(label: String, onClick: () -> Unit = {}, modifier: Modi
             .height(43.dp)
             .clip(RoundedCornerShape(12.dp))
             .glassMaterial(RoundedCornerShape(12.dp), control = true, primary = true)
-            .tapNoIndication { onClick() },
+            .pressSpring(scale = 0.97f, haptic = true) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Text_(text = label, fontSize = 14f, lineHeight = 18f, weight = 500, color = KY_PRIMARY_LABEL)
@@ -464,7 +653,7 @@ private fun GhostSmall(label: String, onClick: () -> Unit = {}, modifier: Modifi
     Box(
         modifier = modifier
             .height(43.dp)
-            .tapNoIndication { onClick() }
+            .pressSpring(scale = 0.97f, haptic = true) { onClick() }
             .clip(RoundedCornerShape(12.dp))
             .glassMaterial(RoundedCornerShape(12.dp), control = true),
         contentAlignment = Alignment.Center,
@@ -492,7 +681,7 @@ private fun EvidenceCard(blocks: List<Block>, onHeaderH: (Int) -> Unit) {
                 .fillMaxWidth()
                 .height(56.dp)
                 .onGloballyPositioned { onHeaderH(it.size.height) }
-                .tapNoIndication { Session.evidenceOpen = !open }
+                .pressSpring(scale = 0.985f, haptic = true) { Session.evidenceOpen = !open }
                 .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Start,

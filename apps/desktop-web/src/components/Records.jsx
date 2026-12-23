@@ -111,7 +111,7 @@ function CaseRow({ r }) {
 function Rv({ r }) {
   if (!r.rv) {
     return (
-      <div className="rv on" id={'rv-' + r.id}><div className="rv-h">复盘 · <span className="rv-s"><span className="cur" /></span></div>
+      <div className="rv on" id={'rv-' + r.id}><div className="rv-h">复盘 · <span className="rv-s"><span className="xlr-wait-mini">细参前卦，复盘推演中</span></span></div>
         <div className="rv-b" /></div>
     );
   }
@@ -452,12 +452,12 @@ export default function Records({ open = false, onClose }) {
       <div className="sdb-mask" id="sdbMask" onClick={() => { if (!trashDialog) close(); }} />
       <aside className="sdb-p">
       <div className={'rt-main' + (trashReturning ? ' rt-returning' : '')} hidden={trashOpen}>
-        <div className="sdb-h rt-main-header" data-search-open={tab === 'cases' && searchOpen ? 'true' : 'false'}>
-          <b>记录</b>
+        <div className="sdb-h rt-main-header" data-search-open={!detail && tab === 'cases' && searchOpen ? 'true' : 'false'}>
+          <b>{detail ? '卦例详情' : '记录'}</b>
           <div className="rt-header-mid">
             <span className="sp" />
-            <span className="n" id="sdbN">{cases.length + ' 则' + (done ? '（已标 ' + done + '）' : '')}</span>
-            {tab === 'cases' && <div className="rt-search-field" aria-hidden={!searchOpen}>
+            {!detail && <span className="n" id="sdbN">{cases.length + ' 则' + (done ? '（已标 ' + done + '）' : '')}</span>}
+            {!detail && tab === 'cases' && <div className="rt-search-field" aria-hidden={!searchOpen}>
               <input ref={searchInputRef} id="sdbQ" type="search" value={q}
                 tabIndex={searchOpen ? 0 : -1}
                 placeholder="搜索卦例" aria-label="搜索卦例" onChange={(e) => changeQuery(e.currentTarget.value)} />
@@ -466,7 +466,7 @@ export default function Records({ open = false, onClose }) {
                 onClick={() => { changeQuery(''); searchInputRef.current?.focus(); }}><RecordGlyph kind="close" /></button>}
             </div>}
           </div>
-          {tab === 'cases' && <button type="button" ref={searchToggleRef} className="rt-control rt-search-toggle"
+          {!detail && tab === 'cases' && <button type="button" ref={searchToggleRef} className="rt-control rt-search-toggle"
             data-search-esc={!trashOpen && searchOpen ? 'true' : undefined}
             data-filtered={Boolean(kw)} aria-controls="sdbQ" aria-expanded={searchOpen}
             aria-label={searchOpen ? '收起搜索' : kw ? '展开搜索，筛选中' : '搜索卦例'} onClick={toggleSearch}>
@@ -475,10 +475,10 @@ export default function Records({ open = false, onClose }) {
           <button className="x rt-control rt-main-close" id={trashOpen ? undefined : 'sdbClose'}
             type="button" aria-label="关闭记录" onClick={close}><RecordGlyph kind="close" /></button>
         </div>
-        <div className="sdb-t">
+        {!detail && <div className="sdb-t">
           <button className={'stab' + (tab === 'cases' ? ' on' : '')} type="button" data-tab="cases" aria-pressed={tab === 'cases'} onClick={() => changeTab('cases')}>卦例</button>
           <button className={'stab' + (tab === 'rules' ? ' on' : '')} type="button" data-tab="rules" aria-pressed={tab === 'rules'} onClick={() => changeTab('rules')}>准则 <b id="ruleN">{rules.length}</b></button>
-        </div>
+        </div>}
         <div className="sdb-b" ref={scrollRef}>
           <div id="sdbCases" hidden={tab !== 'cases'}>
             {/* ★ 抽屉里的内容套一层 SafeZone —— 数据出问题时**只废掉这一块**，
@@ -505,8 +505,8 @@ export default function Records({ open = false, onClose }) {
             </SafeZone>
           </div>
                   </div>
-        <Foot n={detail ? footSnap.current : listFootN} deadCount={dead.length} armed={armed} onTrashEnter={enterTrash} />
-        {cases.length > 0 && <div className="sdb-f">记下来 → 标准不准 → 没应验就复盘 → <b>你确认了才写进准则</b></div>}
+        {!detail && <Foot n={listFootN} deadCount={dead.length} armed={armed} onTrashEnter={enterTrash} />}
+        {!detail && cases.length > 0 && <div className="sdb-f">记下来 → 标准不准 → 没应验就复盘 → <b>你确认了才写进准则</b></div>}
       </div>
       {trashOpen && <RecordsTrash dead={dead} onBack={leaveTrash} onClose={close}
         onDialogChange={setTrashDialog} renderDetail={(record) => <Detail r={record} readOnly />} />}
