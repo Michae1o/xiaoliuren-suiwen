@@ -105,6 +105,21 @@ internal object RecStore {
         save(a)
     }
 
+    /** 批量软删除进回收站（一次落盘） */
+    fun delMany(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val a = loadRaw()
+        val now = Clock.System.now().toEpochMilliseconds().toString()
+        var changed = false
+        for (r in a) {
+            if (r["id"] in ids && (r["deleted"] ?: "").isEmpty()) {
+                r["deleted"] = now
+                changed = true
+            }
+        }
+        if (changed) save(a)
+    }
+
     /** 回收站里的（已标记删除） */
     fun loadDeleted(): List<Rec> = loadRaw().filter { (it["deleted"] ?: "").isNotEmpty() }
 

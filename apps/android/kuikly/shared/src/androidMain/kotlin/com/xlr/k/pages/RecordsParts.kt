@@ -76,8 +76,32 @@ internal object RecDrawer {
         private set
     var trashMenuId by mutableStateOf("")
     var trashConfirmId by mutableStateOf("")
+    var selecting by mutableStateOf(false)
+        private set
+    var selectedIds by mutableStateOf(setOf<String>())
+        private set
+
+    fun enterSelect(initialId: String? = null) {
+        selecting = true
+        selectedIds = if (initialId.isNullOrBlank()) emptySet() else setOf(initialId)
+    }
+
+    fun exitSelect() {
+        selecting = false
+        selectedIds = emptySet()
+    }
+
+    fun toggleSelect(id: String) {
+        if (id.isBlank()) return
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+    }
+
+    fun setSelected(ids: Set<String>) {
+        selectedIds = ids
+    }
 
     fun openTrash() {
+        exitSelect()
         trashOpen = true
         trashMenuId = ""
         trashConfirmId = ""
@@ -90,6 +114,10 @@ internal object RecDrawer {
     }
 
     fun handleTrashBack(): Boolean {
+        if (selecting) {
+            exitSelect()
+            return true
+        }
         if (!trashOpen) return false
         when {
             trashConfirmId.isNotEmpty() -> trashConfirmId = ""
@@ -111,7 +139,10 @@ internal object RecDrawer {
             if (kotlin.math.abs(target - from) < 0.002f) {
                 Session.recProg = target
                 Session.recordsOpen = target > 0.5f
-                if (target <= 0.5f) leaveTrash()
+                if (target <= 0.5f) {
+                    exitSelect()
+                    leaveTrash()
+                }
                 return@launch
             }
             val dur = if (target > from) 290 else 230
@@ -125,7 +156,10 @@ internal object RecDrawer {
             if (!Session.recDragging) {
                 Session.recProg = target
                 Session.recordsOpen = target > 0.5f
-                if (target <= 0.5f) leaveTrash()
+                if (target <= 0.5f) {
+                    exitSelect()
+                    leaveTrash()
+                }
             }
         }
     }
@@ -156,6 +190,8 @@ internal fun RecordsOverlay() {
     /* 准则详情（跟记录一样：列表只出关键句，点进去看结论/依据/来源） */
     var ruleId by remember { mutableStateOf("") }
     val trashOpen = RecDrawer.trashOpen
+    val selecting = RecDrawer.selecting
+    val selectedIds = RecDrawer.selectedIds
     val caseList = rememberLazyListState()
     val ruleList = rememberLazyListState()
     var menuId by remember { mutableStateOf("") }
@@ -182,6 +218,7 @@ internal fun RecordsOverlay() {
         val from = if (pagerSettling) pagerAnimation.value else pagerPosition
         pagerJob?.cancel()
         menuId = ""
+        if (page != 0 && RecDrawer.selecting) RecDrawer.exitSelect()
         pagerPosition = from
         fun commit() {
             val previousPage = settledPage
@@ -213,11 +250,19 @@ internal fun RecordsOverlay() {
             ((r["q"] ?: "") + (r["duanci"] ?: "")).lowercase().contains(q.lowercase())
         }
     }
+    LaunchedEffect(all, selecting) {
+        if (selecting) {
+            val valid = all.mapNotNull { it["id"]?.takeIf { s -> s.isNotBlank() } }.toSet()
+            val kept = selectedIds.intersect(valid)
+            if (kept.size != selectedIds.size) RecDrawer.setSelected(kept)
+            if (all.isEmpty()) RecDrawer.exitSelect()
+        }
+    }
     val detail = if (detailId.isBlank()) null else rows.firstOrNull { it["id"] == detailId }
     val ruleDetail = if (ruleId.isBlank()) null else rules.firstOrNull { it["id"] == ruleId }
     val inDetail = detail != null || ruleDetail != null
     val canPageByGesture by rememberUpdatedState(
-        !trashOpen && !trashMoving && !RecallScreen.open && !CardSelection.active && menuId.isEmpty() &&
+        !trashOpen && !trashMoving && !selecting && !RecallScreen.open && !CardSelection.active && menuId.isEmpty() &&
             (pagerSettling || !inDetail),
     )
 
@@ -387,12 +432,25 @@ internal fun RecordsOverlay() {
 
                                     else -> LazyColumn(state = caseList, modifier = Modifier.fillMaxSize()) {
                                         var lastDay: String? = null
+                                        var headerIdx = 0
                                         rows.forEachIndexed { index, r ->
                                             val id = r["id"].orEmpty()
                                             val day = (r["t"] ?: "").take(10)
                                             if (day != lastDay) {
                                                 lastDay = day
-                                                item(key = "d-$index-$day") { DayHeader(day) }
+                                                val isFirstHeader = headerIdx == 0
+                                                headerIdx++
+                                                item(key = "d-$index-$day") {
+                                                    DayHeader(
+                                                        day = day,
+                                                        showSelectEntry = isFirstHeader,
+                                                        selecting = selecting,
+                                                        onToggleSelect = {
+                                                            Platform.haptic?.invoke(1)
+                                                            if (selecting) RecDrawer.exitSelect() else RecDrawer.enterSelect()
+                                                        },
+                                                    )
+                                                }
                                             }
                                             item(key = "r-" + id.ifBlank { "missing-$index" }) {
                                                 val isRemoving = id.isNotBlank() && removingRecId == id
@@ -410,6 +468,14 @@ internal fun RecordsOverlay() {
                                                 ) {
                                                     RecRow(
                                                         r = r,
+                                                        selecting = selecting,
+                                                        selected = id.isNotBlank() && id in selectedIds,
+                                                        onToggleSelect = {
+                                                            if (id.isNotBlank()) {
+                                                                Platform.haptic?.invoke(1)
+                                                                RecDrawer.toggleSelect(id)
+                                                            }
+                                                        },
                                                         onOpen = { detailId = id },
                                                         onMenu = { mx, my, dots ->
                                                             /* 长按记录 / 点 ⋮ 都走这里：重档震动一下 */
@@ -483,7 +549,7 @@ internal fun RecordsOverlay() {
                         }
                     }
 
-                    /* 底栏：回收站胶囊 + 居中设置 */
+                    /* 底栏：多选态切批量操作栏；平时为回收站胶囊 + 居中设置 */
                     if (!(settledPage == 0 && detail != null)) {
                         Column(
                             modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
@@ -517,63 +583,93 @@ internal fun RecordsOverlay() {
                             },
                         ) {
                             if (!inDetail) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(36.dp)
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .glassMaterial(RoundedCornerShape(18.dp), control = true)
-                                            .pressSpring(scale = 0.97f, haptic = true) {
-                                                menuId = ""
-                                                dismissIme()
-                                                CardSelection.cancel()
-                                                RecDrawer.openTrash()
+                                if (selecting && settledPage == 0) {
+                                    val visibleIds = rows.mapNotNull { it["id"]?.takeIf { s -> s.isNotBlank() } }.toSet()
+                                    val allSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selectedIds }
+                                    val validIds = all.mapNotNull { it["id"]?.takeIf { s -> s.isNotBlank() } }.toSet()
+                                    val pickedIds = selectedIds.intersect(validIds)
+                                    RecordsSelectBar(
+                                        selectedCount = pickedIds.size,
+                                        allSelected = allSelected,
+                                        onToggleAll = {
+                                            Platform.haptic?.invoke(1)
+                                            if (allSelected) {
+                                                RecDrawer.setSelected(selectedIds - visibleIds)
+                                            } else {
+                                                RecDrawer.setSelected(selectedIds + visibleIds)
                                             }
-                                            .padding(horizontal = 12.dp),
+                                        },
+                                        onCancel = {
+                                            Platform.haptic?.invoke(1)
+                                            RecDrawer.exitSelect()
+                                        },
+                                        onDelete = {
+                                            if (pickedIds.isEmpty()) return@RecordsSelectBar
+                                            Platform.haptic?.invoke(2)
+                                            RecStore.delMany(pickedIds)
+                                            RecDrawer.exitSelect()
+                                            ver++
+                                        },
+                                    )
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text_(
-                                            text = "回收站 · " + dead.size + " 则",
-                                            fontSize = 11.5f,
-                                            lineHeight = 18f,
-                                            color = KY_DIM2,
-                                        )
-                                        Spacer(modifier = Modifier.weight(1f))
-                                        RecordDrawerGlyph("enter")
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .glassMaterial(RoundedCornerShape(18.dp), control = true)
+                                                .pressSpring(scale = 0.97f, haptic = true) {
+                                                    menuId = ""
+                                                    dismissIme()
+                                                    CardSelection.cancel()
+                                                    RecDrawer.openTrash()
+                                                }
+                                                .padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text_(
+                                                text = "回收站 · " + dead.size + " 则",
+                                                fontSize = 11.5f,
+                                                lineHeight = 18f,
+                                                color = KY_DIM2,
+                                            )
+                                            Spacer(modifier = Modifier.weight(1f))
+                                            RecordDrawerGlyph("enter")
+                                        }
                                     }
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .pressSpring(scale = 0.98f, haptic = true) {
-                                            RecDrawer.close(scope)
-                                            dismissIme()
-                                            Session.settingsOpen = true
-                                        },
-                                    horizontalArrangement = com.tencent.kuikly.compose.foundation.layout.Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    /* ⛔ 别用 "⚙" 这个字符：iOS 会把它渲染成彩色 emoji（安卓是单色），
-                                       两端看起来就是「图标变成 emoji 了」。改成 Canvas 画的齿轮。 */
-                                    GearIcon(color = KY_DIM)
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text_(text = "设置", fontSize = 12.5f, lineHeight = 20f, color = KY_DIM)
-                                    /* 缺 Key 的小圆点（早期版本 #setDot：`.dot` 空心、配好了 `.dot.on` 变实心绿）
-                                       —— K 里设置入口在抽屉底部，点就挂在这一行右端 */
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    val llmOk = LlmStore.missing(LlmStore.load()).isEmpty()
-                                    Box(
+                                    Row(
                                         modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(if (llmOk) KY_OK else Color.Transparent)
-                                            .border(1.dp, if (llmOk) KY_OK else KY_DIM2, CircleShape),
-                                    )
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .pressSpring(scale = 0.98f, haptic = true) {
+                                                RecDrawer.close(scope)
+                                                dismissIme()
+                                                Session.settingsOpen = true
+                                            },
+                                        horizontalArrangement = com.tencent.kuikly.compose.foundation.layout.Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        /* ⛔ 别用 "⚙" 这个字符：iOS 会把它渲染成彩色 emoji（安卓是单色），
+                                           两端看起来就是「图标变成 emoji 了」。改成 Canvas 画的齿轮。 */
+                                        GearIcon(color = KY_DIM)
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text_(text = "设置", fontSize = 12.5f, lineHeight = 20f, color = KY_DIM)
+                                        /* 缺 Key 的小圆点（早期版本 #setDot：`.dot` 空心、配好了 `.dot.on` 变实心绿）
+                                           —— K 里设置入口在抽屉底部，点就挂在这一行右端 */
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        val llmOk = LlmStore.missing(LlmStore.load()).isEmpty()
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(if (llmOk) KY_OK else Color.Transparent)
+                                                .border(1.dp, if (llmOk) KY_OK else KY_DIM2, CircleShape),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -597,10 +693,10 @@ internal fun RecordsOverlay() {
                 if (trashMoving) Box(modifier = Modifier.fillMaxSize().tapSwallow { })
 
                 /* ---- ⋮ 贴行浮出菜单（早期版本 .cr-menu / sheetActs） ---- */
-                val rec = if (trashOpen || trashMoving || menuId.isBlank()) null else rows.firstOrNull { it["id"] == menuId }
+                val rec = if (trashOpen || trashMoving || selecting || menuId.isBlank()) null else rows.firstOrNull { it["id"] == menuId }
                 if (rec != null) {
                     /* ---- 位置：长按贴手指、点 ⋮ 对齐 ⋮；放不下就翻到上面 ---- */
-                    val nItem = if (rec["ans"] == "model") 6 else 5
+                    val nItem = if (rec["ans"] == "model") 7 else 6
                     val mw = with(dens) { 150.dp.toPx() }
                     val mh = with(dens) { (41f * nItem + 8f).dp.toPx() }
                     val gap = with(dens) { 6.dp.toPx() }
@@ -672,6 +768,11 @@ internal fun RecordsOverlay() {
                             if (d.isNotEmpty()) Platform.copy?.invoke(plainDuanci(d))
                             menuId = ""
                             Session.say(if (d.isEmpty()) "这一卦没出过断辞。" else "断辞已复制。")
+                        }
+                        MenuItem("多选") {
+                            val pickId = rec["id"] ?: ""
+                            menuId = ""
+                            RecDrawer.enterSelect(pickId)
                         }
                         MenuItem("删除", danger = true) {
                             val delId = rec["id"] ?: ""
@@ -899,10 +1000,13 @@ private fun MenuItem(label: String, danger: Boolean = false, onClick: () -> Unit
     }
 }
 
-/** 纯净无框条目：正常态轻盈克制，按压浮现柔和圆角高亮，长按弹出浮层菜单。 */
+/** 纯净无框条目：正常态轻盈克制，按压浮现柔和圆角高亮，长按弹出浮层菜单；多选态左侧露出圆圈勾选框。 */
 @Composable
 private fun RecRow(
     r: Rec,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
     onOpen: () -> Unit,
     onMenu: (Float, Float, Boolean) -> Unit,
 ) {
@@ -915,12 +1019,16 @@ private fun RecRow(
             .height(48.dp)
             .onGloballyPositioned { qAt = it.localToRoot(Offset.Zero) }
             .recordRowPress(
-                onTap = onOpen,
-                onLongPress = { off -> onMenu(qAt.x + off.x, qAt.y + off.y, false) },
+                onTap = if (selecting) onToggleSelect else onOpen,
+                onLongPress = if (selecting) null else { off -> onMenu(qAt.x + off.x, qAt.y + off.y, false) },
             )
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selecting) {
+            SelectCheckCircle(selected = selected)
+            Spacer(modifier = Modifier.width(12.dp))
+        }
         Box(modifier = Modifier.weight(1f)) {
             Text_(
                 text = recordQuestion(r),
@@ -1148,7 +1256,12 @@ private fun RuleDetail(r: Rec, onBack: () -> Unit, onDel: () -> Unit) {
 }
 
 @Composable
-private fun DayHeader(day: String) {
+private fun DayHeader(
+    day: String,
+    showSelectEntry: Boolean = false,
+    selecting: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+) {
     val today = kotlinx.datetime.Clock.System.now()
         .toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault())
     fun p(x: Int) = if (x < 10) "0$x" else "$x"
@@ -1165,13 +1278,172 @@ private fun DayHeader(day: String) {
             if (day.length >= 8 && day.take(4) == td.take(4)) mm + " 月 " + dd + " 日" else day
         }
     }
-    Text_(
-        text = label,
-        fontSize = 11f,
-        lineHeight = 18f,
-        color = KY_DIM2,
-        modifier = Modifier.padding(start = 14.dp, top = 14.dp, bottom = 6.dp),
-    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text_(
+            text = label,
+            fontSize = 11f,
+            lineHeight = 18f,
+            color = KY_DIM2,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        if (showSelectEntry) {
+            Box(
+                modifier = Modifier
+                    .height(26.dp)
+                    .recordRowPress(onTap = onToggleSelect)
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                if (selecting) {
+                    Text_(
+                        text = "完成",
+                        fontSize = 12f,
+                        lineHeight = 18f,
+                        weight = 500,
+                        color = KY_ACCENT,
+                    )
+                } else {
+                    MultiSelectGlyph(color = KY_DIM2)
+                }
+            }
+        }
+    }
+}
+
+/** 多选图标（两枚小圆点 + 两条短横线，对应参考图右侧样式） */
+@Composable
+private fun MultiSelectGlyph(color: Color) {
+    Canvas(modifier = Modifier.width(17.dp).height(15.dp)) {
+        val r = (size.height * 0.17f).coerceAtMost(2.5f * density)
+        val cx = r + 0.8f * density
+        val lw = 1.35f * density
+        for (yf in listOf(0.27f, 0.73f)) {
+            val y = size.height * yf
+            drawCircle(
+                color = color,
+                radius = r,
+                center = Offset(cx, y),
+                style = Stroke(width = lw),
+            )
+            drawLine(
+                color = color,
+                start = Offset(cx + r + 3.2f * density, y),
+                end = Offset(size.width - 0.8f * density, y),
+                strokeWidth = lw,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
+/** 多选行左侧的圆形勾选框 */
+@Composable
+private fun SelectCheckCircle(selected: Boolean) {
+    val accent = KY_ACCENT
+    val border = KY_DIM2.copy(alpha = 0.6f)
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(if (selected) accent else Color.Transparent)
+            .border(1.5.dp, if (selected) accent else border, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Canvas(modifier = Modifier.size(11.dp)) {
+                val stroke = 1.8f * density
+                val p1 = Offset(size.width * 0.16f, size.height * 0.52f)
+                val p2 = Offset(size.width * 0.42f, size.height * 0.78f)
+                val p3 = Offset(size.width * 0.86f, size.height * 0.24f)
+                drawLine(Color.White, p1, p2, strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(Color.White, p2, p3, strokeWidth = stroke, cap = StrokeCap.Round)
+            }
+        }
+    }
+}
+
+/** 多选态底栏：全选 / 取消 / 批量删除（进回收站） */
+@Composable
+private fun RecordsSelectBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onToggleAll: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val dangerRed = Color(0.72f, 0.20f, 0.16f)
+    val enabled = selectedCount > 0
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(62.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .height(36.dp)
+                .recordRowPress(onTap = onToggleAll)
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text_(
+                text = if (allSelected) "取消全选" else "全选",
+                fontSize = 13f,
+                lineHeight = 20f,
+                color = KY_INK,
+            )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        Box(
+            modifier = Modifier
+                .height(36.dp)
+                .recordRowPress(onTap = onCancel)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text_(
+                text = "取消",
+                fontSize = 13f,
+                lineHeight = 20f,
+                color = KY_DIM,
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        val pillShape = RoundedCornerShape(18.dp)
+        Box(
+            modifier = Modifier
+                .height(36.dp)
+                .clip(pillShape)
+                .glassMaterial(pillShape, control = true)
+                .background(if (enabled) dangerRed.copy(alpha = 0.10f) else Color.Transparent)
+                .border(
+                    width = 0.7.dp,
+                    color = if (enabled) dangerRed.copy(alpha = 0.38f) else KY_LINE,
+                    shape = pillShape,
+                )
+                .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+                .pressSpring(scale = 0.96f, haptic = false) {
+                    if (enabled) onDelete()
+                }
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text_(
+                text = if (enabled) "删除 ($selectedCount)" else "删除",
+                fontSize = 12.5f,
+                lineHeight = 18f,
+                weight = 500,
+                color = if (enabled) dangerRed else KY_DIM2,
+            )
+        }
+    }
 }
 
 /** 两个常驻等宽标签，只有一根短线，和内容共用同一个进度。 */

@@ -24,8 +24,50 @@ final class DrawerModel: ObservableObject {
     @Published var menuId: String = ""
     @Published var swipeId: String = ""
     @Published var swipeDx: CGFloat = 0
+    @Published var selecting: Bool = false
+    @Published var selectedIds: Set<String> = []
     /// 刚弹出菜单时短暂忽略空白点击（否则长按松手那一下就把菜单关了）
     var suppressUntil: Date = .distantPast
+
+    func enterSelect(initialId: String? = nil) {
+        selecting = true
+        if let id = initialId, !id.isEmpty {
+            selectedIds = [id]
+        } else {
+            selectedIds = []
+        }
+        menuId = ""
+        swipeId = ""
+        swipeDx = 0
+    }
+
+    func exitSelect() {
+        selecting = false
+        selectedIds = []
+    }
+
+    func toggleSelect(_ id: String) {
+        if selectedIds.contains(id) {
+            selectedIds.remove(id)
+        } else {
+            selectedIds.insert(id)
+        }
+    }
+
+    var allFilteredSelected: Bool {
+        let ids = filtered.map(\.id)
+        return !ids.isEmpty && ids.allSatisfy { selectedIds.contains($0) }
+    }
+
+    func toggleSelectAll() {
+        let ids = filtered.map(\.id)
+        guard !ids.isEmpty else { return }
+        if allFilteredSelected {
+            selectedIds.subtract(ids)
+        } else {
+            selectedIds.formUnion(ids)
+        }
+    }
 
     struct RecItem: Identifiable, Equatable {
         let id: String, q: String, bg: String, gua: String, cat: String
@@ -102,6 +144,11 @@ final class DrawerModel: ObservableObject {
             self.rules = ls
             self.dead = ds
             if self.detailId != "" && !rs.contains(where: { $0.id == self.detailId }) { self.detailId = "" }
+            if self.selecting {
+                let valid = Set(rs.map(\.id))
+                self.selectedIds = self.selectedIds.intersection(valid)
+                if rs.isEmpty { self.selecting = false }
+            }
         }
         if open {
             withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { apply() }
@@ -149,6 +196,7 @@ struct NativeDrawer: View {
                 s.menuId = ""
                 s.swipeId = ""
                 s.swipeDx = 0
+                s.exitSelect()
                 /* 抽屉收起 ⇒ 回收站页也退回去，下次打开还是记录页 */
                 s.trashPage = false
             }
@@ -230,15 +278,88 @@ struct NativeDrawer: View {
             .animation(reduceTabMotion ? nil : xlrSpringUI, value: s.ruleId)
 
             /* 底部「回收站」胶囊与「设置」入口仅属于列表/回收站层；
-               进入单条卦例或准则详情时全部收起，留出干净完整的阅读与复盘空间。 */
+               进入单条卦例或准则详情时全部收起，留出干净完整的阅读与复盘空间。
+               进入多选态时原地切换成批量操作栏。 */
             if !inDetail {
-                trashPill
-                Rectangle().fill(m.line).frame(height: 1)
-                settingsRow
+                if s.selecting && !s.trashPage && s.tab == "cases" {
+                    Rectangle().fill(m.line).frame(height: 1)
+                    selectActionBar
+                } else {
+                    trashPill
+                    Rectangle().fill(m.line).frame(height: 1)
+                    settingsRow
+                }
             }
         }
         .frame(width: panelW)
         .clipShape(RightRoundedRect(radius: 26))
+    }
+
+    /* 多选态底栏：全选 / 取消 / 批量删除（进回收站） */
+    private var selectActionBar: some View {
+        let validIds = Set(s.recs.map(\.id))
+        let pickedIds = s.selectedIds.intersection(validIds)
+        let count = pickedIds.count
+        let dangerRed = Color(.sRGB, red: 0.72, green: 0.20, blue: 0.16)
+        return HStack(spacing: 10) {
+            Button(action: {
+                haptic(.light)
+                s.toggleSelectAll()
+            }) {
+                Text(s.allFilteredSelected ? "取消全选" : "全选")
+                    .font(.system(size: 13))
+                    .foregroundColor(m.ink)
+                    .padding(.horizontal, 6)
+                    .frame(height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
+
+            Button(action: {
+                haptic(.light)
+                s.exitSelect()
+            }) {
+                Text("取消")
+                    .font(.system(size: 13))
+                    .foregroundColor(m.dim)
+                    .padding(.horizontal, 8)
+                    .frame(height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button(action: {
+                guard count > 0 else { return }
+                let toDel = pickedIds
+                haptic(.medium)
+                withAnimation(reduceTabMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
+                    s.recs.removeAll { toDel.contains($0.id) }
+                    s.exitSelect()
+                }
+                s.act("delMany", Array(toDel).joined(separator: "\n"))
+            }) {
+                Text(count > 0 ? "删除 (\(count))" : "删除")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(count > 0 ? dangerRed : m.dim2)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .liquidGlass(
+                        in: Capsule(),
+                        tint: count > 0 ? dangerRed.opacity(0.10) : nil,
+                        interactive: count > 0,
+                        fallbackFill: m.ctl,
+                        strokeColor: count > 0 ? dangerRed.opacity(0.38) : m.edge.opacity(0.5),
+                        strokeWidth: 0.6
+                    )
+            }
+            .buttonStyle(.plain)
+            .opacity(count > 0 ? 1 : 0.45)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(height: 62)
     }
 
     /* 记录页（搜索 + 页签 + 列表） */
@@ -523,7 +644,7 @@ struct NativeDrawer: View {
                         s.tab = "cases"; s.detailId = ""; s.menuId = ""; s.ruleId = ""
                     }
                     tabItem("准则 \(s.rules.count)", width: half, on: rulesSelected) {
-                        s.tab = "rules"; s.detailId = ""; s.menuId = ""; s.ruleId = ""
+                        s.tab = "rules"; s.detailId = ""; s.menuId = ""; s.ruleId = ""; s.exitSelect()
                     }
                 }
             }
@@ -576,15 +697,42 @@ struct NativeDrawer: View {
                 .padding(20)
             Spacer(minLength: 0)
         } else {
+            let groups = s.grouped()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(s.grouped()) { g in
-                        Text(dayLabel(g.id))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(m.dim2)
-                            .padding(.leading, 20)
-                            .padding(.top, 18)
-                            .padding(.bottom, 6)
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { idx, g in
+                        HStack(alignment: .center, spacing: 8) {
+                            Text(dayLabel(g.id))
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(m.dim2)
+                            Spacer(minLength: 0)
+                            if idx == 0 {
+                                Button(action: {
+                                    haptic(.light)
+                                    if s.selecting { s.exitSelect() } else { s.enterSelect() }
+                                }) {
+                                    if s.selecting {
+                                        Text("完成")
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundColor(m.accent)
+                                            .padding(.horizontal, 4)
+                                            .frame(height: 26)
+                                            .contentShape(Rectangle())
+                                    } else {
+                                        MultiSelectGlyph(color: m.dim2)
+                                            .frame(width: 17, height: 15)
+                                            .frame(width: 32, height: 26, alignment: .trailing)
+                                            .contentShape(Rectangle())
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(s.selecting ? "完成多选" : "多选")
+                            }
+                        }
+                        .padding(.leading, 20)
+                        .padding(.trailing, 18)
+                        .padding(.top, 18)
+                        .padding(.bottom, 6)
                         ForEach(g.rows) { r in
                             RecRowView(m: m, s: s, r: r, reduceMotion: reduceTabMotion)
                                 .transition(
@@ -661,6 +809,28 @@ struct NativeDrawer: View {
     }
 }
 
+/// 多选图标（两枚小圆点 + 两条短横线，对应参考图右侧样式）
+private struct MultiSelectGlyph: View {
+    let color: Color
+    var body: some View {
+        Canvas { ctx, size in
+            let r = min(size.height * 0.17, 2.5)
+            let cx = r + 0.8
+            let y1 = size.height * 0.27
+            let y2 = size.height * 0.73
+            let lw: CGFloat = 1.35
+            for y in [y1, y2] {
+                let circle = Path(ellipseIn: CGRect(x: cx - r, y: y - r, width: r * 2, height: r * 2))
+                ctx.stroke(circle, with: .color(color), lineWidth: lw)
+                var line = Path()
+                line.move(to: CGPoint(x: cx + r + 3.2, y: y))
+                line.addLine(to: CGPoint(x: size.width - 0.8, y: y))
+                ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+            }
+        }
+    }
+}
+
 // MARK: - 一行
 
 private struct RecRowView: View {
@@ -677,10 +847,21 @@ private struct RecRowView: View {
         RecRowNativeCell(
             title: titleText,
             showDot: r.fb == "对",
+            selecting: s.selecting,
+            selected: s.selectedIds.contains(r.id),
             dark: m.dark,
             ink: UIColor(m.ink),
+            dim2: UIColor(m.dim2),
             accent: UIColor(m.accent),
             onTap: { s.detailId = r.id },
+            onToggleSelect: {
+                haptic(.light)
+                s.toggleSelect(r.id)
+            },
+            onStartSelect: {
+                haptic(.light)
+                s.enterSelect(initialId: r.id)
+            },
             onOpen: { s.detailId = r.id },
             onMarkYes: { s.act("fb", "\(r.id)|对") },
             onMarkNo: { s.act("fb", "\(r.id)|错"); s.detailId = r.id },
@@ -703,10 +884,15 @@ private struct RecRowView: View {
 private struct RecRowNativeCell: UIViewRepresentable {
     let title: String
     let showDot: Bool
+    let selecting: Bool
+    let selected: Bool
     let dark: Bool
     let ink: UIColor
+    let dim2: UIColor
     let accent: UIColor
     let onTap: () -> Void
+    let onToggleSelect: () -> Void
+    let onStartSelect: () -> Void
     let onOpen: () -> Void
     let onMarkYes: () -> Void
     let onMarkNo: () -> Void
@@ -720,7 +906,8 @@ private struct RecRowNativeCell: UIViewRepresentable {
     func makeUIView(context: Context) -> RecRowHostView {
         let v = RecRowHostView()
         v.coordinator = context.coordinator
-        v.configure(title: title, showDot: showDot, dark: dark, ink: ink, accent: accent)
+        v.configure(title: title, showDot: showDot, selecting: selecting, selected: selected,
+                    dark: dark, ink: ink, dim2: dim2, accent: accent, animated: false)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
         tap.cancelsTouchesInView = false
         v.addGestureRecognizer(tap)
@@ -732,14 +919,19 @@ private struct RecRowNativeCell: UIViewRepresentable {
     func updateUIView(_ uiView: RecRowHostView, context: Context) {
         context.coordinator.parent = self
         uiView.coordinator = context.coordinator
-        uiView.configure(title: title, showDot: showDot, dark: dark, ink: ink, accent: accent)
+        uiView.configure(title: title, showDot: showDot, selecting: selecting, selected: selected,
+                         dark: dark, ink: ink, dim2: dim2, accent: accent, animated: true)
     }
 
     final class RecRowHostView: UIView {
         weak var coordinator: Coordinator?
         private let pressBg = UIView()
+        private let checkBox = UIView()
+        private let checkMark = UIImageView()
         private let label = UILabel()
         private let dot = UIView()
+        private var labelLeading: NSLayoutConstraint!
+        private var wasSelecting = false
         private var isDark = false
         private var inkColor: UIColor = .label
 
@@ -755,6 +947,22 @@ private struct RecRowNativeCell: UIViewRepresentable {
             pressBg.translatesAutoresizingMaskIntoConstraints = false
             addSubview(pressBg)
 
+            checkBox.layer.cornerRadius = 10
+            checkBox.layer.borderWidth = 1.5
+            checkBox.isUserInteractionEnabled = false
+            checkBox.translatesAutoresizingMaskIntoConstraints = false
+            checkBox.alpha = 0
+            addSubview(checkBox)
+
+            let cfg = UIImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
+            checkMark.image = UIImage(systemName: "checkmark", withConfiguration: cfg)
+            checkMark.tintColor = .white
+            checkMark.contentMode = .scaleAspectFit
+            checkMark.isUserInteractionEnabled = false
+            checkMark.translatesAutoresizingMaskIntoConstraints = false
+            checkMark.isHidden = true
+            checkBox.addSubview(checkMark)
+
             label.font = UIFont.systemFont(ofSize: 16, weight: .regular)
             label.numberOfLines = 1
             label.lineBreakMode = .byTruncatingTail
@@ -766,13 +974,23 @@ private struct RecRowNativeCell: UIViewRepresentable {
             dot.translatesAutoresizingMaskIntoConstraints = false
             addSubview(dot)
 
+            labelLeading = label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20)
+
             NSLayoutConstraint.activate([
                 pressBg.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
                 pressBg.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
                 pressBg.topAnchor.constraint(equalTo: topAnchor, constant: 2),
                 pressBg.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
 
-                label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+                checkBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+                checkBox.centerYAnchor.constraint(equalTo: centerYAnchor),
+                checkBox.widthAnchor.constraint(equalToConstant: 20),
+                checkBox.heightAnchor.constraint(equalToConstant: 20),
+
+                checkMark.centerXAnchor.constraint(equalTo: checkBox.centerXAnchor),
+                checkMark.centerYAnchor.constraint(equalTo: checkBox.centerYAnchor),
+
+                labelLeading,
                 label.centerYAnchor.constraint(equalTo: centerYAnchor),
                 label.trailingAnchor.constraint(lessThanOrEqualTo: dot.leadingAnchor, constant: -8),
 
@@ -785,13 +1003,30 @@ private struct RecRowNativeCell: UIViewRepresentable {
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-        func configure(title: String, showDot: Bool, dark: Bool, ink: UIColor, accent: UIColor) {
+        func configure(title: String, showDot: Bool, selecting: Bool, selected: Bool,
+                       dark: Bool, ink: UIColor, dim2: UIColor, accent: UIColor, animated: Bool) {
             isDark = dark
             inkColor = ink
             label.text = title
             label.textColor = ink
             dot.backgroundColor = accent.withAlphaComponent(0.75)
             dot.isHidden = !showDot
+
+            checkBox.backgroundColor = selected ? accent : .clear
+            checkBox.layer.borderColor = (selected ? accent : dim2.withAlphaComponent(0.6)).cgColor
+            checkMark.isHidden = !selected
+
+            let modeChanged = selecting != wasSelecting
+            wasSelecting = selecting
+            labelLeading.constant = selecting ? 48 : 20
+            if animated && modeChanged {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                    self.checkBox.alpha = selecting ? 1 : 0
+                    self.layoutIfNeeded()
+                }
+            } else {
+                checkBox.alpha = selecting ? 1 : 0
+            }
         }
 
         func setPressed(_ on: Bool) {
@@ -820,11 +1055,16 @@ private struct RecRowNativeCell: UIViewRepresentable {
         init(_ parent: RecRowNativeCell) { self.parent = parent }
 
         @objc func handleTap() {
-            parent.onTap()
+            if parent.selecting {
+                parent.onToggleSelect()
+            } else {
+                parent.onTap()
+            }
         }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                     configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+            if parent.selecting { return nil }
             if let host = interaction.view as? RecRowHostView {
                 host.setPressed(false)
             }
@@ -842,11 +1082,14 @@ private struct RecRowNativeCell: UIViewRepresentable {
                 let copy = UIAction(title: "复制断辞", image: UIImage(systemName: "doc.on.doc")) { _ in
                     self.parent.onCopy()
                 }
+                let multi = UIAction(title: "多选", image: UIImage(systemName: "checklist")) { _ in
+                    self.parent.onStartSelect()
+                }
                 let del = UIAction(title: "删除", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
                     self.parent.onDelete()
                 }
                 let delGroup = UIMenu(title: "", options: .displayInline, children: [del])
-                return UIMenu(title: "", children: [open, yes, no, copy, delGroup])
+                return UIMenu(title: "", children: [open, yes, no, copy, multi, delGroup])
             }
         }
 

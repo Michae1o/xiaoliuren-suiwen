@@ -156,6 +156,7 @@ function askModel() {
   var waitTimer = null;
   function renderWait(burst) {
     var txt = isGolden ? waitGold[waitIdx % waitGold.length] : waitNormal[waitIdx % waitNormal.length];
+    /* 灵光一现：触发时 ::before 漫起横向淡金雾气（雾纹理）；字面继续金光扫过 */
     doc.innerHTML =
       '<div class="xlr-wait' + (isGolden ? ' gold' : '') + (burst ? ' burst' : '') + '">' +
         '<div class="xlr-wait-row">' +

@@ -287,10 +287,17 @@ html body #q:focus, html body #bg:focus {
   0% { background-position: 140% 0; }
   100% { background-position: -140% 0; }
 }
-@keyframes xlrGoldBurst {
-  0% { opacity: 0; transform: scale(0.92); }
-  30% { opacity: 0.34; }
-  100% { opacity: 0; transform: scale(1.06); }
+@keyframes xlrGoldMist {
+  0% { opacity: 0; transform: translateX(-5px) scale(0.86); }
+  4% { opacity: 1; }
+  22% { opacity: 0.42; }
+  78% { opacity: 0.38; transform: translateX(2px) scale(1.06); }
+  100% { opacity: 0; transform: translateX(6px) scale(1.12); }
+}
+@keyframes xlrGoldCore {
+  0% { opacity: 0; transform: scale(0.80); }
+  5% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.34); }
 }
 .xlr-wait {
   position: relative;
@@ -375,14 +382,61 @@ html[data-skin="hei"] .xlr-wait-sub,
 html[data-skin="mg"] .xlr-wait-sub {
   color: #E8C572;
 }
+/* 灵光一现：触发时漫起「一股横向的淡金雾气」——
+   用一张域扭曲分形噪声雾纹理（xlr-gold-mist.webp，横向絮状、四边 alpha=0，⛔ 不是圆斑也不是任何几何形），
+   纹理铺满放大的雾层（left/right -70px、top/bottom -44px），按关键帧淡入 → 轻漂 → 散尽（2.2 秒）；
+   期间字面维持原来的金色流光扫过。 */
 .xlr-wait.gold.burst::before {
   content: "";
   position: absolute;
-  inset: 8px -6px;
-  border-radius: 10px;
-  background: radial-gradient(circle at 24% 50%, #F5D88A, transparent 72%);
+  left: -70px;
+  right: -70px;
+  top: -44px;
+  bottom: -44px;
+  z-index: 0;
   pointer-events: none;
-  animation: xlrGoldBurst 820ms var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+  background-image: url("../assets/fog/xlr-gold-mist.webp");
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  animation: xlrGoldMist 2200ms linear both;
+}
+/* 乍现芯闪：亮金大光斑，0.46s 内从中心胀散（「宝箱盖一掀」那一下，一出来就散掉） */
+.xlr-wait.gold.burst::after {
+  content: "";
+  position: absolute;
+  left: -70px;
+  right: -70px;
+  top: -44px;
+  bottom: -44px;
+  z-index: 0;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-image:
+    radial-gradient(52px 46px at 116px 54%, rgba(243, 190, 86, 0.60), rgba(243, 190, 86, 0) 70%),
+    radial-gradient(64px 56px at 148px 51%, rgba(243, 190, 86, 0.84), rgba(243, 190, 86, 0) 70%),
+    radial-gradient(78px 68px at 196px 49%, rgba(244, 192, 88, 0.96), rgba(244, 192, 88, 0) 70%),
+    radial-gradient(60px 52px at 196px 48%, rgba(255, 208, 104, 0.62), rgba(255, 208, 104, 0) 70%),
+    radial-gradient(68px 58px at 246px 51%, rgba(243, 190, 86, 0.86), rgba(243, 190, 86, 0) 70%),
+    radial-gradient(52px 44px at 286px 54%, rgba(243, 190, 86, 0.62), rgba(243, 190, 86, 0) 70%);
+  animation: xlrGoldCore 460ms linear both;
+}
+html[data-skin="hei"] .xlr-wait.gold.burst::after,
+html[data-skin="mg"] .xlr-wait.gold.burst::after {
+  background-image:
+    radial-gradient(52px 46px at 116px 54%, rgba(255, 246, 214, 0.54), rgba(255, 246, 214, 0) 70%),
+    radial-gradient(64px 56px at 148px 51%, rgba(255, 246, 214, 0.78), rgba(255, 246, 214, 0) 70%),
+    radial-gradient(78px 68px at 196px 49%, rgba(255, 248, 220, 0.90), rgba(255, 248, 220, 0) 70%),
+    radial-gradient(60px 52px at 196px 48%, rgba(255, 250, 232, 0.56), rgba(255, 250, 232, 0) 70%),
+    radial-gradient(68px 58px at 246px 51%, rgba(255, 246, 214, 0.80), rgba(255, 246, 214, 0) 70%),
+    radial-gradient(52px 44px at 286px 54%, rgba(255, 246, 214, 0.56), rgba(255, 246, 214, 0) 70%);
+}
+/* 雾气垫在字下面（before 是定位层，不压回 z-index 会把字冲白） */
+.xlr-wait.gold.burst .xlr-wait-row,
+.xlr-wait.gold.burst .xlr-wait-sub { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .xlr-wait.gold.burst::before,
+  .xlr-wait.gold.burst::after { animation: none; opacity: 0; }
 }
 
 /* 7. 皮肤菜单双层圆色珠（与手机端一脉相承，悬停轻缩放） */

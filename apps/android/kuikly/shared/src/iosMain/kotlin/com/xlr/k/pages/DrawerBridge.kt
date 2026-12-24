@@ -107,6 +107,10 @@ private fun findRec(id: String): MutableMap<String, String>? =
 internal fun applyDrawerAct(k: String, v: String) {
     when (k) {
         "del" -> RecStore.del(v)
+        "delMany" -> {
+            val ids = v.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            if (ids.isNotEmpty()) RecStore.delMany(ids)
+        }
         /* 回收站：单条还原 / 彻底删（老接口留着），以及整页那颗「一键还原 / 清理」 */
         "restore" -> RecStore.restore(v)
         "purge" -> RecStore.purge(v)

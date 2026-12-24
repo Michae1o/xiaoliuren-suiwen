@@ -132,9 +132,72 @@ object PlatformIos {
 
     // ---------------------------------------------------------------- 网络
 
+    /* 非流式响应 → 正文（与安卓 LlmHost.extract 同口径）：
+         OpenAI    choices[0].message.content
+         Anthropic content[].text（type=text）
+         出错体    {"error":{"message":"…"}} → 抛人话
+       其余按原文截断。
+       ⚠ 2026-12-23：以前 Platform.chat 直接把整段响应 JSON 当正文返回 —— 主解卦走的是流式，看不出毛病；
+       但「灵感胶囊」(askModel) 与「测试连接」拿到的都是整段 JSON ⇒ parseFollowSuggestions 切不出短行
+       ⇒ 胶囊永远不出现（现象：「只看到『正在结合本卦推敲追问思路』，之后啥都没了」）。 */
+    private fun jsonStrAt(s: String, from: Int): String {
+        var i = from
+        while (i < s.length && (s[i].isWhitespace() || s[i] == ':')) i++
+        if (i >= s.length || s[i] != '"') return ""
+        i++
+        val sb = StringBuilder()
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '"') break
+            if (c == '\\' && i + 1 < s.length) {
+                sb.append(c).append(s[i + 1])
+                i += 2
+                continue
+            }
+            sb.append(c)
+            i++
+        }
+        return com.xlr.k.judge.junesc(sb.toString())
+    }
+
+    private fun extractChatText(raw: String): String {
+        val mi = raw.indexOf("\"message\"")
+        if (mi >= 0) {
+            val ci = raw.indexOf("\"content\"", mi)
+            if (ci >= 0) {
+                val v = jsonStrAt(raw, ci + 9)
+                if (v.isNotEmpty()) return v
+            }
+        }
+        val ai = raw.indexOf("\"content\"")
+        if (ai >= 0) {
+            val sb = StringBuilder()
+            var i = ai
+            while (true) {
+                val ti = raw.indexOf("\"type\"", i)
+                if (ti < 0) break
+                if (jsonStrAt(raw, ti + 6) == "text") {
+                    val xi = raw.indexOf("\"text\"", ti)
+                    if (xi >= 0) sb.append(jsonStrAt(raw, xi + 6))
+                }
+                i = ti + 6
+            }
+            if (sb.isNotEmpty()) return sb.toString()
+        }
+        val ei = raw.indexOf("\"error\"")
+        if (ei >= 0) {
+            val em = raw.indexOf("\"message\"", ei)
+            if (em >= 0) {
+                val m = jsonStrAt(raw, em + 9)
+                if (m.isNotEmpty()) throw IllegalStateException(m)
+            }
+        }
+        return raw.take(4000)
+    }
+
     private fun installNet() {
         Platform.chat = { url, headers, body ->
-            httpText(url, headers, body, method = "POST")
+            extractChatText(httpText(url, headers, body, method = "POST"))
         }
         Platform.list = { url, headers ->
             parseModelIds(httpText(url, headers, null, method = "GET"))

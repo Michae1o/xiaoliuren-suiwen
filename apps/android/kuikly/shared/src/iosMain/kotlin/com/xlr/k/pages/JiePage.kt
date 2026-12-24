@@ -11,6 +11,7 @@ import com.tencent.kuikly.compose.ui.input.pointer.pointerInput
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.clickable
 import com.tencent.kuikly.compose.animation.core.Animatable
+import com.tencent.kuikly.compose.animation.core.LinearEasing
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.ui.draw.clipToBounds
 import com.tencent.kuikly.compose.ui.geometry.Offset
@@ -42,6 +43,7 @@ import com.tencent.kuikly.compose.foundation.layout.fillMaxSize
 import com.tencent.kuikly.compose.foundation.layout.padding
 import com.tencent.kuikly.compose.foundation.Canvas
 import com.tencent.kuikly.compose.foundation.layout.size
+import com.tencent.kuikly.compose.ui.graphics.drawscope.DrawScope
 import com.tencent.kuikly.compose.ui.graphics.drawscope.Stroke
 import com.tencent.kuikly.compose.foundation.layout.offset
 import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +51,8 @@ import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
 import com.tencent.kuikly.compose.ui.draw.drawBehind
 import com.tencent.kuikly.compose.ui.graphics.Color
+import com.tencent.kuikly.compose.ui.graphics.Path
+import com.tencent.kuikly.compose.ui.graphics.StrokeCap
 import com.xlr.k.judge.Cast
 import com.xlr.k.judge.Context
 import kotlinx.datetime.toLocalDateTime
@@ -357,6 +361,11 @@ internal fun ShimmerWaveText(
     }
 }
 
+/* 叁页等待模型首字时的仪式感候语：
+   · 无前缀点、无省略号、无光标，纯文字浮光掠过；
+   · 15% 灵光率触发「灵光一现」：先漫起一股横向的淡金雾气（几团浓淡不一的柔光斑错落叠成——
+     无固定形状、无边界），约 90ms 乍起满亮再落回淡雾，存续 2.2 秒；期间候语保持金色流光扫过。
+     ⛔ 不要任何规整图形（星芒/圆环/光块）：定。 */
 @Composable
 private fun SolvingWaitBanner() {
     var golden by remember { mutableStateOf(kotlin.random.Random.nextFloat() < 0.15f) }
@@ -368,13 +377,13 @@ private fun SolvingWaitBanner() {
     }
     val textAlpha = remember { Animatable(0f) }
     val shimmer = remember { Animatable(0f) }
-    val burst = remember { Animatable(0f) }
+    val mist = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
         if (golden) {
             Platform.haptic?.invoke(1)
-            burst.snapTo(0f)
-            burst.animateTo(1f, tween(820, easing = KY_EASE_OUT))
+            mist.snapTo(0f)
+            mist.animateTo(1f, tween(2200, easing = LinearEasing))
         }
     }
 
@@ -395,8 +404,8 @@ private fun SolvingWaitBanner() {
                 golden = true
                 phraseIdx = kotlin.random.Random.nextInt(WAIT_PHRASES_GOLD.size)
                 Platform.haptic?.invoke(1)
-                burst.snapTo(0f)
-                burst.animateTo(1f, tween(820, easing = KY_EASE_OUT))
+                mist.snapTo(0f)
+                mist.animateTo(1f, tween(2200, easing = LinearEasing))
             } else {
                 val poolSize = if (golden) WAIT_PHRASES_GOLD.size else WAIT_PHRASES_NORMAL.size
                 phraseIdx = (phraseIdx + 1 + kotlin.random.Random.nextInt(maxOf(1, poolSize - 1))) % poolSize
@@ -409,7 +418,8 @@ private fun SolvingWaitBanner() {
     val peakNormal = if (Skin.dark) Color(0xFFFFFFFF) else Color(0xFFD8D2C6)
     val baseGold = if (Skin.dark) Color(0xFFC8A04A) else Color(0xFF9F711E)
     val peakGold = if (Skin.dark) Color(0xFFFFF8DC) else Color(0xFFF6D98B)
-    val goldGlow = if (Skin.dark) Color(0xFFFFF3C4) else Color(0xFFF5D88A)
+    /* 芯闪色：浅底琥珀金，深底亮金 */
+    val goldCore = if (Skin.dark) Color(0xFFFFF4CC) else Color(0xFFF2BE56)
     val text = if (golden) WAIT_PHRASES_GOLD[phraseIdx % WAIT_PHRASES_GOLD.size]
                else WAIT_PHRASES_NORMAL[phraseIdx % WAIT_PHRASES_NORMAL.size]
 
@@ -418,21 +428,23 @@ private fun SolvingWaitBanner() {
             .fillMaxWidth()
             .padding(horizontal = 18.dp, vertical = 28.dp)
     ) {
-        if (golden && burst.value > 0f && burst.value < 0.99f) {
-            val bAlpha = (1f - burst.value) * 0.28f
-            val bScale = 0.88f + 0.18f * burst.value
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .graphicsLayer {
-                        alpha = bAlpha
-                        scaleX = bScale
-                        scaleY = bScale
-                    }
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(goldGlow)
+        /* 雾气：matchParentSize 的雾纹理图（不参与测量）+ 0.42 秒芯闪画布；都在字下面 */
+        val mt = mist.value
+        if (golden && mt > 0f && mt < 0.999f) {
+            com.tencent.kuikly.compose.foundation.Image(
+                painter = com.tencent.kuikly.compose.coil3.rememberAsyncImagePainter("assets://common/fog/xlr-gold-mist.png"),
+                contentDescription = null,
+                contentScale = com.tencent.kuikly.compose.ui.layout.ContentScale.FillBounds,
+                modifier = Modifier.matchParentSize().graphicsLayer {
+                    alpha = goldMistAlpha(mt)
+                    scaleX = goldMistScale(mt)
+                    scaleY = goldMistScale(mt)
+                    translationX = goldMistDx(mt) * density
+                },
             )
+            if (mt < 0.19f) {
+                Canvas(modifier = Modifier.matchParentSize()) { drawGoldFlash(mt, goldCore) }
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -465,6 +477,46 @@ private fun SolvingWaitBanner() {
         }
     }
 }
+
+/* 灵光一现 · 横向淡金雾气（2.2 秒）：
+   一张域扭曲分形噪声雾纹理 assets://common/fog/xlr-gold-mist.png（横向絮状、四边 alpha=0），
+   与 CSS 同一套关键帧：0→4% 乍起满亮，22% 落回 0.42，78% 0.38，100% 散尽；期间轻漂、微胀。
+   ⛔ 不画圆点/星芒/几何形（那些都看得出边）。 */
+private fun goldMistAlpha(t: Float): Float = when {
+    t < 0.04f -> t / 0.04f
+    t < 0.22f -> 1f - (t - 0.04f) / 0.18f * 0.58f
+    t < 0.78f -> 0.42f - (t - 0.22f) / 0.56f * 0.04f
+    else -> 0.38f * (1f - (t - 0.78f) / 0.22f).coerceIn(0f, 1f)
+}
+
+private fun goldMistScale(t: Float): Float =
+    if (t < 0.78f) 0.86f + (t / 0.78f) * 0.20f else 1.06f + ((t - 0.78f) / 0.22f) * 0.06f
+
+private fun goldMistDx(t: Float): Float =
+    if (t < 0.78f) -5f + (t / 0.78f) * 7f else 2f + ((t - 0.78f) / 0.22f) * 4f
+
+/* 乍现芯闪（0–0.42s）：几团柔光从中心胀散 —— 只有软渐变光，没有形与边（「宝箱盖一掀」那一下） */
+private fun DrawScope.drawGoldFlash(t: Float, core: Color) {
+    if (t >= 0.19f) return
+    val cy = 20.dp.toPx()
+    val hub = 92.dp.toPx()
+    val k = (t / 0.19f).coerceIn(0f, 1f)
+    val u = 1f - k
+    val ca = u * u
+    val g2 = 0.80f + 0.28f * k
+    fun coreBlob(xDp: Float, yDp: Float, rDp: Float, k2: Float) {
+        val x = hub + (xDp.dp.toPx() - hub) * g2
+        softGlow(x, cy + yDp.dp.toPx(), rDp.dp.toPx() * g2, core, (ca * k2).coerceIn(0f, 1f))
+    }
+    coreBlob(48f, 0f, 14f, 0.66f)
+    coreBlob(70f, -1f, 16f, 0.86f)
+    coreBlob(95f, -2f, 18f, 0.96f)
+    coreBlob(95f, -3f, 12f, 0.68f)
+    coreBlob(120f, 0f, 16f, 0.88f)
+    coreBlob(143f, 1f, 14f, 0.62f)
+}
+
+
 
 /* 解卦中的柔和呼吸光标 */
 @Composable
