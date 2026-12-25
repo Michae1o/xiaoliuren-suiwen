@@ -8,10 +8,10 @@ final class DrawerModel: ObservableObject {
     @Published var open: Bool = false
     /// 0 = 全收起，1 = 全打开（跟手用）
     @Published var prog: CGFloat = 0
-    @Published var recs: [RecItem] = []
+    @Published var recs: [RecItem] = [] { didSet { _groupedCache = nil } }
     @Published var rules: [RuleItem] = []
     /// 回收站（已删、可还原）
-    @Published var dead: [DeadItem] = []
+    @Published var dead: [DeadItem] = [] { didSet { _deadGroupedCache = nil } }
     /// 整个抽屉切成回收站页（点底部胶囊升起 / 再点收起）
     @Published var trashPage = false
     @Published var tab: String = "cases"
@@ -19,7 +19,7 @@ final class DrawerModel: ObservableObject {
     @Published var modelReady = true
     /// 流式文本（复盘 / 追问共用，Kotlin 每来一段就覆盖成累计全文）
     @Published var live: String = ""
-    @Published var q: String = ""
+    @Published var q: String = "" { didSet { _groupedCache = nil } }
     @Published var detailId: String = ""
     @Published var menuId: String = ""
     @Published var swipeId: String = ""
@@ -104,7 +104,11 @@ final class DrawerModel: ObservableObject {
         let rows: [RecItem]
     }
 
+    private var _groupedCache: [DayGroup]?
+    private var _deadGroupedCache: [DeadDayGroup]?
+
     func grouped() -> [DayGroup] {
+        if let cached = _groupedCache { return cached }
         var order: [String] = []
         var map: [String: [RecItem]] = [:]
         for r in filtered {
@@ -112,7 +116,28 @@ final class DrawerModel: ObservableObject {
             if map[day] == nil { order.append(day); map[day] = [] }
             map[day]?.append(r)
         }
-        return order.map { DayGroup(id: $0, rows: map[$0] ?? []) }
+        let out = order.map { DayGroup(id: $0, rows: map[$0] ?? []) }
+        _groupedCache = out
+        return out
+    }
+
+    struct DeadDayGroup: Identifiable {
+        let id: String
+        let rows: [DeadItem]
+    }
+
+    func groupedDead() -> [DeadDayGroup] {
+        if let cached = _deadGroupedCache { return cached }
+        var order: [String] = []
+        var map: [String: [DeadItem]] = [:]
+        for d in dead {
+            let day = d.t.count >= 10 ? String(d.t.prefix(10)) : d.t
+            if map[day] == nil { order.append(day); map[day] = [] }
+            map[day]?.append(d)
+        }
+        let out = order.map { DeadDayGroup(id: $0, rows: map[$0] ?? []) }
+        _deadGroupedCache = out
+        return out
     }
 
     func load(_ json: String) {
@@ -169,6 +194,7 @@ struct NativeDrawer: View {
     @ObservedObject var s: DrawerModel
 
     @State private var closing = false
+    @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceTabMotion
 
     private var W: CGFloat { UIScreen.main.bounds.width }
@@ -185,6 +211,10 @@ struct NativeDrawer: View {
                 .modifier(DrawerSlide(s: s, width: panelW))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .onChange(of: searchFocused) { f in
+            if f { TapOutsideToDismiss.shared.install() } else { TapOutsideToDismiss.shared.remove() }
+        }
+        .onDisappear { TapOutsideToDismiss.shared.remove() }
         .onChange(of: s.open) { on in
             withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.86)) {
                 s.prog = on ? 1 : 0
@@ -192,6 +222,9 @@ struct NativeDrawer: View {
             if on {
                 s.sync()
             } else {
+                searchFocused = false
+                xlrEndEditing()
+                TapOutsideToDismiss.shared.remove()
                 s.detailId = ""
                 s.menuId = ""
                 s.swipeId = ""
@@ -204,6 +237,8 @@ struct NativeDrawer: View {
     }
 
     private func close() {
+        searchFocused = false
+        xlrEndEditing()
         s.open = false
         s.act("close", "")
     }
@@ -223,12 +258,13 @@ struct NativeDrawer: View {
             }
             /* ⛔ 关键防穿透层：iOS 26 上 Color.clear.glassEffect 的透明区域默认不拦截命中测试，
                不加这层实心极低透明拦截，点抽屉空白处或按钮边缘会直接穿透到背后的 DrawerBackdrop，
-               触发 close() 直接退回主页！点击面板空白仅收起长按菜单/左滑态，绝不关抽屉。 */
+               触发 close() 直接退回主页！点击面板空白仅收起长按菜单/左滑态/键盘，绝不关抽屉。 */
             Color.black.opacity(0.001)
                 .contentShape(RightRoundedRect(radius: 26))
                 .onTapGesture {
                     s.menuId = ""
                     s.swipeId = ""
+                    xlrEndEditing()
                 }
             RightRoundedRect(radius: 26)
                 .stroke(m.edge.opacity(m.dark ? 0.18 : 0.50), lineWidth: 1)
@@ -407,25 +443,21 @@ struct NativeDrawer: View {
         .padding(.vertical, 10)
     }
 
-    /* 回收站页（整块升起来的那一层）：标题 + 全部已删记录 + 一键还原 / 一键清理。
-       ⚠ 以前是「胶囊下面挂 10 条小行、每条两个小按钮」，判「用起来别扭」
-         ⇒ 改成整页：列表只读，底部两颗一键按钮。 */
+    /* 回收站页（与记录栏及安卓回收站统一：无分割线标题 + 按日分组 46pt 无框单行 + 原生液态玻璃还原/彻底删小胶囊 + 底部一键还原/清理）。 */
     private var trashPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("回收站")
-                    .font(.system(size: 20, weight: .medium, design: .serif))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundColor(m.ink)
                 Spacer(minLength: 0)
                 Text("\(s.dead.count) 则")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 13))
                     .foregroundColor(m.dim2)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.top, 56)
             .padding(.bottom, 10)
-
-            Rectangle().fill(m.line).frame(height: 1)
 
             if s.dead.isEmpty {
                 Text("回收站是空的。")
@@ -436,22 +468,25 @@ struct NativeDrawer: View {
                     .transition(.opacity)
                 Spacer(minLength: 0)
             } else {
+                let groups = s.groupedDead()
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(s.dead) { d in
-                            VStack(spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(groups) { g in
+                            Text(dayLabel(g.id))
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(m.dim2)
+                                .padding(.leading, 20)
+                                .padding(.trailing, 18)
+                                .padding(.top, 18)
+                                .padding(.bottom, 6)
+                            ForEach(g.rows) { d in
                                 HStack(spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(d.q.isEmpty ? "（没写所问）" : d.q)
-                                            .font(.system(size: 14))
-                                            .foregroundColor(m.ink)
-                                            .lineLimit(2)
-                                        Text(monthDay(d.t) + (d.t.count >= 16 ? "　" + String(d.t.suffix(5)) : ""))
-                                            .font(.system(size: 11))
-                                            .foregroundColor(m.dim2)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    /* 单条自己决定：还原回卦例本 / 彻底删 */
+                                    Text(d.q.isEmpty ? "未命名卦例" : d.q)
+                                        .font(.system(size: 16, weight: .regular))
+                                        .foregroundColor(m.ink)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                     LiquidGlassContainer(spacing: 6) {
                                         HStack(spacing: 6) {
                                             miniCapsule("还原", danger: false) {
@@ -469,23 +504,23 @@ struct NativeDrawer: View {
                                         }
                                     }
                                 }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                Rectangle().fill(m.line.opacity(0.6)).frame(height: 0.5)
-                                    .padding(.leading, 16)
+                                .padding(.leading, 20)
+                                .padding(.trailing, 16)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 46)
+                                .transition(
+                                    reduceTabMotion
+                                        ? .opacity
+                                        : .asymmetric(
+                                            insertion: .opacity,
+                                            removal: .opacity
+                                                .combined(with: .scale(scale: 0.94))
+                                                .combined(with: .move(edge: .leading))
+                                        )
+                                )
                             }
-                            .transition(
-                                reduceTabMotion
-                                    ? .opacity
-                                    : .asymmetric(
-                                        insertion: .opacity,
-                                        removal: .opacity
-                                            .combined(with: .scale(scale: 0.94))
-                                            .combined(with: .move(edge: .leading))
-                                    )
-                            )
                         }
-                        Spacer(minLength: 8)
+                        Spacer(minLength: 12)
                     }
                     .animation(reduceTabMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: s.dead)
                 }
@@ -596,6 +631,7 @@ struct NativeDrawer: View {
                         .font(.system(size: 15))
                         .foregroundColor(m.ink)
                         .accentColor(m.ink)
+                        .focused($searchFocused)
                 }
             }
             .padding(.horizontal, 15)
@@ -754,6 +790,7 @@ struct NativeDrawer: View {
             .simultaneousGesture(TapGesture().onEnded {
                 if s.menuId != "" && Date() > s.suppressUntil { s.menuId = "" }
                 if s.swipeId != "" { s.swipeId = "" }
+                if searchFocused { xlrEndEditing() }
             })
         }
     }
@@ -1386,20 +1423,127 @@ private struct RecDetailView: View {
         followQ = ""
     }
 
+    private var guaMain: String {
+        let raw = r.gua.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let idx = raw.firstIndex(of: "\u{3000}") {
+            let head = String(raw[..<idx]).trimmingCharacters(in: .whitespaces)
+            if !head.isEmpty { return head }
+        }
+        return raw.isEmpty ? "—" : raw
+    }
+
+    private var guaMetaLine: String {
+        let raw = r.gua.trimmingCharacters(in: .whitespacesAndNewlines)
+        let zi: String = {
+            if let idx = raw.firstIndex(of: "\u{3000}") {
+                return String(raw[raw.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
+            }
+            return ""
+        }()
+        let cat = r.cat.isEmpty ? "通用" : r.cat
+        let timeShort = r.t.count >= 16
+            ? String(r.t.dropFirst(5).prefix(11)).replacingOccurrences(of: "-", with: "/")
+            : r.t
+        return [zi, cat, timeShort].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func detailEyebrow(_ title: String) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(m.accent.opacity(0.65))
+                .frame(width: 4, height: 4)
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .kerning(1.0)
+                .foregroundColor(m.dim)
+        }
+    }
+
     var body: some View {
+        let okColor = Color(.sRGB, red: 0.24, green: 0.50, blue: 0.36)
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button {
-                    haptic(.light)
-                    s.detailId = ""
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Text("返回列表").font(.system(size: 12.5))
+            /* 悬浮玻璃顶栏：左 ‹ 返回；右 复制|删除 双拼玻璃胶囊（键盘在场时附带一键收起） */
+            LiquidGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        haptic(.light)
+                        xlrEndEditing()
+                        s.detailId = ""
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 11.5, weight: .medium))
+                            Text("返回").font(.system(size: 12.5, weight: .medium))
+                        }
+                        .foregroundColor(m.ink)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .liquidGlass(
+                            in: Capsule(),
+                            interactive: true,
+                            fallbackFill: m.ctl,
+                            strokeColor: m.edge.opacity(0.5),
+                            strokeWidth: 0.6
+                        )
                     }
-                    .foregroundColor(m.ink)
-                    .padding(.horizontal, 12)
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 0)
+
+                    if kbOverlap > 0 || noteFocused {
+                        Button {
+                            haptic(.light)
+                            xlrEndEditing()
+                        } label: {
+                            Text("收起")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(m.accent)
+                                .padding(.horizontal, 11)
+                                .frame(height: 32)
+                                .liquidGlass(
+                                    in: Capsule(),
+                                    interactive: true,
+                                    fallbackFill: m.ctl,
+                                    strokeColor: m.edge.opacity(0.5),
+                                    strokeWidth: 0.6
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 0) {
+                        Button {
+                            haptic(.light)
+                            xlrEndEditing()
+                            s.act("copy", r.id)
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 12.5, weight: .regular))
+                                .foregroundColor(m.dim)
+                                .frame(width: 34, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Rectangle()
+                            .fill(m.line.opacity(0.7))
+                            .frame(width: 0.5, height: 13)
+
+                        Button {
+                            haptic(.medium)
+                            xlrEndEditing()
+                            s.act("del", r.id)
+                            s.detailId = ""
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12.5, weight: .regular))
+                                .foregroundColor(m.dim)
+                                .frame(width: 34, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 3)
                     .frame(height: 32)
                     .liquidGlass(
                         in: Capsule(),
@@ -1409,190 +1553,291 @@ private struct RecDetailView: View {
                         strokeWidth: 0.6
                     )
                 }
-                .buttonStyle(.plain)
-                Spacer()
-                Text("卦例详情").font(.system(size: 11.5)).foregroundColor(m.dim2)
             }
             .padding(.horizontal, 14)
             .padding(.top, 54)
             .padding(.bottom, 10)
-            Rectangle().fill(m.line).frame(height: 1)
 
             ScrollViewReader { sp in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    secLabel("所问")
-                    SelectableBodyText(r.q, size: 14.5, color: m.ink, spacing: 7)
+                    /* 卷首题头：眉标 + 衬线主标题 + 轻引文背景 */
+                    Text("卦例详情")
+                        .font(.system(size: 11))
+                        .kerning(1.0)
+                        .foregroundColor(m.dim2)
+                        .padding(.bottom, 5)
+                    SelectableBodyText(r.q.isEmpty ? "未填写所问" : r.q, size: 17.5, color: m.ink, spacing: 6, weight: .semibold, serif: true)
                     if !r.bg.isEmpty {
-                        Spacer().frame(height: 10)
-                        Text("背景").font(.system(size: 10.5, weight: .semibold))
-                            .kerning(1.2).foregroundColor(m.dim2)
-                        SelectableBodyText(r.bg, size: 13, color: m.dim, spacing: 6)
-                            .padding(.top, 3)
+                        HStack(alignment: .center, spacing: 10) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(m.accent.opacity(0.72))
+                                .frame(width: 2.5)
+                            SelectableBodyText(r.bg, size: 12.5, color: m.dim, spacing: 5)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(m.ink.opacity(m.dark ? 0.08 : 0.038))
+                        )
+                        .padding(.top, 10)
                     }
-                    hr()
-                    secLabel("卦体")
-                    SelectableBodyText(r.gua, size: 14.5, color: m.ink, spacing: 7, serif: true)
-                    SelectableBodyText("事类：\(r.cat.isEmpty ? "通用" : r.cat) · 记于 \(r.t)",
-                                       size: 11, color: m.dim2)
-                    hr()
-                    secLabel("当时的断辞")
+
+                    /* 三宫液态玻璃印记卡 */
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            SelectableBodyText(guaMain, size: 16, color: m.ink, spacing: 4, weight: .semibold, serif: true)
+                            if !guaMetaLine.isEmpty {
+                                Text(guaMetaLine)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(m.dim2)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if r.fb == "对" || r.fb == "错" {
+                            let isOk = r.fb == "对"
+                            let badgeColor = isOk ? okColor : s.accentColorRed
+                            Text(isOk ? "应验" : "未验")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(badgeColor)
+                                .padding(.horizontal, 8)
+                                .frame(height: 22)
+                                .background(
+                                    Capsule()
+                                        .fill(badgeColor.opacity(m.dark ? 0.16 : 0.11))
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(badgeColor.opacity(m.dark ? 0.34 : 0.28), lineWidth: 0.6)
+                                )
+                        }
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 11)
+                    .liquidGlass(
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                        interactive: false,
+                        fallbackFill: m.ctl,
+                        strokeColor: m.edge.opacity(0.55),
+                        strokeWidth: 0.7
+                    )
+                    .padding(.top, 14)
+
+                    /* 断辞阅读区 */
+                    detailEyebrow("断辞")
+                        .padding(.top, 18)
+                        .padding(.bottom, 6)
                     if r.duanci.isEmpty {
-                        Text("这一卦没出过断辞。").font(.system(size: 11)).foregroundColor(m.dim2)
+                        Text("这一卦没出过断辞。").font(.system(size: 11.5)).foregroundColor(m.dim2)
                     } else {
-                        /* 按 Android `DocView` 那一套排版渲染
-                           （小标题 / 判词大字 / 正文真粗体）。以前直接贴原串 ⇒ `**暴雨**`
-                           的星号原样露出来。
-                           bigFirst：本机速断首块立大字，模型断辞不放大。 */
                         DocBlocksView(m: m, raw: r.duanci, bigFirst: r.ans != "model", selectable: true)
                             .padding(.top, 2)
                     }
-                    /* ---- 追问：有才显示 ---- */
-                    if !r.thread.isEmpty || followBusy {
-                        hr()
-                        secLabel(r.thread.isEmpty ? "追问" : "追问（\(r.thread.count + (followBusy ? 1 : 0))）")
-                        ForEach(Array(r.thread.enumerated()), id: \.offset) { _, p in
-                            HStack(alignment: .top, spacing: 0) {
-                                Text("问 · ").font(.system(size: 12.5)).foregroundColor(m.dim2)
-                                SelectableBodyText(p.count > 0 ? p[0] : "", size: 12.5, color: m.ink, spacing: 4, weight: .medium)
-                            }
-                            if p.count > 1 {
-                                SelectableBodyText(p[1], size: 12, color: m.dim, spacing: 4)
-                                    .padding(.top, 3)
-                            }
-                            Spacer().frame(height: 9)
-                        }
-                        /* 刚发出去、还没落进 thread 的那一问：先把问句和流式答顶在这儿，
-                           不然按下去之后整块「没反应」 */
-                        if followBusy {
-                            HStack(alignment: .top, spacing: 0) {
-                                Text("问 · ").font(.system(size: 12.5)).foregroundColor(m.dim2)
-                                SelectableBodyText(pendingQ, size: 12.5, color: m.ink, spacing: 4, weight: .medium)
-                            }
-                            if s.live.isEmpty {
-                                ThreeDots(color: m.dim2).padding(.top, 6)
-                            } else {
-                                SelectableBodyText(s.live, size: 12, color: m.dim, spacing: 4)
-                                    .padding(.top, 3)
-                            }
-                            Spacer().frame(height: 9)
-                        }
-                    }
-                    hr()
-                    secLabel("是否应验")
-                    /* 口径：应验管的是这一卦所有的断辞 —— 当时的断辞 + 追问，一起算 */
-                    Text("这一卦的断辞（连追问一起）算不算应验")
-                        .font(.system(size: 10.5)).foregroundColor(m.dim2)
-                        .padding(.bottom, 8)
-                    LiquidGlassContainer(spacing: 8) {
-                        HStack(spacing: 8) {
-                            setBtn(r.fb == "对" ? "应验 ✓" : "应验", primary: r.fb == "对") {
-                                s.act("fb", "\(r.id)|对")
-                            }
-                            setBtn(r.fb == "错" ? "没应验 ✓" : "没应验", primary: r.fb == "错") {
-                                s.act("fb", "\(r.id)|错")
-                            }
-                            Spacer()
-                            setBtn("删掉这则", primary: false, danger: true) {
-                                s.act("del", r.id)
-                                s.detailId = ""
-                            }
-                        }
-                    }
-                    Spacer().frame(height: 12)
-                    Text("实际情况").font(.system(size: 10.5, weight: .semibold))
-                        .kerning(1.2).foregroundColor(m.dim2)
-                        .padding(.bottom, 6)
-                    ZStack(alignment: .topLeading) {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(m.ink.opacity(m.dark ? 0.10 : 0.035))
-                        RoundedRectangle(cornerRadius: 12)
-                            .strokeBorder(m.edge.opacity(0.55), lineWidth: 1)
-                        if note.isEmpty {
-                            Text("点这里，写下实际结果…")
-                                .font(.system(size: 12))
-                                .foregroundColor(m.dim2)
-                                .padding(.horizontal, 12)
-                                .padding(.top, 12)
-                                .allowsHitTesting(false)
-                        }
-                        GrowingTextView(text: $note, fontSize: 13, lineHeight: 21,
-                                        color: UIColor(m.ink), maxLines: 5,
-                                        onHeight: { _ in }, showsDoneBar: true,
-                                        onFocus: { f in noteFocused = f })
-                            .frame(height: 84)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 8)
-                    }
-                    .frame(height: 100)
-                    /* 让 ScrollViewReader 能把它滚到键盘上方（点输入框时） */
-                    .id("noteField")
-                    .onChange(of: note) { _ in s.act("note", "\(r.id)|\(note)") }
 
-                    /* ---- 复盘（标了「没应验」才有，属于「是否应验」这一块） ---- */
-                    if r.fb == "错" {
-                        Spacer().frame(height: 14)
-                        Text("复盘").font(.system(size: 10.5, weight: .semibold))
-                            .kerning(1.2).foregroundColor(m.dim2)
-                            .padding(.bottom, 6)
-                        if !r.rv.isEmpty {
-                            SelectableBodyText(r.rv, size: 12.5, color: m.ink, spacing: 6)
-                            Spacer().frame(height: 8)
-                            HStack(spacing: 8) {
-                                setBtn("写入准则", primary: true) { s.act("ruleAdd", r.id); s.tab = "rules" }
-                                setBtn("算了，不记", primary: false) { s.act("ruleDrop", r.id) }
-                            }
-                            Spacer().frame(height: 6)
-                            Text("写入后，以后每次解卦都会一并交给模型")
-                                .font(.system(size: 10.5)).foregroundColor(m.dim2)
-                        } else if s.noModel {
-                            Text("要复盘得先接一个模型——\n复盘会把这一卦和实际结果一起交给模型，让它指出错在哪一步。\n（不接模型的话，这一条就只留在记录里，不生成复盘。）")
-                                .font(.system(size: 10.5)).lineSpacing(5).foregroundColor(m.dim2)
-                        } else if !r.rvErr.isEmpty {
-                            Text(r.rvErr).font(.system(size: 10.5)).foregroundColor(s.accentColorRed)
-                            Spacer().frame(height: 6)
-                            setBtn("重新复盘", primary: false) { s.act("review", r.id) }
-                        } else if !r.note.isEmpty {
-                            Group {
-                                if s.live.isEmpty {
-                                    Text("复盘进行中…").font(.system(size: 10.5)).foregroundColor(m.dim2)
-                                } else {
-                                    SelectableBodyText(s.live, size: 12.5, color: m.ink, spacing: 6)
+                    /* ---- 追问：有才显示（顺序：断辞 → 追问 → 复盘印证） ---- */
+                    if !r.thread.isEmpty || followBusy {
+                        detailEyebrow(r.thread.isEmpty ? "追问" : "追问（\(r.thread.count + (followBusy ? 1 : 0))）")
+                            .padding(.top, 20)
+                            .padding(.bottom, 8)
+                        ForEach(Array(r.thread.enumerated()), id: \.offset) { _, p in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(alignment: .top, spacing: 0) {
+                                    Text("问 · ").font(.system(size: 12.5, weight: .medium)).foregroundColor(m.accent)
+                                    SelectableBodyText(p.count > 0 ? p[0] : "", size: 12.5, color: m.ink, spacing: 4, weight: .medium)
+                                }
+                                if p.count > 1 {
+                                    SelectableBodyText(p[1], size: 12, color: m.dim, spacing: 4)
                                 }
                             }
-                            .onAppear {
-                                if !reviewAsked { reviewAsked = true; s.act("review", r.id) }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(m.ink.opacity(m.dark ? 0.07 : 0.032))
+                            )
+                            .padding(.bottom, 8)
+                        }
+                        if followBusy {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(alignment: .top, spacing: 0) {
+                                    Text("问 · ").font(.system(size: 12.5, weight: .medium)).foregroundColor(m.accent)
+                                    SelectableBodyText(pendingQ, size: 12.5, color: m.ink, spacing: 4, weight: .medium)
+                                }
+                                if s.live.isEmpty {
+                                    ThreeDots(color: m.dim2).padding(.top, 4)
+                                } else {
+                                    SelectableBodyText(s.live, size: 12, color: m.dim, spacing: 4)
+                                }
                             }
-                        } else {
-                            /* 没填「实际情况」就复盘 = 让模型凭空猜，先问一句 */
-                            SelectableBodyText(s.live.isEmpty
-                                 ? "还没反馈实际情况。复盘要把这一卦和实际结果一起交给模型，它才看得出错在哪一步。"
-                                 : s.live, size: s.live.isEmpty ? 10.5 : 12.5,
-                                 color: s.live.isEmpty ? m.dim2 : m.ink,
-                                 spacing: s.live.isEmpty ? 5 : 6)
-                            if s.live.isEmpty {
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(m.ink.opacity(m.dark ? 0.07 : 0.032))
+                            )
+                            .padding(.bottom, 8)
+                        }
+                    }
+
+                    /* 一体化「复盘印证」液态玻璃卡 */
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("复盘印证")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .kerning(0.8)
+                            .foregroundColor(m.ink)
+                        Text("这一卦的断辞（连追问一起）算不算应验")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(m.dim2)
+                            .padding(.top, 3)
+                            .padding(.bottom, 10)
+
+                        /* 双段液态玻璃切换胶囊（应验 | 没应验） */
+                        LiquidGlassContainer(spacing: 4) {
+                            HStack(spacing: 4) {
+                                let okOn = r.fb == "对"
+                                let errOn = r.fb == "错"
+                                Button {
+                                    haptic(.light)
+                                    s.act("fb", "\(r.id)|对")
+                                } label: {
+                                    Text(okOn ? "应验 ✓" : "应验")
+                                        .font(.system(size: 12.5, weight: okOn ? .semibold : .regular))
+                                        .foregroundColor(okOn ? okColor : m.dim)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 32)
+                                        .background(
+                                            Group {
+                                                if okOn {
+                                                    Capsule().fill(okColor.opacity(m.dark ? 0.22 : 0.14))
+                                                }
+                                            }
+                                        )
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    haptic(.light)
+                                    s.act("fb", "\(r.id)|错")
+                                } label: {
+                                    Text(errOn ? "没应验 ✓" : "没应验")
+                                        .font(.system(size: 12.5, weight: errOn ? .semibold : .regular))
+                                        .foregroundColor(errOn ? s.accentColorRed : m.dim)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 32)
+                                        .background(
+                                            Group {
+                                                if errOn {
+                                                    Capsule().fill(s.accentColorRed.opacity(m.dark ? 0.20 : 0.12))
+                                                }
+                                            }
+                                        )
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(3)
+                            .liquidGlass(
+                                in: Capsule(),
+                                interactive: true,
+                                fallbackFill: m.ctl,
+                                strokeColor: m.edge.opacity(0.5),
+                                strokeWidth: 0.6
+                            )
+                        }
+                        .padding(.bottom, 10)
+
+                        ZStack(alignment: .topLeading) {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(m.ink.opacity(m.dark ? 0.10 : 0.045))
+                            if note.isEmpty {
+                                Text("写下实际结果，便于日后复盘…")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(m.dim2)
+                                    .padding(.horizontal, 12)
+                                    .padding(.top, 11)
+                                    .allowsHitTesting(false)
+                            }
+                            GrowingTextView(text: $note, fontSize: 13, lineHeight: 20,
+                                            color: UIColor(m.ink), maxLines: 4,
+                                            onHeight: { _ in }, showsDoneBar: true,
+                                            onFocus: { f in noteFocused = f })
+                                .frame(height: 76)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                        }
+                        .frame(height: 88)
+                        .id("noteField")
+                        .onChange(of: note) { _ in s.act("note", "\(r.id)|\(note)") }
+
+                        /* ---- 复盘（标了「没应验」且已有复盘或已接模型时才出现；未接模型时与「应验」保持一致不写说明） ---- */
+                        if r.fb == "错" {
+                            if !r.rv.isEmpty {
+                                Spacer().frame(height: 12)
+                                SelectableBodyText(r.rv, size: 12.5, color: m.ink, spacing: 6)
+                                Spacer().frame(height: 8)
+                                HStack(spacing: 8) {
+                                    setBtn("写入准则", primary: true) { s.act("ruleAdd", r.id); s.tab = "rules" }
+                                    setBtn("算了，不记", primary: false) { s.act("ruleDrop", r.id) }
+                                }
                                 Spacer().frame(height: 6)
-                                setBtn("复盘这一卦", primary: false) { askReview = true }
-                            } else if !s.live.isEmpty {
-                                /* 流式跑完 → 数据会重新推一次，rv 落库后这一块自然换成结果 */
-                                EmptyView()
+                                Text("写入后，以后每次解卦都会一并交给模型")
+                                    .font(.system(size: 10.5)).foregroundColor(m.dim2)
+                            } else if !s.noModel {
+                                Spacer().frame(height: 12)
+                                if !r.rvErr.isEmpty {
+                                    Text(r.rvErr).font(.system(size: 10.5)).foregroundColor(s.accentColorRed)
+                                    Spacer().frame(height: 6)
+                                    setBtn("重新复盘", primary: false) { s.act("review", r.id) }
+                                } else if !r.note.isEmpty {
+                                    Group {
+                                        if s.live.isEmpty {
+                                            Text("复盘进行中…").font(.system(size: 10.5)).foregroundColor(m.dim2)
+                                        } else {
+                                            SelectableBodyText(s.live, size: 12.5, color: m.ink, spacing: 6)
+                                        }
+                                    }
+                                    .onAppear {
+                                        if !reviewAsked { reviewAsked = true; s.act("review", r.id) }
+                                    }
+                                } else if !s.live.isEmpty {
+                                    SelectableBodyText(s.live, size: 12.5, color: m.ink, spacing: 6)
+                                } else {
+                                    setBtn("复盘这一卦", primary: false) { askReview = true }
+                                }
                             }
                         }
                     }
+                    .padding(13)
+                    .liquidGlass(
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous),
+                        interactive: false,
+                        fallbackFill: m.ctl,
+                        strokeColor: m.edge.opacity(0.55),
+                        strokeWidth: 0.7
+                    )
+                    .padding(.top, 20)
 
                     /* 不是模型解的：底部没有输入栏，在这里说明一句 */
                     if r.ans != "model" {
-                        Spacer().frame(height: 16)
-                        secLabel("接着问")
+                        detailEyebrow("接着问")
+                            .padding(.top, 18)
+                            .padding(.bottom, 6)
                         Text("用模型解过这一卦之后，这里就能接着问。")
-                            .font(.system(size: 10.5)).foregroundColor(m.dim2)
+                            .font(.system(size: 11)).foregroundColor(m.dim2)
                     }
 
                     Spacer().frame(height: 28)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                /* 点详情里的空白处：收输入法（否则键盘挡住了就没法关） */
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                /* 点详情里的空白处：收输入法 */
                 .background(
                     Color.clear
                         .contentShape(Rectangle())
@@ -1644,7 +1889,7 @@ private struct RecDetailView: View {
                     .padding(.bottom, 9)
                 }
                 .background(m.surface)
-                .padding(.bottom, max(0, kbH - safeBottom))
+                .padding(.bottom, kbH > 0 ? (detailBottom > 0 ? kbOverlap : kbH) : safeBottom)
             }
         }
         .onAppear { note = r.note }
@@ -1694,25 +1939,6 @@ private struct RecDetailView: View {
             Button("先去填实际情况", role: .cancel) {}
         } message: {
             Text("复盘是把这一卦和实际结果一起交给模型，让它指出错在哪一步。你现在还没填「实际情况」，模型只能凭空推测，复盘会不准。确定要复盘吗？")
-        }
-    }
-
-    /* 板块标题：比正文更「像标题」——半粗、字距拉开、墨色略收
-        */
-    private func secLabel(_ t: String) -> some View {
-        Text(t)
-            .font(.system(size: 11.5, weight: .semibold))
-            .kerning(1.8)
-            .foregroundColor(m.ink.opacity(0.72))
-            .padding(.bottom, 7)
-    }
-
-    /* 板块之间的淡分隔线 */
-    private func hr() -> some View {
-        VStack(spacing: 0) {
-            Spacer().frame(height: 15)
-            Rectangle().fill(m.line.opacity(0.55)).frame(height: 1)
-            Spacer().frame(height: 15)
         }
     }
 

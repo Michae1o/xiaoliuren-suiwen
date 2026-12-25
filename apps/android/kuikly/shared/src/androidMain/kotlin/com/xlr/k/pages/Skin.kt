@@ -170,9 +170,15 @@ private const val KEY_FOG_FROZEN = "K_FOG_FROZEN"
  *  冷启动会闪一帧黑白。 */
 fun preloadSkinForHost() { Skin.load() }
 
+private val SKIN_BY_KEY: Map<String, SkinDef> = SKINS.associateBy { it.key }
+
 internal object Skin {
     /** 当前皮肤 key */
     var cur by mutableStateOf("bw")
+        private set
+
+    /** 当前皮肤定义（O(1) 缓存，随 cur 同步更新） */
+    var def by mutableStateOf(SKINS[0])
         private set
 
     // 0: pre-generated still, 1: moving PNG, 2: realtime (where supported).
@@ -208,7 +214,6 @@ internal object Skin {
         Platform.put?.invoke("K_FOG_PHASE_$skin", phase.toString())
     }
 
-    val def: SkinDef get() = SKINS.firstOrNull { it.key == cur } ?: SKINS[0]
     val dark: Boolean get() = def.dark
 
     /** 从本地读回来（App 启动时调一次） */
@@ -217,17 +222,22 @@ internal object Skin {
         realtimeFrozen = Platform.get?.invoke("${KEY_FOG_FROZEN}_2") == "true"
         fogLevel = Platform.get?.invoke(KEY_FOG_LEVEL)?.toIntOrNull()?.coerceIn(0, 2) ?: 0
         val k = Platform.get?.invoke(KEY_SKIN)
-        if (k != null && SKINS.any { it.key == k }) cur = k
+        val found = if (k != null) SKIN_BY_KEY[k] else null
+        if (found != null) {
+            cur = found.key
+            def = found
+        }
         val p = Platform.get?.invoke(KEY_PREV_LIGHT)
-        if (p != null && SKINS.any { it.key == p } && !DARK_SKINS.contains(p)) prevLight = p
+        if (p != null && SKIN_BY_KEY.containsKey(p) && !DARK_SKINS.contains(p)) prevLight = p
     }
 
     private var prevLight by mutableStateOf("xuan")
 
     /** 换肤：点一下立刻生效，并记住 */
     fun apply(k: String) {
-        if (!SKINS.any { it.key == k }) return
-        cur = k
+        val found = SKIN_BY_KEY[k] ?: return
+        cur = found.key
+        def = found
         if (!DARK_SKINS.contains(k)) prevLight = k
         Platform.put?.invoke(KEY_SKIN, k)
         if (!DARK_SKINS.contains(k)) Platform.put?.invoke(KEY_PREV_LIGHT, k)
@@ -388,56 +398,208 @@ private fun mixc(a: Color, b: Color, t: Float): Color = Color(
     a.alpha + (b.alpha - a.alpha) * t,
 )
 
-/* 皮肤小样
-
-   早期版本菜单那颗是 12px 的纯色方块（.skinmenu .sw）+ 一个纯色小点，干、呆、跟界面没关系。
-   这里改成一张**迷你卡**：底色 → 里面一张卡（surface）→ 底下一条强调色小条（就是主按钮的颜色），
-   一眼能看出这套皮肤「底 / 卡 / 主色」三件，尺寸 18×22，跟设置里那套圆角/描边同一语言。 */
+/* 皮肤釉面色片（供设置→外观列表使用）：斜向双色微釉圆角方片，告别靶心圆点。 */
 @Composable
 internal fun SkinSwatch(d: SkinDef, w: com.tencent.kuikly.compose.ui.unit.Dp = 18.dp, h: com.tencent.kuikly.compose.ui.unit.Dp = 22.dp) {
     val dSize = minOf(w, h)
+    val tileShape = RoundedCornerShape(6.dp)
     Box(
         modifier = Modifier
             .size(dSize)
-            .clip(RoundedCornerShape(999.dp))
-            .background(d.bg)
-            .border(0.7.dp, d.line2.copy(alpha = 0.55f), RoundedCornerShape(999.dp)),
-        contentAlignment = com.tencent.kuikly.compose.ui.Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(dSize * 0.38f)
-                .clip(RoundedCornerShape(999.dp))
-                .background(d.accent)
-        )
-    }
+            .clip(tileShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(d.surface, d.bg, mixc(d.bg, d.accent, if (d.dark) 0.55f else 0.42f))
+                ),
+                tileShape,
+            )
+            .border(0.75.dp, d.line2.copy(alpha = if (d.dark) 0.35f else 0.42f), tileShape),
+    )
 }
 
-/* 材质试版：仅绘制，不改测量、圆角或触摸区域。大面保持平整，亮度变化集中于边缘。 */
+/** Porter-Duff source-over 混色：把带透明度的前景色叠到底色上，便于收进单次 Brush 渐变。 */
+private fun over(fg: Color, bg: Color): Color {
+    val fa = fg.alpha.coerceIn(0f, 1f)
+    val ba = bg.alpha.coerceIn(0f, 1f)
+    val outA = fa + ba * (1f - fa)
+    if (outA <= 0.0001f) return Color.Transparent
+    return Color(
+        red = (fg.red * fa + bg.red * ba * (1f - fa)) / outA,
+        green = (fg.green * fa + bg.green * ba * (1f - fa)) / outA,
+        blue = (fg.blue * fa + bg.blue * ba * (1f - fa)) / outA,
+        alpha = outA,
+    )
+}
+
+/* 液态玻璃光学材质：单次 Brush.verticalGradient 承托通透玻璃本体与极窄液面高光唇
+   （避开 Kuikly 叠加多个 .background() 导致底层丢失的渲染坑），
+   板面中部保持清透平整（不发乳白、不发灰），高光集中在顶缘与晶体细边。 */
 internal val glassFill: Color get() {
     val d = Skin.def
     val a = when (Skin.cur) {
-        "glass" -> 0.27f
-        "bw" -> 0.38f
-        "hei" -> 0.58f
-        "mg" -> 0.70f
-        "xuan" -> 0.66f
-        "qing" -> 0.52f
-        "dou" -> 0.60f
-        "dh" -> 0.64f
-        else -> 1f
+        "glass" -> 0.18f
+        "bw" -> 0.22f
+        "hei" -> 0.34f
+        "mg" -> 0.38f
+        "xuan" -> 0.26f
+        "qing" -> 0.24f
+        "dou" -> 0.26f
+        "dh" -> 0.26f
+        else -> 0.26f
     }
     return d.surface.copy(alpha = a)
 }
+
 internal val glassEdge: Color get() = when {
-    Skin.cur == "hei" -> Skin.def.ink.copy(alpha = 0.16f)
-    Skin.cur == "glass" -> Color.White.copy(alpha = 0.82f)
-    Skin.cur == "bw" -> Color.White.copy(alpha = 0.62f)
-    Skin.dark -> Skin.def.ink.copy(alpha = 0.20f)
-    else -> Color.White.copy(alpha = 0.72f)
+    Skin.cur == "hei" -> Color.White.copy(alpha = 0.24f)
+    Skin.cur == "mg" -> Skin.def.ink.copy(alpha = 0.26f)
+    Skin.cur == "glass" -> Color.White.copy(alpha = 0.90f)
+    Skin.cur == "bw" -> Color.White.copy(alpha = 0.84f)
+    Skin.dark -> Skin.def.ink.copy(alpha = 0.24f)
+    else -> Color.White.copy(alpha = 0.86f)
 }
 
-private data class GlassLight(val top: Float, val side: Float, val bottom: Float, val tint: Float)
+private data class GlassOptical(
+    val topSpec: Float,      // 极窄顶缘高光唇
+    val sideRim: Float,      // 左缘折光
+    val bottomDepth: Float,  // 下缘厚度阴影
+    val causticTint: Float,  // 右缘微弱色散
+)
+
+private fun glassOpticalFor(skinKey: String): GlassOptical = when (skinKey) {
+    "bw" -> GlassOptical(0.28f, 0.12f, 0.03f, 0.0f)
+    "hei" -> GlassOptical(0.11f, 0.05f, 0.08f, 0.02f)
+    "glass" -> GlassOptical(0.36f, 0.14f, 0.03f, 0.05f)
+    "mg" -> GlassOptical(0.12f, 0.06f, 0.09f, 0.04f)
+    "qing" -> GlassOptical(0.32f, 0.13f, 0.03f, 0.04f)
+    else -> GlassOptical(0.32f, 0.13f, 0.03f, 0.04f)
+}
+
+private class GlassSpec(
+    val brush: Brush,
+    val borderColor: Color,
+    val borderWidth: com.tencent.kuikly.compose.ui.unit.Dp,
+)
+
+private val glassSpecCache = HashMap<Long, GlassSpec>(64)
+
+private fun buildGlassSpec(
+    skinKey: String,
+    d: SkinDef,
+    dark: Boolean,
+    drawer: Boolean,
+    pressed: Float,
+    control: Boolean,
+    primary: Boolean,
+    popup: Boolean,
+    pill: Boolean,
+    track: Boolean,
+    tint: Color?,
+): GlassSpec {
+    val p = pressed.coerceIn(0f, 1f)
+    val rim = if (dark) d.ink else Color.White
+    val opt = glassOpticalFor(skinKey)
+
+    if (drawer) {
+        val solid = d.surface.copy(alpha = 1f)
+        val topSheen = over(rim.copy(alpha = if (dark) 0.04f else 0.28f), solid)
+        val botShade = over(d.ink.copy(alpha = if (dark) 0.05f else 0.015f), solid)
+        val edgeColor = if (dark) rim.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.78f)
+        return GlassSpec(
+            brush = Brush.verticalGradient(0.00f to topSheen, 0.10f to solid, 0.90f to solid, 1.00f to botShade),
+            borderColor = edgeColor,
+            borderWidth = 0.85.dp,
+        )
+    }
+
+    if (popup) {
+        val base = d.surface.copy(alpha = 1f)
+        val topLip = over(rim.copy(alpha = if (dark) 0.14f else 0.78f), base)
+        val foot = over(d.ink.copy(alpha = if (dark) 0.10f else 0.04f), base)
+        return GlassSpec(
+            brush = Brush.verticalGradient(0.00f to topLip, 0.07f to base, 0.92f to base, 1.00f to foot),
+            borderColor = glassEdge,
+            borderWidth = 0.8.dp,
+        )
+    }
+
+    if (track) {
+        val base = if (dark) {
+            d.surface2.copy(alpha = 0.34f)
+        } else {
+            d.surface.copy(alpha = if (skinKey == "glass") 0.18f else 0.22f)
+        }
+        val topShade = over(d.ink.copy(alpha = if (dark) 0.12f else 0.035f), base)
+        val botRim = over(rim.copy(alpha = if (dark) 0.06f else 0.36f), base)
+        val borderCol = if (dark) rim.copy(alpha = 0.16f) else glassEdge.copy(alpha = 0.75f)
+        return GlassSpec(
+            brush = Brush.verticalGradient(0.00f to topShade, 0.16f to base, 0.86f to base, 1.00f to botRim),
+            borderColor = borderCol,
+            borderWidth = 0.75.dp,
+        )
+    }
+
+    if (pill) {
+        val pillBase = if (dark) {
+            over(rim.copy(alpha = 0.13f), d.surface.copy(alpha = 0.64f))
+        } else {
+            Color.White.copy(alpha = if (skinKey == "glass") 0.56f else 0.66f)
+        }
+        val tinted = if (tint != null) over(tint, pillBase) else pillBase
+        val topLip = over(rim.copy(alpha = if (dark) 0.18f else 0.88f), tinted)
+        val lower = over(d.ink.copy(alpha = if (dark) 0.08f else 0.03f), tinted)
+        val pillBorder = if (dark) rim.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.92f)
+        return GlassSpec(
+            brush = Brush.verticalGradient(0.00f to topLip, 0.14f to tinted, 0.86f to tinted, 1.00f to lower),
+            borderColor = pillBorder,
+            borderWidth = 0.75.dp,
+        )
+    }
+
+    val monochrome = skinKey == "bw" || skinKey == "hei"
+    val fill = glassFill
+    val rawFace = when {
+        primary -> {
+            val baseGlass = if (dark) {
+                over(rim.copy(alpha = 0.10f), d.surface.copy(alpha = 0.34f))
+            } else {
+                Color.White.copy(alpha = if (skinKey == "glass") 0.20f else 0.24f)
+            }
+            if (monochrome) baseGlass else over(d.accent.copy(alpha = if (dark) 0.12f else 0.065f), baseGlass)
+        }
+        control -> {
+            if (dark) d.surface.copy(alpha = 0.24f)
+            else Color.White.copy(alpha = if (skinKey == "glass") 0.13f else 0.16f)
+        }
+        else -> fill
+    }
+    var face = if (tint != null) over(tint, rawFace) else rawFace
+    if (p > 0.001f) {
+        val pressWash = if (primary) rim.copy(alpha = if (dark) 0.10f * p else 0.18f * p) else d.accent.copy(alpha = 0.08f * p)
+        face = over(pressWash, face)
+    }
+
+    val topGlowA = ((if (primary) opt.topSpec * 1.25f else opt.topSpec) + 0.08f * p).coerceAtMost(0.55f)
+    val botShadowA = opt.bottomDepth
+    val topColor = over(rim.copy(alpha = topGlowA), face)
+    val footColor = over(d.ink.copy(alpha = botShadowA), face)
+
+    val borderCol = when {
+        primary -> if (dark) rim.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.96f)
+        tint != null -> over(tint.copy(alpha = (tint.alpha * 1.4f).coerceAtMost(0.40f)), glassEdge)
+        else -> glassEdge
+    }
+    val borderW = when {
+        primary -> 1.1.dp
+        control -> 0.85.dp
+        else -> 0.9.dp
+    }
+    return GlassSpec(
+        brush = Brush.verticalGradient(0.00f to topColor, 0.14f to face, 0.88f to face, 1.00f to footColor),
+        borderColor = borderCol,
+        borderWidth = borderW,
+    )
+}
 
 internal fun Modifier.glassMaterial(
     shape: com.tencent.kuikly.compose.ui.graphics.Shape,
@@ -446,69 +608,28 @@ internal fun Modifier.glassMaterial(
     control: Boolean = false,
     primary: Boolean = false,
     popup: Boolean = false,
+    pill: Boolean = false,
+    track: Boolean = false,
+    tint: Color? = null,
 ): Modifier {
+    val skinKey = Skin.cur
     val d = Skin.def
-    // 抽屉用不透明的磨砂近似，避免背景文字穿透；不冒充实时背景模糊。
-    if (drawer) return background(d.surface.copy(alpha = 1f))
-        .background(Brush.horizontalGradient(
-            0f to d.ink.copy(alpha = 0.025f),
-            0.80f to Color.Transparent,
-            1f to d.ink.copy(alpha = 0.055f),
-        ))
-        .border(Skin.borderW, glassEdge.copy(alpha = if (Skin.dark) 0.18f else 0.50f), shape)
-    /* ★
-       Kuikly 没有实时背景模糊（backdrop-filter 那套在这里不存在），"透"这个观感没法靠模糊解决，
-       只能把面做实。所以 popup 单独走这条：面用**不透明的 surface**（不是灰、不是 surface2），
-       玻璃感交给顶部 rim 高光 + 白色内描边 + 底部淡暗边 —— 面不透字，边还在发亮。
-       ⛔ 别再用 surface2 / d.bg 调深色调。 */
-    if (popup) {
-        val rimP = if (Skin.dark) d.ink else Color.White
-        /* ⚠ 另一条踩过的坑（留着备用）：`background(Color)` 不吃带 alpha 的纯色
-           （实测 0.96/0.985 都等于没画，菜单区显示的是被遮罩压过的背景 208）。
-           以后真要做半透面，必须走 Brush 渐变，别用 background(Color.copy(alpha=…))。 */
-        /* ★
-           面回到**不透明的 surface**——菜单不透字，玻璃感靠 rim 高光 + 白内描边 + 底部淡暗边。
-           半透档（0.90/0.94）在深色皮肤上与列表只差十几级，看着就是没有面板。 */
-        return background(d.surface)
-            .background(Brush.verticalGradient(
-                0f to rimP.copy(alpha = 0.62f),
-                0.012f to rimP.copy(alpha = 0.08f),
-                0.045f to Color.Transparent,
-                0.94f to Color.Transparent,
-                0.99f to d.ink.copy(alpha = 0.04f),
-                1f to d.ink.copy(alpha = 0.13f),
-            ))
-            .border(Skin.borderW, glassEdge, shape)
+    val dark = d.dark
+    val spec = if (pressed <= 0.001f && tint == null) {
+        val bits = (if (drawer) 1L else 0L) or
+            (if (control) 2L else 0L) or
+            (if (primary) 4L else 0L) or
+            (if (popup) 8L else 0L) or
+            (if (pill) 16L else 0L) or
+            (if (track) 32L else 0L)
+        val key = (skinKey.hashCode().toLong() shl 8) or bits
+        glassSpecCache.getOrPut(key) {
+            buildGlassSpec(skinKey, d, dark, drawer, 0f, control, primary, popup, pill, track, null)
+        }
+    } else {
+        buildGlassSpec(skinKey, d, dark, drawer, pressed, control, primary, popup, pill, track, tint)
     }
-    val profile = when (Skin.cur) {
-        "bw" -> GlassLight(0.54f, 0.18f, 0.055f, 0.045f)
-        "hei" -> GlassLight(0.34f, 0.14f, 0.04f, 0.035f)
-        "glass" -> GlassLight(0.74f, 0.26f, 0.055f, 0.075f)
-        else -> GlassLight(0.68f, 0.26f, 0.12f, 0.12f)
-    }
-    // 小控件比阅读卡片稍凝实；深色控件用深底而非白雾。
-    val face = when {
-        primary -> d.accent.copy(alpha = 0.92f)
-        control -> glassFill.copy(alpha = (glassFill.alpha + 0.12f).coerceAtMost(1f))
-        else -> glassFill
-    }
-    // 面保持平；光学厚度只放在上下边缘，不铺大面积球面明暗。
-    val rim = if (Skin.dark) d.ink else Color.White
-    return background(face)
-        .background(d.accent.copy(alpha = 0.085f * pressed))
-        .background(Brush.verticalGradient(
-            0f to rim.copy(alpha = (profile.top + 0.18f * pressed).coerceAtMost(1f)),
-            0.016f to rim.copy(alpha = profile.top * 0.16f),
-            0.06f to Color.Transparent,
-            0.93f to Color.Transparent,
-            0.99f to d.ink.copy(alpha = profile.bottom * 0.35f),
-            1f to d.ink.copy(alpha = profile.bottom),
-        ))
-        .background(Brush.horizontalGradient(
-            0f to rim.copy(alpha = profile.side),
-            0.025f to Color.Transparent,
-            0.975f to Color.Transparent,
-            1f to d.accent.copy(alpha = profile.tint),
-        ))
-        .border(Skin.borderW, glassEdge, shape)
+    return clip(shape)
+        .background(spec.brush, shape)
+        .border(spec.borderWidth, spec.borderColor, shape)
 }

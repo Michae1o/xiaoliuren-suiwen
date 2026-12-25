@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import com.tencent.kuikly.compose.animation.core.Animatable
 import com.tencent.kuikly.compose.animation.core.animateFloatAsState
+import com.tencent.kuikly.compose.animation.core.spring
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.foundation.Canvas
 import com.tencent.kuikly.compose.foundation.background
@@ -22,6 +23,7 @@ import com.tencent.kuikly.compose.foundation.gestures.awaitHorizontalTouchSlopOr
 import com.tencent.kuikly.compose.foundation.gestures.detectHorizontalDragGestures
 import com.tencent.kuikly.compose.foundation.gestures.horizontalDrag
 import com.tencent.kuikly.compose.foundation.gestures.detectTapGestures
+import com.tencent.kuikly.compose.foundation.layout.Arrangement
 import com.tencent.kuikly.compose.foundation.layout.Box
 import com.tencent.kuikly.compose.foundation.layout.Column
 import com.tencent.kuikly.compose.foundation.layout.Row
@@ -74,8 +76,6 @@ internal object RecDrawer {
     private var job: kotlinx.coroutines.Job? = null
     var trashOpen by mutableStateOf(false)
         private set
-    var trashMenuId by mutableStateOf("")
-    var trashConfirmId by mutableStateOf("")
     var selecting by mutableStateOf(false)
         private set
     var selectedIds by mutableStateOf(setOf<String>())
@@ -103,14 +103,10 @@ internal object RecDrawer {
     fun openTrash() {
         exitSelect()
         trashOpen = true
-        trashMenuId = ""
-        trashConfirmId = ""
     }
 
     fun leaveTrash() {
         trashOpen = false
-        trashMenuId = ""
-        trashConfirmId = ""
     }
 
     fun handleTrashBack(): Boolean {
@@ -119,11 +115,7 @@ internal object RecDrawer {
             return true
         }
         if (!trashOpen) return false
-        when {
-            trashConfirmId.isNotEmpty() -> trashConfirmId = ""
-            trashMenuId.isNotEmpty() -> trashMenuId = ""
-            else -> leaveTrash()
-        }
+        leaveTrash()
         return true
     }
 
@@ -145,12 +137,15 @@ internal object RecDrawer {
                 }
                 return@launch
             }
-            val dur = if (target > from) 290 else 230
-            val easing = if (target > from) KY_EASE_OUT else KY_EASE_IN
+            val spec = if (target > from) {
+                spring(dampingRatio = 0.88f, stiffness = 360f, visibilityThreshold = 0.001f)
+            } else {
+                spring(dampingRatio = 1.0f, stiffness = 460f, visibilityThreshold = 0.001f)
+            }
             val a = Animatable(from)
-            a.animateTo(target, tween(dur, easing = easing)) {
+            a.animateTo(target, spec) {
                 if (!Session.recDragging) {
-                    Session.recProg = value
+                    Session.recProg = value.coerceIn(0f, 1f)
                 }
             }
             if (!Session.recDragging) {
@@ -170,12 +165,54 @@ internal object RecDrawer {
 
 @Composable
 internal fun RecordsOverlay() {
-    var mounted by remember { mutableStateOf(false) }
-    val prog = Session.recProg
-    LaunchedEffect(Session.recordsOpen, prog > 0.001f) {
-        mounted = Session.recordsOpen || prog > 0.001f
+    val active by remember {
+        androidx.compose.runtime.derivedStateOf { Session.recordsOpen || Session.recProg > 0.001f }
     }
-    if (!mounted) return
+    LaunchedEffect(active) {
+        Platform.drawerOwnsIme = active
+    }
+    if (!active) return
+    RecordsOverlayContent()
+}
+
+/** 薄壳 1：只订阅 Session.recProg 画遮暗层，避免抽屉滑行每帧重组内部列表。 */
+@Composable
+private fun DrawerBackdropShell(onClose: () -> Unit) {
+    val recProgSafe = Session.recProg.coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0.07f, 0.06f, 0.05f, (0.10f * recProgSafe).coerceIn(0f, 1f)))
+            .tapSwallow { onClose() }
+    )
+}
+
+/** 薄壳 2：只订阅 Session.recProg 负责抽屉面板平移动画，content 在滑行期间零重组。 */
+@Composable
+private fun com.tencent.kuikly.compose.foundation.layout.BoxScope.DrawerSlideShell(
+    panelW: Float,
+    onPanelWidth: (Float) -> Unit,
+    onTapPanel: () -> Unit,
+    content: @Composable com.tencent.kuikly.compose.foundation.layout.BoxScope.() -> Unit,
+) {
+    val recProgSafe = Session.recProg.coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth(0.82f)
+            .fillMaxHeight()
+            .align(Alignment.CenterStart)
+            .onGloballyPositioned { onPanelWidth(it.size.width.toFloat()) }
+            .graphicsLayer { translationX = -panelW * (1f - recProgSafe) }
+            .clip(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp))
+            .glassMaterial(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp), drawer = true)
+            /* ⚠ 面板自己吃掉空白处的点击：否则会穿透到后面那层（点了就关抽屉/跳回主界面）。 */
+            .tapSwallow { onTapPanel() },
+        content = content,
+    )
+}
+
+@Composable
+private fun RecordsOverlayContent() {
 
     var ver by remember { mutableStateOf(0) }
     var settledPage by remember { mutableStateOf(0) }
@@ -214,10 +251,11 @@ internal fun RecordsOverlay() {
     val drawerWidth = panelW
     val skipPagerAnimation by rememberUpdatedState(reducedMotion)
 
-    fun settlePage(page: Int) {
+    fun settlePage(page: Int, fromTap: Boolean = false) {
         val from = if (pagerSettling) pagerAnimation.value else pagerPosition
         pagerJob?.cancel()
         menuId = ""
+        if (fromTap && page != settledPage) Platform.haptic?.invoke(0)
         if (page != 0 && RecDrawer.selecting) RecDrawer.exitSelect()
         pagerPosition = from
         fun commit() {
@@ -236,8 +274,10 @@ internal fun RecordsOverlay() {
         pagerJob = scope.launch {
             pagerAnimation.snapTo(from)
             pagerSettling = true
-            val remaining = kotlin.math.abs(from - page)
-            pagerAnimation.animateTo(page.toFloat(), tween((155f + 85f * remaining).toInt(), easing = KY_EASE_OUT))
+            pagerAnimation.animateTo(
+                page.toFloat(),
+                spring(dampingRatio = 0.84f, stiffness = 420f, visibilityThreshold = 0.002f),
+            )
             commit()
         }
     }
@@ -261,77 +301,112 @@ internal fun RecordsOverlay() {
     val detail = if (detailId.isBlank()) null else rows.firstOrNull { it["id"] == detailId }
     val ruleDetail = if (ruleId.isBlank()) null else rules.firstOrNull { it["id"] == ruleId }
     val inDetail = detail != null || ruleDetail != null
+    var lastDetail by remember { mutableStateOf<Rec?>(null) }
+    var lastRuleDetail by remember { mutableStateOf<Rec?>(null) }
+    if (detail != null) {
+        lastDetail = detail
+        lastRuleDetail = null
+    } else if (ruleDetail != null) {
+        lastRuleDetail = ruleDetail
+        lastDetail = null
+    }
+    val easedDetail by animateFloatAsState(
+        targetValue = if (inDetail) 1f else 0f,
+        animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = 0.92f, stiffness = 380f, visibilityThreshold = 0.002f),
+    )
+    val detailFrame = (if (reducedMotion) { if (inDetail) 1f else 0f } else easedDetail).coerceIn(0f, 1f)
+    val detailVisible = inDetail || detailFrame > 0.002f
+    val shownDetail = detail ?: if (detailVisible) lastDetail else null
+    val shownRule = ruleDetail ?: if (detailVisible && shownDetail == null) lastRuleDetail else null
     val canPageByGesture by rememberUpdatedState(
         !trashOpen && !trashMoving && !selecting && !RecallScreen.open && !CardSelection.active && menuId.isEmpty() &&
-            (pagerSettling || !inDetail),
+            !detailVisible && (pagerSettling || !inDetail),
     )
+
+    LaunchedEffect(caseList.isScrollInProgress, ruleList.isScrollInProgress) {
+        if (caseList.isScrollInProgress || ruleList.isScrollInProgress) {
+            dismissIme()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().onGloballyPositioned {
         canvasW = it.size.width.toFloat()
         canvasH = it.size.height.toFloat()
     }) {
-        /* 右边露出主界面那条：点一下收抽屉 */
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0.07f, 0.06f, 0.05f, 0.10f * Session.recProg))
-                .tapSwallow { RecDrawer.close(scope) }
+        /* 右边露出主界面那条：点一下收抽屉并收起键盘 */
+        DrawerBackdropShell(
+            onClose = {
+                dismissIme()
+                RecDrawer.close(scope)
+            },
         )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.82f)
-                .fillMaxHeight()
-                .align(Alignment.CenterStart)
-                .onGloballyPositioned { panelW = it.size.width.toFloat() }
-                .graphicsLayer { translationX = -panelW * (1f - Session.recProg) }
-                .clip(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp))
-                .glassMaterial(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp), drawer = true)
-                /* ⚠ 面板自己吃掉空白处的点击：否则会**穿透到后面那层**（点了就关抽屉/跳回主界面）。
-                   ★ 用 tapSwallow 不用 tapNoIndication：后者按下会把整块压到 0.82（长按=整屏变透明）。 */
-                .tapSwallow { menuId = "" }
-
+        DrawerSlideShell(
+            panelW = panelW,
+            onPanelWidth = { w -> if (kotlin.math.abs(w - panelW) > 0.5f) panelW = w },
+            onTapPanel = {
+                menuId = ""
+                dismissIme()
+            },
         ) {
+            val drawerImeTargetDp = with(dens) {
+                if (Platform.imeVisible) Platform.imePadPx.toFloat().toDp().value else 0f
+            }
+            val drawerImeDp by animateFloatAsState(
+                targetValue = drawerImeTargetDp,
+                animationSpec = tween(if (reducedMotion) 0 else 220, easing = KY_EASE_IO),
+            )
+            val drawerImeNow = drawerImeDp.coerceAtLeast(0f)
             Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
                 Column(
                     modifier = Modifier.fillMaxSize().graphicsLayer {
-                        translationX = -trashFrame * drawerWidth
-                        alpha = if (trashFrame >= 1f) 0f else 1f
+                        translationX = -trashFrame * drawerWidth - detailFrame * drawerWidth * 0.24f
+                        alpha = (if (trashFrame >= 1f || detailFrame >= 0.999f) 0f else (1f - 0.35f * detailFrame)).coerceIn(0f, 1f)
                     },
                 ) {
-                    if (!inDetail) {
-                        /* 搜索框 */
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                    /* 搜索框 */
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                            val searchShape = RoundedCornerShape(22.dp)
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(44.dp)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .glassMaterial(RoundedCornerShape(22.dp), control = true)
-                                    .padding(horizontal = 15.dp),
+                                    .clip(searchShape)
+                                    .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f), searchShape)
+                                    .border(0.6.dp, KY_LINE.copy(alpha = 0.70f), searchShape)
+                                    .padding(start = 15.dp, end = if (q.isEmpty()) 15.dp else 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 SearchGlyph()
                                 Spacer(modifier = Modifier.width(9.dp))
                                 Box(modifier = Modifier.weight(1f).height(22.dp)) {
                                     if (q.isEmpty()) {
-                                        Text_(text = "搜索卦例内容…", fontSize = 14.5f, lineHeight = 22f, color = KY_DIM2)
+                                        Text_(text = "搜索卦例内容…", fontSize = 15f, lineHeight = 22f, color = KY_DIM2)
                                     }
                                     BasicTextField(
                                         value = q,
                                         onValueChange = { q = it },
+                                        enabled = !detailVisible && !trashOpen,
                                         modifier = Modifier.fillMaxWidth(),
-                                        textStyle = TextStyle(fontSize = 14.5f.sp, lineHeight = 22f.sp, color = KY_INK),
+                                        textStyle = TextStyle(fontSize = 15f.sp, lineHeight = 22f.sp, color = KY_INK),
                                         cursorBrush = SolidColor(KY_INK),
                                     )
                                 }
+                                if (q.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .tapNoIndication { q = "" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text_(text = "×", fontSize = 15f, lineHeight = 16f, color = KY_DIM2)
+                                    }
+                                }
                             }
                         }
-                    } else {
-                        Spacer(modifier = Modifier.height(48.dp))
-                    }
                     val frame = pageFrame
                     val viewport = panelW
                     Column(
@@ -392,14 +467,12 @@ internal fun RecordsOverlay() {
                             }
                         },
                     ) {
-                        if (!inDetail) {
-                            RecordPagerTabs(
-                                ruleCount = rules.size,
-                                position = frame,
-                                onTab = { page -> settlePage(page) },
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                        }
+                        RecordPagerTabs(
+                            ruleCount = rules.size,
+                            position = frame,
+                            onTab = { page -> settlePage(page, fromTap = true) },
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                         Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                             Box(
                                 modifier = Modifier.fillMaxSize().graphicsLayer {
@@ -408,24 +481,13 @@ internal fun RecordsOverlay() {
                                 },
                             ) {
                                 when {
-                                    /* ---- 详情（早期版本 Detail） ---- */
-                                    detail != null -> Box(modifier = Modifier.fillMaxSize()) {
-                                        RecDetail(
-                                            r = detail,
-                                            onChange = { ver++ },
-                                            onBack = { detailId = "" },
-                                            /* 早期版本写完准则会 sdbTab('rules')：详情收起、落在准则列表上 */
-                                            onRuleWritten = { settlePage(1) },
-                                        )
-                                    }
-
-                                    rows.isEmpty() -> Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                                    rows.isEmpty() -> Box(modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 20.dp)) {
                                         Text_(
                                             text = if (q.isBlank())
                                                 "还没有记录。\n每起一卦都会自动记进这里。事后回来标一下准不准——错的卦才值钱。"
                                             else "没有匹配的记录。",
-                                            fontSize = 11.5f,
-                                            lineHeight = 21f,
+                                            fontSize = 12.5f,
+                                            lineHeight = 22f,
                                             color = KY_DIM2,
                                         )
                                     }
@@ -436,6 +498,7 @@ internal fun RecordsOverlay() {
                                         rows.forEachIndexed { index, r ->
                                             val id = r["id"].orEmpty()
                                             val day = (r["t"] ?: "").take(10)
+                                            val nextSameDay = index + 1 < rows.size && (rows[index + 1]["t"] ?: "").take(10) == day
                                             if (day != lastDay) {
                                                 lastDay = day
                                                 val isFirstHeader = headerIdx == 0
@@ -443,6 +506,7 @@ internal fun RecordsOverlay() {
                                                 item(key = "d-$index-$day") {
                                                     DayHeader(
                                                         day = day,
+                                                        isFirst = isFirstHeader,
                                                         showSelectEntry = isFirstHeader,
                                                         selecting = selecting,
                                                         onToggleSelect = {
@@ -458,18 +522,20 @@ internal fun RecordsOverlay() {
                                                     targetValue = if (isRemoving) 1f else 0f,
                                                     animationSpec = tween(if (reducedMotion) 0 else 210, easing = KY_EASE_OUT),
                                                 )
+                                                val exitNow = exitP
                                                 Box(
                                                     modifier = Modifier.graphicsLayer {
-                                                        alpha = 1f - exitP
-                                                        translationX = -26f * exitP * density
-                                                        scaleX = 1f - 0.04f * exitP
-                                                        scaleY = 1f - 0.04f * exitP
+                                                        alpha = 1f - exitNow
+                                                        translationX = -26f * exitNow * density
+                                                        scaleX = 1f - 0.04f * exitNow
+                                                        scaleY = 1f - 0.04f * exitNow
                                                     }
                                                 ) {
                                                     RecRow(
                                                         r = r,
                                                         selecting = selecting,
                                                         selected = id.isNotBlank() && id in selectedIds,
+                                                        showDivider = nextSameDay,
                                                         onToggleSelect = {
                                                             if (id.isNotBlank()) {
                                                                 Platform.haptic?.invoke(1)
@@ -477,19 +543,62 @@ internal fun RecordsOverlay() {
                                                             }
                                                         },
                                                         onOpen = { detailId = id },
-                                                        onMenu = { mx, my, dots ->
-                                                            /* 长按记录 / 点 ⋮ 都走这里：重档震动一下 */
+                                                        onMenu = { mx, my, _ ->
+                                                            /* 长按记录：重档震动 + 弹出原生 Android PopupWindow（可自由越过抽屉边界） */
                                                             Platform.haptic?.invoke(2)
-                                                            menuId = id
-                                                            menuX = mx
-                                                            menuY = my
-                                                            menuDots = dots
+                                                            val showPopup = Platform.showPopupMenu
+                                                            if (showPopup != null) {
+                                                                val hasModel = r["ans"] == "model"
+                                                                val entries = buildList {
+                                                                    add("看这一卦" to false)
+                                                                    add("应验" to false)
+                                                                    add("没应验" to false)
+                                                                    if (hasModel) add("接着问" to false)
+                                                                    add("复制断辞" to false)
+                                                                    add("多选" to false)
+                                                                    add("删除" to true)
+                                                                }
+                                                                val d = Skin.def
+                                                                val bgCol = d.surface.copy(alpha = 0.97f).toArgbInt()
+                                                                val inkCol = d.ink.toArgbInt()
+                                                                val dangerCol = KY_DANGER.toArgbInt()
+                                                                val borderCol = (if (d.dark) d.ink.copy(alpha = 0.22f) else d.line2.copy(alpha = 0.55f)).toArgbInt()
+                                                                val divCol = d.line.copy(alpha = 0.70f).toArgbInt()
+                                                                showPopup(mx, my, entries, bgCol, inkCol, dangerCol, borderCol, divCol) { idx ->
+                                                                    val picked = entries.getOrNull(idx)?.first ?: return@showPopup
+                                                                    when (picked) {
+                                                                        "看这一卦", "接着问" -> detailId = id
+                                                                        "应验" -> { RecStore.setFb(id, "对"); ver++ }
+                                                                        "没应验" -> { RecStore.setFb(id, "错"); ver++ }
+                                                                        "复制断辞" -> {
+                                                                            val du = r["duanci"] ?: ""
+                                                                            if (du.isNotEmpty()) Platform.copy?.invoke(plainDuanci(du))
+                                                                            Session.say(if (du.isEmpty()) "这一卦没出过断辞。" else "断辞已复制。")
+                                                                        }
+                                                                        "多选" -> RecDrawer.enterSelect(id)
+                                                                        "删除" -> {
+                                                                            if (id.isEmpty()) return@showPopup
+                                                                            if (reducedMotion) {
+                                                                                RecStore.del(id); ver++
+                                                                            } else {
+                                                                                removingRecId = id
+                                                                                scope.launch {
+                                                                                    kotlinx.coroutines.delay(215)
+                                                                                    RecStore.del(id)
+                                                                                    removingRecId = ""
+                                                                                    ver++
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
                                                         },
                                                     )
                                                 }
                                             }
                                         }
-                                        item { Spacer(modifier = Modifier.height(12.dp)) }
+                                        item { Spacer(modifier = Modifier.height(14.dp)) }
                                     }
                                 }
                             }
@@ -499,50 +608,74 @@ internal fun RecordsOverlay() {
                                     alpha = if (viewport > 0f || settledPage == 1) 1f else 0f
                                 },
                             ) {
-                                    if (ruleDetail != null) {
-                                        RuleDetail(
-                                            r = ruleDetail,
-                                            onBack = { ruleId = "" },
-                                            onDel = { RecStore.delRule(ruleDetail["id"] ?: ""); ruleId = ""; ver++ },
-                                        )
-                                    } else if (rules.isEmpty()) {
-                                        Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                                    if (rules.isEmpty()) {
+                                        Box(modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 20.dp)) {
                                             Text_(
                                                 text = "还没有准则。\n准则只从【你确认过的复盘】里来——不自动写、不偷偷学。",
-                                                fontSize = 11.5f,
-                                                lineHeight = 21f,
+                                                fontSize = 12.5f,
+                                                lineHeight = 22f,
                                                 color = KY_DIM2,
                                             )
                                         }
                                     } else {
                                         /* 列表只出关键句（那条准则本身）——依据、来源都收进详情 */
-                                        LazyColumn(state = ruleList, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                                        LazyColumn(state = ruleList, modifier = Modifier.fillMaxSize()) {
+                                            item { Spacer(modifier = Modifier.height(6.dp)) }
                                             rules.forEachIndexed { idx, r ->
+                                                val hasNext = idx + 1 < rules.size
                                                 item(key = "rule-" + (r["id"] ?: idx.toString())) {
-                                                    Column(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .recordRowPress(onTap = { ruleId = r["id"] ?: "" })
-                                                            .padding(horizontal = 10.dp, vertical = 13.dp),
-                                                    ) {
-                                                        Text_(
-                                                            text = r["rule"].orEmpty().ifBlank { "未填写准则" },
-                                                            fontSize = 13f,
-                                                            lineHeight = 21f,
-                                                            weight = 500,
-                                                            maxLines = 2,
-                                                        )
-                                                        Spacer(modifier = Modifier.height(4.dp))
-                                                        Text_(
-                                                            text = "第 " + (idx + 1) + " 条 · " + (r["at"] ?: "") + (if ((r["gua"] ?: "").isNotEmpty()) " · " + r["gua"] else ""),
-                                                            fontSize = 10f,
-                                                            lineHeight = 16f,
-                                                            color = KY_DIM2,
-                                                        )
+                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 8.dp, vertical = 1.dp)
+                                                                .recordRowPress(onTap = { ruleId = r["id"] ?: "" })
+                                                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                                        ) {
+                                                            Text_(
+                                                                text = r["rule"].orEmpty().ifBlank { "未填写准则" },
+                                                                fontSize = 14.5f,
+                                                                lineHeight = 22f,
+                                                                weight = 500,
+                                                                maxLines = 2,
+                                                            )
+                                                            Spacer(modifier = Modifier.height(5.dp))
+                                                            val gua = r["gua"].orEmpty().trim()
+                                                            val at = r["at"].orEmpty().trim()
+                                                            val meta = buildString {
+                                                                append("第 ")
+                                                                append(idx + 1)
+                                                                append(" 条")
+                                                                if (gua.isNotEmpty()) {
+                                                                    append(" · ")
+                                                                    append(gua)
+                                                                }
+                                                                if (at.isNotEmpty()) {
+                                                                    append(" · ")
+                                                                    append(at)
+                                                                }
+                                                            }
+                                                            Text_(
+                                                                text = meta,
+                                                                fontSize = 11f,
+                                                                lineHeight = 16f,
+                                                                color = KY_DIM2,
+                                                                maxLines = 1,
+                                                            )
+                                                        }
+                                                        if (hasNext) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(start = 20.dp, end = 18.dp)
+                                                                    .height(0.5.dp)
+                                                                    .background(KY_LINE.copy(alpha = 0.40f))
+                                                            )
+                                                        }
                                                     }
-                                                    Spacer(modifier = Modifier.height(4.dp))
                                                 }
                                             }
+                                            item { Spacer(modifier = Modifier.height(14.dp)) }
                                         }
                                     }
                             }
@@ -616,12 +749,14 @@ internal fun RecordsOverlay() {
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        val trashShape = RoundedCornerShape(18.dp)
                                         Row(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(36.dp)
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .glassMaterial(RoundedCornerShape(18.dp), control = true)
+                                                .clip(trashShape)
+                                                .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f), trashShape)
+                                                .border(0.6.dp, KY_LINE.copy(alpha = 0.65f), trashShape)
                                                 .pressSpring(scale = 0.97f, haptic = true) {
                                                     menuId = ""
                                                     dismissIme()
@@ -641,6 +776,7 @@ internal fun RecordsOverlay() {
                                             RecordDrawerGlyph("enter")
                                         }
                                     }
+                                    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(KY_LINE.copy(alpha = 0.65f)))
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -661,7 +797,9 @@ internal fun RecordsOverlay() {
                                         /* 缺 Key 的小圆点（早期版本 #setDot：`.dot` 空心、配好了 `.dot.on` 变实心绿）
                                            —— K 里设置入口在抽屉底部，点就挂在这一行右端 */
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        val llmOk = LlmStore.missing(LlmStore.load()).isEmpty()
+                                        val llmOk = remember(ver, Session.recordsOpen, Session.settingsOpen) {
+                                            LlmStore.missing(LlmStore.load()).isEmpty()
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .size(6.dp)
@@ -672,6 +810,37 @@ internal fun RecordsOverlay() {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                if (detailVisible && (shownDetail != null || shownRule != null)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = (1f - detailFrame) * drawerWidth
+                                alpha = if (drawerWidth > 0f || detailFrame >= 1f) {
+                                    (0.35f + 0.65f * detailFrame).coerceIn(0f, 1f)
+                                } else 0f
+                            }
+                            .background(KY_SURFACE)
+                            .tapSwallow { }
+                            .padding(top = 48.dp, bottom = drawerImeNow.dp),
+                    ) {
+                        if (shownDetail != null) {
+                            RecDetail(
+                                r = shownDetail,
+                                onChange = { ver++ },
+                                onBack = { detailId = "" },
+                                onRuleWritten = { detailId = ""; settlePage(1) },
+                            )
+                        } else if (shownRule != null) {
+                            RuleDetail(
+                                r = shownRule,
+                                onBack = { ruleId = "" },
+                                onDel = { RecStore.delRule(shownRule["id"] ?: ""); ruleId = ""; ver++ },
+                            )
                         }
                     }
                 }
@@ -691,116 +860,23 @@ internal fun RecordsOverlay() {
                     }
                 }
                 if (trashMoving) Box(modifier = Modifier.fillMaxSize().tapSwallow { })
-
-                /* ---- ⋮ 贴行浮出菜单（早期版本 .cr-menu / sheetActs） ---- */
-                val rec = if (trashOpen || trashMoving || selecting || menuId.isBlank()) null else rows.firstOrNull { it["id"] == menuId }
-                if (rec != null) {
-                    /* ---- 位置：长按贴手指、点 ⋮ 对齐 ⋮；放不下就翻到上面 ---- */
-                    val nItem = if (rec["ans"] == "model") 7 else 6
-                    val mw = with(dens) { 150.dp.toPx() }
-                    val mh = with(dens) { (41f * nItem + 8f).dp.toPx() }
-                    val gap = with(dens) { 6.dp.toPx() }
-                    var mx = if (menuDots) menuX - mw else menuX - with(dens) { 6.dp.toPx() }
-                    mx = mx.coerceIn(
-                        with(dens) { 8.dp.toPx() },
-                        (canvasW - mw - with(dens) { 8.dp.toPx() }).coerceAtLeast(with(dens) { 8.dp.toPx() }),
-                    )
-                    var my = menuY + gap
-                    val flip = canvasH > 0f && my + mh + with(dens) { 10.dp.toPx() } > canvasH
-                    if (flip) my = (menuY - mh - gap).coerceAtLeast(with(dens) { 10.dp.toPx() })
-                    /* ---- 入场：170ms 淡入 + 6dp 位移---- */
-                    var menuShown by remember(menuId) { mutableStateOf(false) }
-                    LaunchedEffect(menuId) { menuShown = true }
-                    val mp by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
-                        targetValue = if (menuShown) 1f else 0f,
-                        animationSpec = com.tencent.kuikly.compose.animation.core.tween(
-                            170,
-                            easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-                        ),
-                    )
-                    /* ★
-                       真凶不是材质，是下面那个 graphicsLayer 里直接读 mp。
-                       Kuikly 只在 lambda 里读 state 时**不会**重新应用这一层 ⇒ alpha 停在首帧的
-                       中间值（实测菜单区被压到 214/233，看着就是半透）。必须在组合作用域读一次。 */
-                    val mpNow = mp
-                    val mScale = 0.93f + 0.07f * mpNow
-                    /* 点空白关菜单（这一层同时吃点击）。 */
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .tapSwallow { menuId = "" }
-                    )
-                    val popShape = RoundedCornerShape(15.dp)
-                    Column(
-                        modifier = Modifier
-                            .width(154.dp)
-                            .offset(x = with(dens) { mx.toDp() }, y = with(dens) { my.toDp() })
-                            /* ★ alpha 必须用**组合作用域**里读出来的 mpNow，
-                               不能在 lambda 里直接读 mp（见上面 mpNow 那行注释）。 */
-                            .graphicsLayer {
-                                alpha = mpNow
-                                translationY = (1f - mpNow) * (if (flip) -6f else 6f) * dens.density
-                                scaleX = mScale
-                                scaleY = mScale
-                            }
-                            .clip(popShape)
-                            
-                            .glassMaterial(popShape, popup = true)
-                            .padding(vertical = 5.dp)
-                    ) {
-                        MenuItem("看这一卦") {
-                            menuId = ""; detailId = rec["id"] ?: ""
-                        }
-                        MenuItem("应验") {
-                            RecStore.setFb(rec["id"] ?: "", "对"); menuId = ""; ver++
-                        }
-                        MenuItem("没应验") {
-                            RecStore.setFb(rec["id"] ?: "", "错"); menuId = ""; ver++
-                        }
-                        /* 早期版本只有模型解过的才有「接着问」 */
-                        if (rec["ans"] == "model") {
-                            MenuItem("接着问") {
-                                menuId = ""; detailId = rec["id"] ?: ""
-                            }
-                        }
-                        MenuItem("复制断辞") {
-                            val d = rec["duanci"] ?: ""
-                            if (d.isNotEmpty()) Platform.copy?.invoke(plainDuanci(d))
-                            menuId = ""
-                            Session.say(if (d.isEmpty()) "这一卦没出过断辞。" else "断辞已复制。")
-                        }
-                        MenuItem("多选") {
-                            val pickId = rec["id"] ?: ""
-                            menuId = ""
-                            RecDrawer.enterSelect(pickId)
-                        }
-                        MenuItem("删除", danger = true) {
-                            val delId = rec["id"] ?: ""
-                            menuId = ""
-                            if (delId.isEmpty()) return@MenuItem
-                            if (reducedMotion) {
-                                RecStore.del(delId); ver++
-                            } else {
-                                removingRecId = delId
-                                scope.launch {
-                                    kotlinx.coroutines.delay(215)
-                                    RecStore.del(delId)
-                                    removingRecId = ""
-                                    ver++
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
 }
 
+private fun Color.toArgbInt(): Int {
+    val a = (alpha.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+    val r = (red.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+    val g = (green.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+    val b = (blue.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+    return (a shl 24) or (r shl 16) or (g shl 8) or b
+}
+
 private fun recordQuestion(record: Rec): String =
     record["q"].orEmpty().trim().ifBlank { "未填写所问" }
 
-/** 行平时不铺底；按下只浮一层当前皮肤的淡墨，不移动文字，也不把整个抽屉变透明。 */
+/** 行平时不铺底；按下浮一层极淡墨晕并伴随克制的微缩手感，松手平滑回弹。 */
 @Composable
 private fun Modifier.recordRowPress(
     onTap: () -> Unit,
@@ -811,10 +887,21 @@ private fun Modifier.recordRowPress(
     val long = rememberUpdatedState(onLongPress)
     val tint by animateFloatAsState(
         targetValue = if (pressed) 0.055f else 0f,
-        animationSpec = tween(if (pressed) 90 else 130, easing = KY_EASE_OUT),
+        animationSpec = tween(if (pressed) 85 else 150, easing = KY_EASE_OUT),
     )
-    val shape = RoundedCornerShape(15.dp)
-    return clip(shape).background(KY_INK.copy(alpha = tint))
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.986f else 1f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+    )
+    val tintNow = tint
+    val scaleNow = scale
+    val shape = RoundedCornerShape(14.dp)
+    return graphicsLayer {
+        scaleX = scaleNow
+        scaleY = scaleNow
+    }
+        .clip(shape)
+        .background(KY_INK.copy(alpha = tintNow))
         .pointerInput(onLongPress != null) {
             detectTapGestures(
                 onTap = { tap.value() },
@@ -827,125 +914,115 @@ private fun Modifier.recordRowPress(
         }
 }
 
-/** 同一个抽屉内的下一级，没有第二个关闭整抽屉的按钮。 */
+/** 回收站页（与记录栏及 iOS 回收站统一：顶部 ‹ 返回胶囊 + 按日分组 46dp 无框单行 + 还原/彻底删小胶囊 + 底部一键还原/清理双胶囊）。 */
 @Composable
 private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () -> Unit) {
     val listState = rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var exitingId by remember { mutableStateOf("") }
+    val pillShape = RoundedCornerShape(999.dp)
+    val ordered = remember(dead) { dead.asReversed() }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 49.dp, bottom = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier.size(44.dp).recordRowPress(onTap = onBack),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(pillShape)
+                    .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f), pillShape)
+                    .border(0.6.dp, KY_LINE.copy(alpha = 0.65f), pillShape)
+                    .pressSpring(scale = 0.95f, haptic = true) { onBack() }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                RecordDrawerGlyph("back")
+                Text_(text = "‹ 返回", fontSize = 12.5f, lineHeight = 18f, weight = 500, color = KY_INK)
             }
-            Text_("回收站", fontSize = 18f, lineHeight = 28f, weight = 500)
+            Spacer(modifier = Modifier.width(10.dp))
+            Text_(text = "回收站", fontSize = 16f, lineHeight = 22f, weight = 500, color = KY_INK)
+            Spacer(modifier = Modifier.weight(1f))
+            Text_(text = "${dead.size} 则", fontSize = 12.5f, lineHeight = 18f, color = KY_DIM2)
         }
-        if (dead.isEmpty()) {
-            Text_(
-                "回收站是空的。删掉的卦例会先留在这里，可以还原。",
-                fontSize = 12f,
-                lineHeight = 22f,
-                color = KY_DIM2,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
-            )
+
+        if (ordered.isEmpty()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(20.dp)) {
+                Text_(
+                    text = "回收站是空的。",
+                    fontSize = 13f,
+                    lineHeight = 22f,
+                    color = KY_DIM2,
+                )
+            }
         } else {
-            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp)) {
-                dead.asReversed().forEachIndexed { index, record ->
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
+                var lastDay: String? = null
+                var headerIdx = 0
+                ordered.forEachIndexed { index, record ->
                     val id = record["id"].orEmpty()
+                    val day = (record["t"] ?: "").take(10)
+                    if (day != lastDay) {
+                        lastDay = day
+                        val isFirstHeader = headerIdx == 0
+                        headerIdx++
+                        item(key = "td-$index-$day") {
+                            DayHeader(day = day, isFirst = isFirstHeader, showSelectEntry = false)
+                        }
+                    }
                     item(key = "trash-$index-$id") {
                         val isExiting = id.isNotBlank() && exitingId == id
                         val exitProgress by animateFloatAsState(
                             targetValue = if (isExiting) 1f else 0f,
                             animationSpec = tween(210, easing = KY_EASE_OUT),
                         )
-                        Column(
+                        val exitNow = exitProgress
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 5.dp)
+                                .height(46.dp)
+                                .padding(start = 20.dp, end = 16.dp)
                                 .graphicsLayer {
-                                    alpha = 1f - exitProgress
-                                    translationX = -26f * exitProgress * density
-                                    scaleX = 1f - 0.04f * exitProgress
-                                    scaleY = 1f - 0.04f * exitProgress
-                                }
+                                    alpha = 1f - exitNow
+                                    translationX = -26f * exitNow * density
+                                    scaleX = 1f - 0.04f * exitNow
+                                    scaleY = 1f - 0.04f * exitNow
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(start = 9.dp, top = 7.dp, bottom = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text_(
-                                    text = recordQuestion(record),
-                                    fontSize = 13f,
-                                    lineHeight = 21f,
-                                    weight = 500,
-                                    maxLines = 2,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (id.isNotBlank()) {
-                                    Box(
-                                        modifier = Modifier.height(44.dp).recordRowPress(onTap = {
-                                            if (exitingId.isNotEmpty()) return@recordRowPress
-                                            RecDrawer.trashMenuId = ""
-                                            RecDrawer.trashConfirmId = ""
-                                            exitingId = id
-                                            scope.launch {
-                                                kotlinx.coroutines.delay(215)
-                                                RecStore.restore(id)
-                                                exitingId = ""
-                                                onChanged()
-                                            }
-                                        }).padding(horizontal = 9.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text_("还原", fontSize = 12f, lineHeight = 19f, color = KY_DIM)
-                                    }
-                                    Box(
-                                        modifier = Modifier.size(42.dp).recordRowPress(onTap = {
-                                            RecDrawer.trashConfirmId = ""
-                                            RecDrawer.trashMenuId = if (RecDrawer.trashMenuId == id) "" else id
-                                        }),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        RecordDrawerGlyph("more")
+                            Text_(
+                                text = recordQuestion(record),
+                                fontSize = 15.5f,
+                                lineHeight = 22f,
+                                weight = 400,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (id.isNotBlank()) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                TrashMiniPill(label = "还原", danger = false) {
+                                    if (exitingId.isNotEmpty()) return@TrashMiniPill
+                                    Platform.haptic?.invoke(1)
+                                    exitingId = id
+                                    scope.launch {
+                                        kotlinx.coroutines.delay(215)
+                                        RecStore.restore(id)
+                                        exitingId = ""
+                                        onChanged()
                                     }
                                 }
-                            }
-                            if (id.isNotBlank() && RecDrawer.trashConfirmId == id) {
-                                Column(modifier = Modifier.fillMaxWidth().padding(start = 9.dp, bottom = 11.dp)) {
-                                    Text_(
-                                        "彻底删除后无法恢复。",
-                                        fontSize = 11.5f,
-                                        lineHeight = 19f,
-                                        color = KY_DIM2,
-                                    )
-                                    Spacer(modifier = Modifier.height(7.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        SetBtn("取消", small = true) { RecDrawer.trashConfirmId = "" }
-                                        Spacer(modifier = Modifier.width(7.dp))
-                                        SetBtn("确认彻底删除", danger = true, small = true) {
-                                            if (exitingId.isNotEmpty()) return@SetBtn
-                                            RecDrawer.trashConfirmId = ""
-                                            exitingId = id
-                                            scope.launch {
-                                                kotlinx.coroutines.delay(215)
-                                                RecStore.purge(id)
-                                                exitingId = ""
-                                                onChanged()
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if (id.isNotBlank() && RecDrawer.trashMenuId == id) {
-                                Row(modifier = Modifier.fillMaxWidth().padding(start = 9.dp, bottom = 8.dp)) {
-                                    SetBtn("彻底删除…", danger = true, small = true) {
-                                        RecDrawer.trashMenuId = ""
-                                        RecDrawer.trashConfirmId = id
+                                Spacer(modifier = Modifier.width(6.dp))
+                                TrashMiniPill(label = "彻底删", danger = true) {
+                                    if (exitingId.isNotEmpty()) return@TrashMiniPill
+                                    Platform.haptic?.invoke(2)
+                                    exitingId = id
+                                    scope.launch {
+                                        kotlinx.coroutines.delay(215)
+                                        RecStore.purge(id)
+                                        exitingId = ""
+                                        onChanged()
                                     }
                                 }
                             }
@@ -955,28 +1032,110 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
                 item { Spacer(modifier = Modifier.height(14.dp)) }
             }
         }
+
+        /* 底部一键还原 / 清理双胶囊（与 iOS trashPage 一致） */
+        val hasDead = ordered.isNotEmpty()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TrashBigPill(
+                label = "一键还原",
+                danger = false,
+                enabled = hasDead,
+                modifier = Modifier.weight(1f),
+            ) {
+                Platform.haptic?.invoke(1)
+                ordered.mapNotNull { it["id"]?.takeIf(String::isNotBlank) }.forEach { RecStore.restore(it) }
+                onChanged()
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            TrashBigPill(
+                label = "清理",
+                danger = true,
+                enabled = hasDead,
+                modifier = Modifier.weight(1f),
+            ) {
+                Platform.haptic?.invoke(2)
+                ordered.mapNotNull { it["id"]?.takeIf(String::isNotBlank) }.forEach { RecStore.purge(it) }
+                onChanged()
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrashMiniPill(label: String, danger: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(999.dp)
+    val bg = if (danger) KY_DANGER.copy(alpha = if (Skin.dark) 0.16f else 0.09f)
+    else KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f)
+    val bd = if (danger) KY_DANGER.copy(alpha = 0.36f) else KY_LINE.copy(alpha = 0.65f)
+    Box(
+        modifier = Modifier
+            .height(26.dp)
+            .clip(shape)
+            .background(bg, shape)
+            .border(0.6.dp, bd, shape)
+            .pressSpring(scale = 0.94f, haptic = false) { onClick() }
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text_(
+            text = label,
+            fontSize = 11f,
+            lineHeight = 16f,
+            weight = 500,
+            color = if (danger) KY_DANGER else KY_INK,
+        )
+    }
+}
+
+@Composable
+private fun TrashBigPill(
+    label: String,
+    danger: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(999.dp)
+    val bg = if (danger && enabled) KY_DANGER.copy(alpha = if (Skin.dark) 0.16f else 0.09f)
+    else KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f)
+    val bd = if (danger && enabled) KY_DANGER.copy(alpha = 0.38f) else KY_LINE.copy(alpha = 0.65f)
+    Box(
+        modifier = modifier
+            .height(38.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .clip(shape)
+            .background(bg, shape)
+            .border(0.6.dp, bd, shape)
+            .then(
+                if (enabled) Modifier.pressSpring(scale = 0.96f, haptic = false) { onClick() }
+                else Modifier
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text_(
+            text = label,
+            fontSize = 12.5f,
+            lineHeight = 18f,
+            weight = 500,
+            color = if (!enabled) KY_DIM2 else if (danger) KY_DANGER else KY_INK,
+        )
     }
 }
 
 @Composable
 private fun RecordDrawerGlyph(kind: String) {
     val ink = KY_DIM
-    Canvas(modifier = Modifier.size(if (kind == "enter" || kind == "more") 16.dp else 20.dp)) {
+    Canvas(modifier = Modifier.size(16.dp)) {
         fun at(x: Float, y: Float) = Offset(size.width * x, size.height * y)
         fun stroke(a: Offset, b: Offset) = drawLine(ink, a, b, strokeWidth = size.width * .085f, cap = StrokeCap.Round)
-        when (kind) {
-            "back" -> {
-                stroke(at(.24f, .50f), at(.80f, .50f))
-                stroke(at(.24f, .50f), at(.51f, .23f))
-                stroke(at(.24f, .50f), at(.51f, .77f))
-            }
-            "enter" -> {
-                stroke(at(.39f, .24f), at(.65f, .50f))
-                stroke(at(.65f, .50f), at(.39f, .76f))
-            }
-            "more" -> for (y in listOf(.25f, .50f, .75f)) {
-                drawCircle(ink, radius = size.width * .059f, center = at(.50f, y))
-            }
+        if (kind == "enter") {
+            stroke(at(.39f, .24f), at(.65f, .50f))
+            stroke(at(.65f, .50f), at(.39f, .76f))
         }
     }
 }
@@ -1000,23 +1159,31 @@ private fun MenuItem(label: String, danger: Boolean = false, onClick: () -> Unit
     }
 }
 
-/** 纯净无框条目：正常态轻盈克制，按压浮现柔和圆角高亮，长按弹出浮层菜单；多选态左侧露出圆圈勾选框。 */
+/** 纯净单行无框条目（与 iOS RecRowView 一致）：46dp 高度、单行「所问」、右侧仅在应验时落一枚 5dp 极细微点，无分割线。 */
 @Composable
 private fun RecRow(
     r: Rec,
     selecting: Boolean = false,
     selected: Boolean = false,
+    showDivider: Boolean = false,
     onToggleSelect: () -> Unit = {},
     onOpen: () -> Unit,
     onMenu: (Float, Float, Boolean) -> Unit,
 ) {
     var qAt by remember { mutableStateOf(Offset.Zero) }
     val fb = r["fb"].orEmpty()
+
+    val selectProg by animateFloatAsState(
+        targetValue = if (selecting) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f, visibilityThreshold = 0.005f),
+    )
+    val selectNow = selectProg.coerceIn(0f, 1f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 1.dp)
-            .height(48.dp)
+            .height(46.dp)
+            .padding(horizontal = 8.dp, vertical = 2.dp)
             .onGloballyPositioned { qAt = it.localToRoot(Offset.Zero) }
             .recordRowPress(
                 onTap = if (selecting) onToggleSelect else onOpen,
@@ -1025,149 +1192,384 @@ private fun RecRow(
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (selecting) {
-            SelectCheckCircle(selected = selected)
-            Spacer(modifier = Modifier.width(12.dp))
+        if (selectNow > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .width((30f * selectNow).dp)
+                    .graphicsLayer {
+                        alpha = selectNow
+                        scaleX = 0.72f + 0.28f * selectNow
+                        scaleY = 0.72f + 0.28f * selectNow
+                    },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                SelectCheckCircle(selected = selected)
+            }
         }
-        Box(modifier = Modifier.weight(1f)) {
-            Text_(
-                text = recordQuestion(r),
-                fontSize = 15.5f,
-                lineHeight = 22f,
-                weight = 400,
-                maxLines = 1,
-            )
-        }
-        if (fb == "对") {
+        Text_(
+            text = recordQuestion(r),
+            fontSize = 15.5f,
+            lineHeight = 22f,
+            weight = 400,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        if (!selecting && fb == "对") {
             Spacer(modifier = Modifier.width(8.dp))
             Box(
                 modifier = Modifier
                     .size(5.dp)
                     .clip(CircleShape)
-                    .background(KY_ACCENT.copy(alpha = 0.75f)),
+                    .background(KY_ACCENT.copy(alpha = 0.75f))
             )
         }
     }
 }
 
-/* 详情（早期版本 Detail：逐节照抄文案） */
+/* 卦例详情（82% 侧栏专属书卷排版 + 液态玻璃统一体系 + 点空白/滚动/按钮三路收键盘） */
 @Composable
 private fun RecDetail(r: Rec, onChange: () -> Unit, onBack: () -> Unit, onRuleWritten: () -> Unit = {}) {
     val id = r["id"] ?: ""
     val fb = r["fb"] ?: ""
-    Column(modifier = Modifier.fillMaxSize()) {
+    val du = r["duanci"] ?: ""
+    val guaRaw = r["gua"].orEmpty().trim()
+    val guaMain = guaRaw.substringBefore('\u3000').trim().ifEmpty { guaRaw }
+    val guaZi = guaRaw.substringAfter('\u3000', "").trim()
+    val cat = r["cat"].orEmpty().trim().ifEmpty { "通用" }
+    val timeRaw = r["t"].orEmpty().trim()
+    val timeShort = if (timeRaw.length >= 16) timeRaw.substring(5, 16).replace("-", "/") else timeRaw
+    val metaLine = buildString {
+        if (guaZi.isNotEmpty()) append(guaZi)
+        if (cat.isNotEmpty()) {
+            if (isNotEmpty()) append(" · ")
+            append(cat)
+        }
+        if (timeShort.isNotEmpty()) {
+            if (isNotEmpty()) append(" · ")
+            append(timeShort)
+        }
+    }
+    var noteDraft by remember(id) { mutableStateOf(r["note"] ?: "") }
+    val detailList = rememberLazyListState()
+    LaunchedEffect(detailList.isScrollInProgress) {
+        if (detailList.isScrollInProgress) dismissIme()
+    }
+
+    val pillShape = RoundedCornerShape(999.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .tapSwallow { dismissIme() },
+    ) {
+        /* 悬浮玻璃顶栏：左 ‹ 返回胶囊；右 复制|删除 双拼胶囊（键盘弹起时附带一键收起） */
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(15.dp))
-                    .tapNoIndication { onBack() }
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
+                    .height(32.dp)
+                    .glassMaterial(pillShape, control = true)
+                    .pressSpring(scale = 0.95f, haptic = true) {
+                        dismissIme()
+                        onBack()
+                    }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text_(text = "‹ 返回列表", fontSize = 12f, lineHeight = 18f, color = KY_DIM)
+                Text_(text = "‹ 返回", fontSize = 12.5f, lineHeight = 18f, weight = 500, color = KY_INK)
             }
             Spacer(modifier = Modifier.weight(1f))
-            Text_(text = "复盘", fontSize = 10.5f, lineHeight = 16f, color = KY_DIM2)
+            if (Platform.imeVisible) {
+                Box(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .glassMaterial(pillShape, control = true)
+                        .pressSpring(scale = 0.95f, haptic = true) { dismissIme() }
+                        .padding(horizontal = 11.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text_(text = "收起", fontSize = 12f, lineHeight = 18f, weight = 500, color = KY_ACCENT)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Row(
+                modifier = Modifier
+                    .height(32.dp)
+                    .glassMaterial(pillShape, control = true)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 34.dp, height = 28.dp)
+                        .pressSpring(scale = 0.92f, haptic = true) {
+                            dismissIme()
+                            if (du.isNotEmpty()) Platform.copy?.invoke(plainDuanci(du))
+                            Session.say(if (du.isEmpty()) "这一卦没出过断辞。" else "断辞已复制。")
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DetailCopyGlyph(color = KY_DIM)
+                }
+                Box(modifier = Modifier.width(0.6.dp).height(13.dp).background(KY_LINE.copy(alpha = 0.7f)))
+                Box(
+                    modifier = Modifier
+                        .size(width = 34.dp, height = 28.dp)
+                        .pressSpring(scale = 0.92f, haptic = true) {
+                            dismissIme()
+                            RecStore.del(id)
+                            onChange()
+                            onBack()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DetailTrashGlyph(color = KY_DIM)
+                }
+            }
         }
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
-        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+
+        LazyColumn(state = detailList, modifier = Modifier.weight(1f).fillMaxWidth()) {
             item {
-                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                     SelectableCardText(textKey = listOf(r, Session.recordsOpen)) {
-                        Column {
-                    SecLabel("所问")
-                    Text_(text = r["q"] ?: "", fontSize = 13.5f, lineHeight = 23f)
-                    val bg = r["bg"] ?: ""
-                    if (bg.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            /* 卷首题头：眉标 + 衬线主标题 + 轻引文背景 */
+                            Text_(
+                                text = "卦例详情",
+                                fontSize = 11f,
+                                lineHeight = 16f,
+                                letterSpacing = 1.0f,
+                                color = KY_DIM2,
+                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text_(
+                                text = recordQuestion(r),
+                                fontSize = 17.5f,
+                                lineHeight = 26f,
+                                weight = 600,
+                                serif = true,
+                                color = KY_INK,
+                            )
+                            val bg = r["bg"].orEmpty().trim()
+                            if (bg.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                val quoteShape = RoundedCornerShape(10.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(quoteShape)
+                                        .background(KY_INK.copy(alpha = if (Skin.dark) 0.08f else 0.038f))
+                                        .padding(end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.5.dp)
+                                            .height(30.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(KY_ACCENT.copy(alpha = 0.72f))
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text_(
+                                        text = bg,
+                                        fontSize = 12f,
+                                        lineHeight = 19.5f,
+                                        color = KY_DIM,
+                                    )
+                                }
+                            }
+
+                            /* 三宫玻璃印记卡 */
+                            Spacer(modifier = Modifier.height(14.dp))
+                            val stripShape = RoundedCornerShape(16.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassMaterial(stripShape, control = true)
+                                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text_(
+                                        text = guaMain.ifEmpty { "—" },
+                                        fontSize = 16f,
+                                        lineHeight = 22f,
+                                        weight = 600,
+                                        serif = true,
+                                        letterSpacing = 0.8f,
+                                        color = KY_INK,
+                                    )
+                                    if (metaLine.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text_(
+                                            text = metaLine,
+                                            fontSize = 11f,
+                                            lineHeight = 16f,
+                                            color = KY_DIM2,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                if (fb == "对" || fb == "错") {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    val isOk = fb == "对"
+                                    val badgeColor = if (isOk) KY_OK else KY_DANGER
+                                    val badgeShape = RoundedCornerShape(999.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .height(22.dp)
+                                            .clip(badgeShape)
+                                            .background(badgeColor.copy(alpha = if (Skin.dark) 0.16f else 0.11f))
+                                            .border(0.6.dp, badgeColor.copy(alpha = if (Skin.dark) 0.34f else 0.28f), badgeShape)
+                                            .padding(horizontal = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text_(
+                                            text = if (isOk) "应验" else "未验",
+                                            fontSize = 10.5f,
+                                            lineHeight = 14f,
+                                            weight = 500,
+                                            color = badgeColor,
+                                        )
+                                    }
+                                }
+                            }
+
+                            /* 断辞阅读区 */
+                            Spacer(modifier = Modifier.height(18.dp))
+                            DetailSecEyebrow("断辞")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            if (du.isBlank()) {
+                                Text_(text = "这一卦没出过断辞。", fontSize = 11.5f, lineHeight = 19f, color = KY_DIM2)
+                            } else {
+                                DocView(du)
+                            }
+
+                            /* 追问（有才显示，位于断辞之后、复盘之前） */
+                            val th = threadOf(r)
+                            if (th.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(20.dp))
+                                DetailSecEyebrow("追问（${th.size}）")
+                                Spacer(modifier = Modifier.height(8.dp))
+                                th.forEach { it2 ->
+                                    val qaShape = RoundedCornerShape(12.dp)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(qaShape)
+                                            .background(KY_INK.copy(alpha = if (Skin.dark) 0.07f else 0.032f))
+                                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                                    ) {
+                                        Row(modifier = Modifier.fillMaxWidth()) {
+                                            Text_(text = "问 · ", fontSize = 12.5f, lineHeight = 20f, color = KY_ACCENT, weight = 500)
+                                            Text_(text = it2.first, fontSize = 12.5f, lineHeight = 20f, weight = 500, color = KY_INK)
+                                        }
+                                        if (it2.second.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text_(text = it2.second, fontSize = 12f, lineHeight = 20f, color = KY_DIM)
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    /* 一体化「复盘印证」玻璃卡 */
+                    Spacer(modifier = Modifier.height(20.dp))
+                    val revCardShape = RoundedCornerShape(18.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassMaterial(revCardShape)
+                            .padding(13.dp),
+                    ) {
                         Text_(
-                            text = "背景", fontSize = 10.5f, lineHeight = 17f, weight = 600,
-                            letterSpacing = 1.2f, color = KY_DIM2,
+                            text = "复盘印证",
+                            fontSize = 12.5f,
+                            lineHeight = 18f,
+                            weight = 600,
+                            letterSpacing = 0.8f,
+                            color = KY_INK,
                         )
                         Spacer(modifier = Modifier.height(3.dp))
-                        Text_(text = bg, fontSize = 12f, lineHeight = 21f, color = KY_DIM)
-                    }
-                    SectionDivider()
-                    SecLabel("卦体")
-                    Text_(text = r["gua"] ?: "", fontSize = 13.5f, lineHeight = 23f, serif = true)
-                    Text_(
-                        text = "事类：" + (r["cat"] ?: "通用") + " · 记于 " + (r["t"] ?: ""),
-                        fontSize = 10.5f,
-                        lineHeight = 17f,
-                        color = KY_DIM2,
-                    )
-                    SectionDivider()
-                    SecLabel("当时的断辞")
-                    val du = r["duanci"] ?: ""
-                    if (du.isBlank()) {
-                        Text_(text = "这一卦没出过断辞。", fontSize = 10.5f, lineHeight = 17f, color = KY_DIM2)
-                    } else {
-                        DocView(du)
-                    }
-
-                    /* ---- 追问：有才显示（顺序照 iOS：断辞 → 追问 → 是否应验） ---- */
-                    val th = threadOf(r)
-                    if (th.isNotEmpty()) {
-                        SectionDivider()
-                        SecLabel("追问（" + th.size + "）")
-                        th.forEach { it2 ->
-                            Row(modifier = Modifier.fillMaxWidth()) {
-                                Text_(text = "问 · ", fontSize = 12.5f, lineHeight = 21f, color = KY_DIM2)
-                                Text_(text = it2.first, fontSize = 12.5f, lineHeight = 21f, weight = 500)
+                        Text_(
+                            text = "这一卦的断辞（连追问一起）算不算应验",
+                            fontSize = 10.5f,
+                            lineHeight = 16f,
+                            color = KY_DIM2,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        FeedbackSeg(
+                            fb = fb,
+                            onPick = { next ->
+                                Platform.haptic?.invoke(0)
+                                RecStore.setFb(id, next)
+                                onChange()
+                            },
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val noteShape = RoundedCornerShape(12.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(noteShape)
+                                .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f))
+                                .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (noteDraft.isEmpty()) {
+                                    Text_(
+                                        text = "写下实际结果，便于日后复盘…",
+                                        fontSize = 12f,
+                                        lineHeight = 19f,
+                                        color = KY_DIM2,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = noteDraft,
+                                    onValueChange = {
+                                        noteDraft = it
+                                        RecStore.setNote(id, it)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textStyle = TextStyle(fontSize = 12.5f.sp, lineHeight = 19f.sp, color = KY_INK),
+                                    cursorBrush = SolidColor(KY_INK),
+                                )
                             }
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text_(text = it2.second, fontSize = 12f, lineHeight = 20f, color = KY_DIM)
-                            Spacer(modifier = Modifier.height(9.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .glassMaterial(RoundedCornerShape(999.dp), control = true)
+                                    .pressSpring(scale = 0.94f, haptic = true) {
+                                        RecStore.setNote(id, noteDraft)
+                                        dismissIme()
+                                    }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text_(text = "完成", fontSize = 11f, lineHeight = 15f, weight = 500, color = KY_INK)
+                            }
+                        }
+
+                        if (fb == "错") {
+                            RvArea(r = r, onChange = onChange, onRuleWritten = onRuleWritten)
                         }
                     }
 
-                        }
-                    }
-
-                    SectionDivider()
-                    SecLabel("是否应验")
-                    /* 口径：应验管的是这一卦所有的断辞 —— 当时的断辞 + 追问，一起算 */
-                    Text_(
-                        text = "这一卦的断辞（连追问一起）算不算应验",
-                        fontSize = 10.5f, lineHeight = 17f, color = KY_DIM2,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SetBtn(if (fb == "对") "应验 ✓" else "应验", primary = fb == "对") {
-                            RecStore.setFb(id, "对"); onChange()
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        SetBtn(if (fb == "错") "没应验 ✓" else "没应验", primary = fb == "错") {
-                            RecStore.setFb(id, "错"); onChange()
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                        SetBtn("删掉这则", danger = true) { RecStore.del(id); onChange(); onBack() }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    SetLabel("实际情况")
-                    SetField(r["note"] ?: "", { RecStore.setNote(id, it) }, ph = "实际结果如何？会用来复盘。")
-
-                    /* ---- 复盘（标了「没应验」才有；早期版本会自动跑一次） ---- */
-                    if (fb == "错") {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        SetLabel("复盘")
-                        RvArea(r = r, onChange = onChange, onRuleWritten = onRuleWritten)
-                    }
-
-                    /* ---- 接着问 ---- */
-                    SectionDivider()
+                    /* 接着问 */
+                    Spacer(modifier = Modifier.height(20.dp))
+                    DetailSecEyebrow("接着问")
+                    Spacer(modifier = Modifier.height(6.dp))
                     if (r["ans"] == "model") {
-                        SecLabel("接着问")
                         FollowAsk(r = r, onChange = onChange)
                     } else {
-                        SecLabel("接着问")
                         Text_(
                             text = "用模型解过这一卦之后，这里就能接着问。",
-                            fontSize = 10.5f,
+                            fontSize = 11f,
                             lineHeight = 18f,
                             color = KY_DIM2,
                         )
@@ -1180,9 +1582,137 @@ private fun RecDetail(r: Rec, onChange: () -> Unit, onBack: () -> Unit, onRuleWr
 }
 
 @Composable
+private fun DetailSecEyebrow(t: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(KY_ACCENT.copy(alpha = 0.65f))
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text_(
+            text = t,
+            fontSize = 11.5f,
+            lineHeight = 17f,
+            weight = 600,
+            letterSpacing = 1.0f,
+            color = KY_DIM,
+        )
+    }
+}
+
+@Composable
+private fun FeedbackSeg(fb: String, onPick: (String) -> Unit) {
+    val trackShape = RoundedCornerShape(999.dp)
+    val pillShape = RoundedCornerShape(999.dp)
+    val dens = LocalDensity.current
+    var trackW by remember { mutableStateOf(0f) }
+    val okOn = fb == "对"
+    val errOn = fb == "错"
+    val hasSel = okOn || errOn
+    val slidePos by animateFloatAsState(
+        targetValue = if (errOn) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.002f),
+    )
+    val slideNow = slidePos.coerceIn(0f, 1f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .glassMaterial(trackShape, track = true)
+            .padding(2.5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { trackW = it.size.width.toFloat() },
+        ) {
+            if (hasSel && trackW > 0f) {
+                val halfW = trackW / 2f
+                val pillTint = if (errOn) KY_DANGER.copy(alpha = 0.10f) else KY_OK.copy(alpha = 0.12f)
+                Box(
+                    modifier = Modifier
+                        .offset(x = with(dens) { (slideNow * halfW).toDp() })
+                        .width(with(dens) { halfW.toDp() })
+                        .fillMaxHeight()
+                        .glassMaterial(pillShape, pill = true, tint = pillTint),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .pressSpring(scale = 0.96f, haptic = false) { onPick("对") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text_(
+                        text = if (okOn) "应验 ✓" else "应验",
+                        fontSize = 12.5f,
+                        lineHeight = 18f,
+                        weight = if (okOn) 600 else 400,
+                        color = if (okOn) KY_OK else KY_DIM,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .pressSpring(scale = 0.96f, haptic = false) { onPick("错") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text_(
+                        text = if (errOn) "没应验 ✓" else "没应验",
+                        fontSize = 12.5f,
+                        lineHeight = 18f,
+                        weight = if (errOn) 600 else 400,
+                        color = if (errOn) KY_DANGER else KY_DIM,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailCopyGlyph(color: Color) {
+    Canvas(modifier = Modifier.size(14.dp)) {
+        val s = size.width / 16f
+        val w = 1.25f * s
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(5.2f * s, 5.2f * s),
+            size = com.tencent.kuikly.compose.ui.geometry.Size(8.2f * s, 8.8f * s),
+            cornerRadius = com.tencent.kuikly.compose.ui.geometry.CornerRadius(1.8f * s),
+            style = Stroke(width = w),
+        )
+        drawLine(color, Offset(3.0f * s, 10.6f * s), Offset(3.0f * s, 3.6f * s), strokeWidth = w, cap = StrokeCap.Round)
+        drawLine(color, Offset(3.0f * s, 3.6f * s), Offset(9.8f * s, 3.6f * s), strokeWidth = w, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun DetailTrashGlyph(color: Color) {
+    Canvas(modifier = Modifier.size(14.dp)) {
+        val s = size.width / 16f
+        val w = 1.25f * s
+        drawLine(color, Offset(2.6f * s, 4.4f * s), Offset(13.4f * s, 4.4f * s), strokeWidth = w, cap = StrokeCap.Round)
+        drawLine(color, Offset(6.2f * s, 2.4f * s), Offset(9.8f * s, 2.4f * s), strokeWidth = w, cap = StrokeCap.Round)
+        drawLine(color, Offset(4.2f * s, 4.4f * s), Offset(4.8f * s, 13.2f * s), strokeWidth = w, cap = StrokeCap.Round)
+        drawLine(color, Offset(11.8f * s, 4.4f * s), Offset(11.2f * s, 13.2f * s), strokeWidth = w, cap = StrokeCap.Round)
+        drawLine(color, Offset(4.8f * s, 13.2f * s), Offset(11.2f * s, 13.2f * s), strokeWidth = w, cap = StrokeCap.Round)
+        drawLine(color, Offset(6.9f * s, 7.2f * s), Offset(6.9f * s, 10.8f * s), strokeWidth = w * 0.9f, cap = StrokeCap.Round)
+        drawLine(color, Offset(9.1f * s, 7.2f * s), Offset(9.1f * s, 10.8f * s), strokeWidth = w * 0.9f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
 private fun SecLabel(t: String) {
-    /* 板块标题要「一眼看出是标题」：半粗 + 字距拉开 + 墨色略收（跟 iOS 同一条理念，
-       颜色仍然只用本端的墨色，不引新色） */
     Text_(
         text = t,
         fontSize = 11f,
@@ -1205,21 +1735,26 @@ private fun SectionDivider() {
 /* 准则详情：列表只出关键句，依据/来源都在这里看 */
 @Composable
 private fun RuleDetail(r: Rec, onBack: () -> Unit, onDel: () -> Unit) {
+    val pillShape = RoundedCornerShape(999.dp)
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier.height(30.dp).tapNoIndication { onBack() }.padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier
+                    .height(32.dp)
+                    .glassMaterial(pillShape, control = true)
+                    .pressSpring(scale = 0.95f, haptic = true) { onBack() }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text_(text = "‹ 返回准则", fontSize = 12f, lineHeight = 18f, color = KY_DIM)
+                Text_(text = "‹ 返回", fontSize = 12.5f, lineHeight = 18f, weight = 500, color = KY_INK)
             }
             Spacer(modifier = Modifier.weight(1f))
-            Text_(text = "准则", fontSize = 10.5f, lineHeight = 16f, color = KY_DIM2)
+            Text_(text = "准则", fontSize = 11f, lineHeight = 16f, color = KY_DIM2)
         }
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
+        Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(KY_LINE.copy(alpha = 0.5f)))
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
             item {
                 Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
@@ -1255,39 +1790,60 @@ private fun RuleDetail(r: Rec, onBack: () -> Unit, onDel: () -> Unit) {
     }
 }
 
-@Composable
-private fun DayHeader(
-    day: String,
-    showSelectEntry: Boolean = false,
-    selecting: Boolean = false,
-    onToggleSelect: () -> Unit = {},
-) {
-    val today = kotlinx.datetime.Clock.System.now()
+private var cachedDayMinute: Long = -1L
+private var cachedTodayStr: String = ""
+private var cachedYesterdayStr: String = ""
+
+private fun todayAndYesterday(): Pair<String, String> {
+    val nowMs = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()
+    val minBucket = nowMs / 60_000L
+    if (minBucket == cachedDayMinute && cachedTodayStr.isNotEmpty()) {
+        return cachedTodayStr to cachedYesterdayStr
+    }
+    val today = kotlinx.datetime.Instant.fromEpochMilliseconds(nowMs)
         .toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault())
     fun p(x: Int) = if (x < 10) "0$x" else "$x"
     val td = "" + today.year + p(today.monthNumber) + p(today.dayOfMonth)
     val ydDate = kotlinx.datetime.LocalDate.fromEpochDays(today.date.toEpochDays() - 1)
     val yd = "" + ydDate.year + p(ydDate.monthNumber) + p(ydDate.dayOfMonth)
-    val label = when (day.replace("-", "")) {
-        "" -> "日期不详"
-        td -> "今天"
-        yd -> "昨天"
-        else -> {
-            val mm = day.drop(5).take(2).trimStart('0')
-            val dd = day.drop(8).take(2).trimStart('0')
-            if (day.length >= 8 && day.take(4) == td.take(4)) mm + " 月 " + dd + " 日" else day
+    cachedDayMinute = minBucket
+    cachedTodayStr = td
+    cachedYesterdayStr = yd
+    return td to yd
+}
+
+@Composable
+private fun DayHeader(
+    day: String,
+    isFirst: Boolean = false,
+    showSelectEntry: Boolean = false,
+    selecting: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+) {
+    val (td, yd) = todayAndYesterday()
+    val label = remember(day, td, yd) {
+        when (day.replace("-", "")) {
+            "" -> "日期不详"
+            td -> "今天"
+            yd -> "昨天"
+            else -> {
+                val mm = day.drop(5).take(2).trimStart('0')
+                val dd = day.drop(8).take(2).trimStart('0')
+                if (day.length >= 8 && day.take(4) == td.take(4)) mm + " 月 " + dd + " 日" else day
+            }
         }
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
+            .padding(start = 20.dp, end = 18.dp, top = 18.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text_(
             text = label,
-            fontSize = 11f,
+            fontSize = 13f,
             lineHeight = 18f,
+            weight = 500,
             color = KY_DIM2,
         )
         Spacer(modifier = Modifier.weight(1f))
@@ -1296,13 +1852,13 @@ private fun DayHeader(
                 modifier = Modifier
                     .height(26.dp)
                     .recordRowPress(onTap = onToggleSelect)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 if (selecting) {
                     Text_(
                         text = "完成",
-                        fontSize = 12f,
+                        fontSize = 13f,
                         lineHeight = 18f,
                         weight = 500,
                         color = KY_ACCENT,
@@ -1378,7 +1934,7 @@ private fun RecordsSelectBar(
 ) {
     val dangerRed = Color(0.72f, 0.20f, 0.16f)
     val enabled = selectedCount > 0
-    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
+    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(KY_LINE.copy(alpha = 0.65f)))
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1420,13 +1976,10 @@ private fun RecordsSelectBar(
         Box(
             modifier = Modifier
                 .height(36.dp)
-                .clip(pillShape)
-                .glassMaterial(pillShape, control = true)
-                .background(if (enabled) dangerRed.copy(alpha = 0.10f) else Color.Transparent)
-                .border(
-                    width = 0.7.dp,
-                    color = if (enabled) dangerRed.copy(alpha = 0.38f) else KY_LINE,
+                .glassMaterial(
                     shape = pillShape,
+                    control = true,
+                    tint = if (enabled) dangerRed.copy(alpha = 0.12f) else null,
                 )
                 .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
                 .pressSpring(scale = 0.96f, haptic = false) {
@@ -1446,32 +1999,101 @@ private fun RecordsSelectBar(
     }
 }
 
-/** 两个常驻等宽标签，只有一根短线，和内容共用同一个进度。 */
+private fun blendColor(a: Color, b: Color, t: Float): Color {
+    val k = t.coerceIn(0f, 1f)
+    return Color(
+        red = a.red + (b.red - a.red) * k,
+        green = a.green + (b.green - a.green) * k,
+        blue = a.blue + (b.blue - a.blue) * k,
+        alpha = a.alpha + (b.alpha - a.alpha) * k,
+    )
+}
+
+/** 磨砂胶囊轨道 + 随页进度平滑滑行的主题色微透胶囊（与 iOS NativeDrawer.swift tabs 一致，保留滑行微形变）。 */
 @Composable
 private fun RecordPagerTabs(ruleCount: Int, position: Float, onTab: (Int) -> Unit) {
-    val accent = KY_ACCENT
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp)) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            RecTab("卦例", position < .5f, Modifier.weight(1f)) { onTab(0) }
-            RecTab("准则 $ruleCount", position >= .5f, Modifier.weight(1f)) { onTab(1) }
-        }
-        Canvas(modifier = Modifier.fillMaxWidth().height(2.dp)) {
-            val x = size.width * (.25f + position * .5f)
-            val half = 9.dp.toPx()
-            drawLine(accent, Offset(x - half, center.y), Offset(x + half, center.y),
-                strokeWidth = size.height, cap = StrokeCap.Round)
+    val trackShape = RoundedCornerShape(999.dp)
+    val pillShape = RoundedCornerShape(999.dp)
+    val dens = LocalDensity.current
+    var trackW by remember { mutableStateOf(0f) }
+    val p = position.coerceIn(0f, 1f)
+    val mid = (4f * p * (1f - p)).coerceIn(0f, 1f)
+    val scaleXNow = 1f + 0.045f * mid
+    val scaleYNow = 1f - 0.035f * mid
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .height(38.dp)
+            .clip(trackShape)
+            .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f), trackShape)
+            .border(0.6.dp, KY_LINE.copy(alpha = 0.65f), trackShape)
+            .padding(3.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { trackW = it.size.width.toFloat() },
+        ) {
+            if (trackW > 0f) {
+                val halfW = trackW / 2f
+                val offsetX = p * halfW
+                Box(
+                    modifier = Modifier
+                        .offset(x = with(dens) { offsetX.toDp() })
+                        .width(with(dens) { halfW.toDp() })
+                        .height(32.dp)
+                        .graphicsLayer {
+                            scaleX = scaleXNow
+                            scaleY = scaleYNow
+                        }
+                        .clip(pillShape)
+                        .background(KY_ACCENT.copy(alpha = if (Skin.dark) 0.23f else 0.15f), pillShape),
+                )
+            }
+            Row(modifier = Modifier.fillMaxSize()) {
+                RecTab(
+                    label = "卦例",
+                    activeFraction = 1f - p,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onTab(0) },
+                )
+                RecTab(
+                    label = "准则 $ruleCount",
+                    activeFraction = p,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onTab(1) },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun RecTab(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun RecTab(
+    label: String,
+    activeFraction: Float,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val active = activeFraction >= 0.5f
+    val textColor = blendColor(KY_DIM2, KY_INK, activeFraction)
+
     Box(
-        modifier = modifier.height(42.dp).recordRowPress(onTap = onClick),
+        modifier = modifier
+            .fillMaxHeight()
+            .tapNoIndication { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Text_(text = label, fontSize = 12.5f, lineHeight = 20f,
-            weight = if (on) 500 else 400, color = if (on) KY_INK else KY_DIM2)
+        Text_(
+            text = label,
+            fontSize = 13.5f,
+            lineHeight = 19f,
+            weight = if (active) 500 else 400,
+            color = textColor,
+            maxLines = 1,
+        )
     }
 }
 

@@ -69,14 +69,6 @@ internal fun RvArea(r: Rec, onChange: () -> Unit, onRuleWritten: () -> Unit = {}
     }
 
     if (miss.isNotEmpty()) {
-        Text_(
-            text = "要复盘得先接一个模型——" + miss +
-                "\n复盘会把这一卦和实际结果一起交给模型，让它指出错在哪一步。" +
-                "\n（不接模型的话，这一条就只留在记录里，不生成复盘。）",
-            fontSize = 10.5f,
-            lineHeight = 19f,
-            color = KY_DIM2,
-        )
         return
     }
 

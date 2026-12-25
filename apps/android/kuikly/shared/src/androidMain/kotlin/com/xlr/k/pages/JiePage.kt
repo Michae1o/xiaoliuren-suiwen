@@ -685,29 +685,29 @@ private fun SideButtons(onNewCast: () -> Unit, onAsk: () -> Unit) {
 
 @Composable
 private fun PrimarySmall(label: String, onClick: () -> Unit = {}, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
-            .height(43.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .glassMaterial(RoundedCornerShape(12.dp), control = true, primary = true)
-            .pressSpring(scale = 0.97f, haptic = true) { onClick() },
+            .height(46.dp)
+            .pressSpring(scale = 0.97f, haptic = true) { onClick() }
+            .glassMaterial(shape, control = true, primary = true),
         contentAlignment = Alignment.Center,
     ) {
-        Text_(text = label, fontSize = 14f, lineHeight = 18f, weight = 500, color = KY_PRIMARY_LABEL)
+        Text_(text = label, fontSize = 14.5f, lineHeight = 19f, weight = 500, color = KY_PRIMARY_LABEL)
     }
 }
 
 @Composable
 private fun GhostSmall(label: String, onClick: () -> Unit = {}, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
-            .height(43.dp)
+            .height(46.dp)
             .pressSpring(scale = 0.97f, haptic = true) { onClick() }
-            .clip(RoundedCornerShape(12.dp))
-            .glassMaterial(RoundedCornerShape(12.dp), control = true),
+            .glassMaterial(shape, control = true),
         contentAlignment = Alignment.Center,
     ) {
-        Text_(text = label, fontSize = 14f, lineHeight = 18f, color = KY_INK)
+        Text_(text = label, fontSize = 14.5f, lineHeight = 19f, weight = 400, color = KY_INK)
     }
 }
 

@@ -372,8 +372,7 @@ internal fun ModeSeg() {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            /* 轨道比以前淡一档（0.42 → 0.26）：浅色皮肤下不再是一块发灰的实底 */
-            .glassMaterial(RoundedCornerShape(999.dp), control = true)
+            .glassMaterial(RoundedCornerShape(999.dp), track = true)
             .padding(2.dp)
             .onGloballyPositioned {
                 rowW = it.size.width.toFloat()
@@ -438,15 +437,14 @@ internal fun ModeSeg() {
         val stretchRatio = if (dragW != null && pillW.value > 0f) {
             ((dragW!! - pillW.value) / pillW.value).coerceIn(0f, 0.8f)
         } else 0f
+        val pillShape = RoundedCornerShape(999.dp)
         Box(
             modifier = Modifier
                 .offset(x = with(dens) { (dragL ?: pillL.value).toDp() })
                 .width(with(dens) { (dragW ?: pillW.value).toDp() })
                 .height(32.dp)
                 .graphicsLayer { scaleY = 1f - 0.10f * stretchRatio }
-                .clip(RoundedCornerShape(999.dp))
-                /* 药丸本身也淡一档（0.95 → 0.66）：留一点透，压在卡片上不像贴了块白胶布 */
-                .background(veil(0.46f))
+                .glassMaterial(pillShape, pill = true)
         )
         Row(
             modifier = Modifier.onGloballyPositioned { c -> rowX = c.localToRoot(Offset.Zero).x },
@@ -676,7 +674,13 @@ private fun CellSep() {
 
 @Composable
 private fun NumCell(i: Int) {
-    val cur = Session.nums().getOrElse(i) { "" }
+    /* 切回「时间取数」时 setAskMode 会立刻把时钟数字写进 Session.nums()，而此时 NumRowCompact
+       还在 200ms 收起动画里 ⇒ 非报数模式读 numsStash（切走前原值），避免收起瞬间闪出时钟数字。 */
+    val cur = if (Session.mode == "num") {
+        Session.nums().getOrElse(i) { "" }
+    } else {
+        Session.numsStash?.getOrElse(i) { "" } ?: ""
+    }
     /* ＋「123 也别写了，留空」⇒ 格子透明、不写占位。 */
     Box(modifier = Modifier.width(40.dp).height(26.dp), contentAlignment = Alignment.Center) {
         com.tencent.kuikly.compose.foundation.text.BasicTextField(

@@ -60,6 +60,7 @@ internal fun RvArea(r: Rec, onChange: () -> Unit, onRuleWritten: () -> Unit = {}
     val miss = LlmStore.missing(LlmStore.load())
 
     if (rv.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(12.dp))
         SelectableCardText(textKey = listOf(id, rv, Session.recordsOpen)) { Text_(text = rv, fontSize = 12.5f, lineHeight = 22f, color = KY_INK) }
         Spacer(modifier = Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -87,17 +88,12 @@ internal fun RvArea(r: Rec, onChange: () -> Unit, onRuleWritten: () -> Unit = {}
     }
 
     if (miss.isNotEmpty()) {
-        Text_(
-            text = "要复盘得先接一个模型——" + miss +
-                "\n复盘会把这一卦和实际结果一起交给模型，让它指出错在哪一步。" +
-                "\n（不接模型的话，这一条就只留在记录里，不生成复盘。）",
-            fontSize = 10.5f,
-            lineHeight = 19f,
-            color = KY_DIM2,
-        )
         return
     }
 
+    if (live.isNotEmpty() || busy || err.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(12.dp))
+    }
     if (live.isNotEmpty()) {
         SelectableCardText(textKey = listOf(id, live, Session.recordsOpen)) { Text_(text = live, fontSize = 12.5f, lineHeight = 22f, color = KY_INK) }
         Spacer(modifier = Modifier.height(6.dp))

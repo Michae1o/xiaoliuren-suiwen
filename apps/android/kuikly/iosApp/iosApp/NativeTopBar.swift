@@ -123,8 +123,9 @@ struct NativeTopBar: View {
 
     private var rightCapsule: some View {
         HStack(spacing: 0) {
-            /* 皮肤：照 Kuikly 那颗 SkinGlyph 重画。 */
-            SkinGlyph(color: .primary.opacity(0.85))
+            Image(systemName: "paintpalette")
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(.primary.opacity(0.85))
                 .frame(width: 43, height: rowH)
                 .contentShape(Rectangle())
                 .onTapGesture {

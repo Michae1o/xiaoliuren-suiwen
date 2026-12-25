@@ -103,42 +103,28 @@ struct NativeSkinMenuOverlay: View {
     }
 
     private var panel: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return VStack(alignment: .leading, spacing: 2) {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let columns = [
+            GridItem(.flexible(), spacing: 9),
+            GridItem(.flexible(), spacing: 9)
+        ]
+        return VStack(alignment: .leading, spacing: 10) {
             Text("主题")
-                .font(.system(size: 10.5))
-                .kerning(1.6)
-                .foregroundColor(m.dim2)
-                .padding(.leading, 10)
-                .padding(.top, 6)
-                .padding(.bottom, 4)
+                .font(.system(size: 14, weight: .medium, design: .serif))
+                .kerning(1.2)
+                .foregroundColor(m.ink)
+                .padding(.leading, 4)
 
-            ForEach(menu.items) { item in
-                let selected = item.id == menu.current
-                Button(action: { menu.pick(item.id) }) {
-                    HStack(spacing: 10) {
-                        swatch(item)
-                        Text(item.name)
-                            .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                            .foregroundColor(selected ? m.accent : m.ink)
-                        Spacer(minLength: 4)
-                        Text(item.tag)
-                            .font(.system(size: 10))
-                            .foregroundColor(m.dim2)
+            LiquidGlassContainer(spacing: 9) {
+                LazyVGrid(columns: columns, spacing: 9) {
+                    ForEach(menu.items) { item in
+                        galleryCard(item, selected: item.id == menu.current)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(selected ? m.accent.opacity(m.dark ? 0.22 : 0.12) : Color.clear)
-                    )
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
             }
         }
-        .padding(6)
-        .frame(width: 216)
+        .padding(12)
+        .frame(width: 276)
         .background {
             LiquidGlassSurface(
                 shape: shape,
@@ -151,19 +137,89 @@ struct NativeSkinMenuOverlay: View {
         .shadow(color: Color.black.opacity(m.dark ? 0.30 : 0.14), radius: 18, y: 8)
     }
 
-    /// 皮肤色珠：外圆为皮肤底色 + 细边，正中一颗皮肤主色圆芯（克制、雅致，不喧宾夺主）
-    private func swatch(_ item: SkinMenuItem) -> some View {
-        ZStack {
-            Circle()
-                .fill(item.bg)
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.primary.opacity(m.dark ? 0.24 : 0.16), lineWidth: 0.7)
-                )
-            Circle()
-                .fill(item.accent)
-                .frame(width: 5.5, height: 5.5)
+    private func isDarkSkin(_ id: String) -> Bool {
+        id == "hei" || id == "mg"
+    }
+
+    private func cardGradient(_ item: SkinMenuItem) -> [Color] {
+        switch item.id {
+        case "bw":    return [Color(red: 1.00, green: 1.00, blue: 1.00), Color(red: 0.93, green: 0.93, blue: 0.94), Color(red: 0.86, green: 0.86, blue: 0.89)]
+        case "hei":   return [Color(red: 0.16, green: 0.16, blue: 0.19), Color(red: 0.10, green: 0.10, blue: 0.13), Color(red: 0.06, green: 0.07, blue: 0.09)]
+        case "glass": return [Color(red: 0.99, green: 0.94, blue: 0.97), Color(red: 0.93, green: 0.90, blue: 0.98), Color(red: 0.88, green: 0.93, blue: 0.99)]
+        case "xuan":  return [Color(red: 0.996, green: 0.992, blue: 0.976), Color(red: 0.96, green: 0.94, blue: 0.89), Color(red: 0.91, green: 0.87, blue: 0.81)]
+        case "qing":  return [Color(red: 0.95, green: 0.97, blue: 0.97), Color(red: 0.86, green: 0.92, blue: 0.91), Color(red: 0.77, green: 0.86, blue: 0.84)]
+        case "dou":   return [Color(red: 0.98, green: 0.95, blue: 0.93), Color(red: 0.91, green: 0.82, blue: 0.78), Color(red: 0.85, green: 0.72, blue: 0.67)]
+        case "dh":    return [Color(red: 0.99, green: 0.96, blue: 0.93), Color(red: 0.95, green: 0.89, blue: 0.82), Color(red: 0.90, green: 0.80, blue: 0.72)]
+        case "mg":    return [Color(red: 0.20, green: 0.13, blue: 0.08), Color(red: 0.29, green: 0.18, blue: 0.11), Color(red: 0.42, green: 0.26, blue: 0.14)]
+        default:      return [item.surface, item.bg]
         }
-        .frame(width: 15, height: 15)
+    }
+
+    private func galleryCard(_ item: SkinMenuItem, selected: Bool) -> some View {
+        let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let dark = isDarkSkin(item.id)
+        let titleColor: Color = {
+            switch item.id {
+            case "bw":   return Color(red: 0.05, green: 0.05, blue: 0.06)
+            case "hei":  return Color(red: 0.93, green: 0.93, blue: 0.95)
+            case "xuan": return Color(red: 0.11, green: 0.10, blue: 0.09)
+            case "mg":   return Color(red: 0.95, green: 0.83, blue: 0.57)
+            default:     return item.accent
+            }
+        }()
+        let subColor = dark ? Color.white.opacity(0.62) : Color.black.opacity(0.46)
+        let strokeColor: Color = selected
+            ? item.accent.opacity(dark ? 0.90 : 0.78)
+            : (dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10))
+
+        return Button(action: { menu.pick(item.id) }) {
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 2) {
+                    Text(item.name)
+                        .font(.system(size: 15, weight: .semibold, design: .serif))
+                        .kerning(0.6)
+                        .foregroundColor(titleColor)
+                        .lineLimit(1)
+                    Text(item.tag)
+                        .font(.system(size: 10))
+                        .foregroundColor(subColor)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 8)
+
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(titleColor)
+                        .padding(.top, 7)
+                        .padding(.trailing, 8)
+                }
+            }
+            .frame(height: 66)
+            .background(
+                LinearGradient(
+                    colors: cardGradient(item),
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .clipShape(cardShape)
+            .liquidGlass(
+                in: cardShape,
+                tint: item.bg.opacity(dark ? 0.28 : 0.18),
+                interactive: true,
+                fallbackFill: Color.clear,
+                strokeColor: strokeColor,
+                strokeWidth: selected ? 1.5 : 0.7
+            )
+            .overlay(
+                cardShape
+                    .strokeBorder(strokeColor, lineWidth: selected ? 1.5 : 0.7)
+                    .allowsHitTesting(false)
+            )
+            .contentShape(cardShape)
+        }
+        .buttonStyle(.plain)
     }
 }

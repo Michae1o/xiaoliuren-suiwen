@@ -49,6 +49,8 @@ object Platform {
      *  否则原生的 ValueAnimator 和 Compose 动画各走各的，中间会错开几帧＝卡片掉过头再回弹（果冻）。
      *  为 true 时宿主自己的 inset 监听不再插手。 */
     var padDriven: Boolean = false
+    /** 抽屉打开期间由抽屉内部自己消化键盘避让，宿主不再给根容器加底部 padding（避免背后主页被一起顶起）。 */
+    var drawerOwnsIme: Boolean = false
     var setImePadPx: ((Int) -> Unit)? = null
     /** 点加号那一刻记下的键盘高度（px）。⚠ 不能每帧去读 imePadPx —— 键盘一收它就被写成 0，
      *  驱动循环会按 0 推内边距，卡片直接坠到底。 */
@@ -95,6 +97,18 @@ object Platform {
     var updInstall: ((String) -> Unit)? = null
     /** 宿主当前系统时钟制式（"h24" | "h23" | "h12" | "h11"） */
     var hourCycle: (() -> String)? = null
+    /** 安卓原生浮层菜单（PopupWindow，可自由越过抽屉边界并自带硬件阴影与涟漪水波纹） */
+    var showPopupMenu: ((
+        anchorX: Float,
+        anchorY: Float,
+        items: List<Pair<String, Boolean>>,
+        bgArgb: Int,
+        inkArgb: Int,
+        dangerArgb: Int,
+        borderArgb: Int,
+        dividerArgb: Int,
+        onPick: (Int) -> Unit,
+    ) -> Unit)? = null
 }
 
 /** 更新清单里的一条（只取用得到的字段） */

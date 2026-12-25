@@ -148,6 +148,126 @@ class MainActivity : AppCompatActivity() {
         com.xlr.k.pages.Platform.exitApp = {
             runOnUiThread { finish() }
         }
+        /* 原生记录长按浮层菜单（PopupWindow）：挂在 decorView 独立窗口层，可自由越过 82% 抽屉边界、
+           带系统硬件柔影、皮肤配色圆角卡片与原生水波纹反馈，点外部或系统返回键自动收起。 */
+        com.xlr.k.pages.Platform.showPopupMenu = { anchorX, anchorY, items, bgArgb, inkArgb, dangerArgb, borderArgb, dividerArgb, onPick ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed || items.isEmpty()) return@runOnUiThread
+                val density = resources.displayMetrics.density
+                fun dp(v: Float) = (v * density + 0.5f).toInt()
+                val menuW = dp(164f)
+                val cornerPx = 16f * density
+
+                val card = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    setPadding(0, dp(5f), 0, dp(5f))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                        cornerRadius = cornerPx
+                        setColor(bgArgb)
+                        setStroke(dp(0.85f).coerceAtLeast(1), borderArgb)
+                    }
+                    elevation = 16f * density
+                    outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+                    clipToOutline = true
+                }
+
+                val popup = android.widget.PopupWindow(
+                    card,
+                    menuW,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    true,
+                ).apply {
+                    isOutsideTouchable = true
+                    isFocusable = true
+                    elevation = 16f * density
+                    setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+                }
+
+                val rippleColor = android.content.res.ColorStateList.valueOf(
+                    (inkArgb and 0x00FFFFFF) or (0x1A shl 24)
+                )
+
+                items.forEachIndexed { idx, (label, danger) ->
+                    if (danger && idx > 0) {
+                        val div = android.view.View(this).apply {
+                            setBackgroundColor(dividerArgb)
+                        }
+                        card.addView(
+                            div,
+                            android.widget.LinearLayout.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                dp(0.6f).coerceAtLeast(1),
+                            ).apply {
+                                topMargin = dp(3f)
+                                bottomMargin = dp(3f)
+                                marginStart = dp(12f)
+                                marginEnd = dp(12f)
+                            },
+                        )
+                    }
+                    val tv = android.widget.TextView(this).apply {
+                        text = label
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        setTextColor(if (danger) dangerArgb else inkArgb)
+                        gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+                        setPadding(dp(16f), 0, dp(16f), 0)
+                        isClickable = true
+                        isFocusable = true
+                        background = android.graphics.drawable.RippleDrawable(
+                            rippleColor,
+                            null,
+                            android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE),
+                        )
+                        setOnClickListener {
+                            popup.dismiss()
+                            onPick(idx)
+                        }
+                    }
+                    card.addView(
+                        tv,
+                        android.widget.LinearLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            dp(41f),
+                        ),
+                    )
+                }
+
+                card.measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(menuW, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
+                )
+                val menuH = card.measuredHeight
+                val dm = resources.displayMetrics
+                val loc = IntArray(2)
+                container.getLocationInWindow(loc)
+                val wx = loc[0] + anchorX.toInt()
+                val wy = loc[1] + anchorY.toInt()
+                val margin = dp(10f)
+                val gap = dp(6f)
+                val px = (wx - dp(12f)).coerceIn(margin, (dm.widthPixels - menuW - margin).coerceAtLeast(margin))
+                val flip = wy + gap + menuH + margin > dm.heightPixels
+                val py = if (flip) {
+                    (wy - menuH - gap).coerceAtLeast(margin)
+                } else {
+                    (wy + gap).coerceAtLeast(margin)
+                }
+
+                card.alpha = 0f
+                card.scaleX = 0.93f
+                card.scaleY = 0.93f
+                card.pivotX = (wx - px).toFloat().coerceIn(0f, menuW.toFloat())
+                card.pivotY = if (flip) menuH.toFloat() else 0f
+                popup.showAtLocation(window.decorView, android.view.Gravity.NO_GRAVITY, px, py)
+                card.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(165L)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
+                    .start()
+            }
+        }
         val delegate = object : KuiklyRenderViewBaseDelegatorDelegate {
             override fun registerExternalRenderView(export: com.tencent.kuikly.core.render.android.IKuiklyRenderExport) {
                 export.renderViewExport("XLRRealtimeFog", { context -> com.xlr.k.fog.RealtimeFogView(context) })
@@ -266,7 +386,8 @@ class MainActivity : AppCompatActivity() {
             val pad = if (kb > rootH * 0.15f) kb else 0
             com.xlr.k.pages.Platform.imePadPx = pad
             com.xlr.k.pages.Platform.imeVisible = pad > 0
-            if (v.paddingBottom != pad && !com.xlr.k.pages.Platform.padDriven) animateImePad(v, pad)
+            val hostPad = if (com.xlr.k.pages.Platform.drawerOwnsIme) 0 else pad
+            if (v.paddingBottom != hostPad && !com.xlr.k.pages.Platform.padDriven) animateImePad(v, hostPad)
         }
     }
 

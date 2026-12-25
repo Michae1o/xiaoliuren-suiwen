@@ -280,32 +280,33 @@ private fun Chip(tag: String, value: String) {
     }
 }
 
-/* .vnext button：满宽、最小 58 高、实心 accent、字色用底色、圆角 999、18/600 字距 .24em */
+/* .vnext button：满宽清透液态玻璃胶囊（与 iOS 贰页「看断辞 · 结果 →」对齐） */
 @Composable
 private fun PrimaryButton(label: String, onClick: () -> Unit) {
     val rise = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         rise.animateTo(1f, tween(300, easing = KY_EASE_OUT))
     }
+    val riseNow = rise.value
+    val pillShape = RoundedCornerShape(999.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(58.dp)
+            .height(56.dp)
             .graphicsLayer {
-                alpha = rise.value
-                translationY = (1f - rise.value) * 10f * density
+                alpha = riseNow
+                translationY = (1f - riseNow) * 10f * density
             }
             .pressSpring(scale = 0.97f, haptic = true) { onClick() }
-            .clip(RoundedCornerShape(999.dp))
-            .glassMaterial(RoundedCornerShape(999.dp), control = true, primary = true),
+            .glassMaterial(pillShape, control = true, primary = true),
         contentAlignment = Alignment.Center,
     ) {
         Text_(
             text = label,
-            fontSize = 18f,
+            fontSize = 17f,
             lineHeight = 22f,
             weight = 500,
-            letterSpacing = 4.32f,
+            letterSpacing = 2.4f,
             color = KY_PRIMARY_LABEL,
         )
     }

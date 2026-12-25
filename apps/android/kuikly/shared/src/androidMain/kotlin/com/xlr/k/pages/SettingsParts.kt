@@ -145,11 +145,29 @@ internal fun SettingsOverlay() {
         warmR = SET_PAGES.getOrNull(i + 1)?.k
     }
 
+    val setBgTop = Color(
+        red = (KY_BG.red * 0.94f + Skin.def.accent.red * 0.06f).coerceIn(0f, 1f),
+        green = (KY_BG.green * 0.94f + Skin.def.accent.green * 0.06f).coerceIn(0f, 1f),
+        blue = (KY_BG.blue * 0.94f + Skin.def.accent.blue * 0.06f).coerceIn(0f, 1f),
+        alpha = 1f,
+    )
+    val setBgBot = Color(
+        red = (KY_BG.red * 0.93f + Skin.def.jyc.red * 0.07f).coerceIn(0f, 1f),
+        green = (KY_BG.green * 0.93f + Skin.def.jyc.green * 0.07f).coerceIn(0f, 1f),
+        blue = (KY_BG.blue * 0.93f + Skin.def.jyc.blue * 0.07f).coerceIn(0f, 1f),
+        alpha = 1f,
+    )
     Column(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { translationY = sheetPx * (1f - p.value) }
-            .background(KY_BG)
+            .background(
+                com.tencent.kuikly.compose.ui.graphics.Brush.verticalGradient(
+                    0f to setBgTop,
+                    0.45f to KY_BG,
+                    1f to setBgBot,
+                )
+            )
     ) {
         Spacer(modifier = Modifier.height(46.dp))
         /* 早期版本 `.sethead`（legacy.css）：**一行** flex，gap 14、padding 13/22、底下一条细线 ——
@@ -499,7 +517,11 @@ internal fun SetBtn(
                         .glassMaterial(shape, control = true, primary = false,
                             pressed = if (press && enabled) 1f else 0f)
                         .border(1.2.dp, Skin.def.accent.copy(alpha = if (press && enabled) 0.85f else 0.55f), shape)
-                    danger -> Modifier.background(fillColor).border(Skin.borderW, lineColor, shape)
+                    danger -> Modifier
+                        .glassMaterial(shape, control = true, primary = false,
+                            pressed = if (press && enabled) 1f else 0f,
+                            tint = if (enabled) KY_DANGER.copy(alpha = if (press) 0.14f else 0.06f) else null)
+                        .border(0.9.dp, lineColor, shape)
                     else -> Modifier.glassMaterial(shape, control = true, primary = false,
                         pressed = if (press && enabled) 1f else 0f)
                 }

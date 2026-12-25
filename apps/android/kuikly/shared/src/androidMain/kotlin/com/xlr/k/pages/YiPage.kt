@@ -186,10 +186,11 @@ internal fun YiContent(
             Platform.anchorOn = false
         }
     }
+    val yiImeOn = Platform.imeVisible && !Session.recordsOpen && Session.recProg <= 0.05f
     val padB by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
         /* ⚠ 判断用 anchorOn 这个**同步开关**，不能用动画后的 anchor：那一帧还是 0，
            底部留白会先按 71dp 走 ⇒ 卡片开头坠一下。 */
-        targetValue = if (Platform.imeVisible || Platform.anchorOn) 12f else 71f,
+        targetValue = if (yiImeOn || Platform.anchorOn) 12f else 71f,
         animationSpec = com.tencent.kuikly.compose.animation.core.tween(
             260,
             easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.4f, 0f, 0.2f, 1f),
@@ -199,7 +200,7 @@ internal fun YiContent(
         Spacer(modifier = Modifier.weight(1f))
         /* 详情展开 + 键盘弹着时，问候语让位：不然「问候语 + 整张展开的卡片」超过可视高度，
            问候语这块实测 330px＝120dp（两行 30sp + 副句），收起时按动画缩放高度。 */
-        val greetOn = !(Session.moreOpen && Platform.imeVisible)
+        val greetOn = !(Session.moreOpen && yiImeOn)
         val greetVis by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
             targetValue = if (greetOn) 1f else 0f,
             animationSpec = com.tencent.kuikly.compose.animation.core.tween(

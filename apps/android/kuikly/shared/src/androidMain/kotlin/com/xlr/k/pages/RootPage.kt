@@ -267,7 +267,7 @@ private fun RootScreen() {
     val (recallReminder, advanceRecallReminder) = currentRecallReminder(reminderEligible)
     /* 宿主窗口底色跟着皮肤/昼夜变：详情展开时底部内边距让出来的那块是页面色，不是白（） */
     val pageBg = KY_BG
-    SideEffect { Platform.setPageBg?.invoke(pageBg.red, pageBg.green, pageBg.blue) }
+    LaunchedEffect(pageBg) { Platform.setPageBg?.invoke(pageBg.red, pageBg.green, pageBg.blue) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -494,8 +494,8 @@ private fun RootScreen() {
         SkinMenuOverlay()
         CastFxLayer()
         AskPicker()
-        SettingsOverlay()
         RecordsOverlay()
+        SettingsOverlay()
         RecallOverlay()
         SplashOverlay()
         GuideOverlay()

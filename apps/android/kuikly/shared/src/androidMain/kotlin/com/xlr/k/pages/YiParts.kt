@@ -169,7 +169,7 @@ private fun glowStops(
     return out.toTypedArray()
 }
 
-/* 小控件玻璃面：沿用统一材质，轮廓光限制在边缘，板面保持平整。 */
+/* 小控件玻璃面：与全局 glassMaterial 统一光学层次（单次垂直渐变 + 左右折光 + 极细晶体描边）。 */
 @Composable
 internal fun GlassSurface(
     modifier: Modifier = Modifier,
@@ -177,23 +177,8 @@ internal fun GlassSurface(
     glow: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val d = Skin.def
-    // One background brush: keep the actual face and rim in one paint operation.
-    // Layering several background modifiers can lose the intended face on this renderer.
-    val face = d.surface.copy(alpha = if (Skin.dark) 0.86f else 0.72f)
-    val light = if (Skin.dark) d.ink.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.94f)
-    val foot = if (Skin.dark) d.surface2.copy(alpha = 0.90f) else d.surface2.copy(alpha = 0.68f)
     Box(
-        modifier = modifier.clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    0f to light,
-                    0.07f to face,
-                    0.86f to face,
-                    1f to foot,
-                )
-            )
-            .border(Skin.borderW, glassEdge, shape),
+        modifier = modifier.glassMaterial(shape, control = true),
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
     }
@@ -212,16 +197,33 @@ internal fun MenuGlyph() {
     }
 }
 
-/* 与 iOS 对齐的同心色珠皮肤图标：外圈映射当前皮肤底色，圆心点缀强调色 */
+/* 皮肤切换图标：与旁侧日月图标同线宽（1.6/24）、同墨色（KY_DIM）的极简线稿调色盘，仅一点微珠映射当前皮肤主色 */
 @Composable
 internal fun SkinGlyph() {
-    val d = Skin.def
+    val c = KY_DIM
+    val accent = Skin.def.accent
     Canvas(modifier = Modifier.size(16.dp)) {
-        val k = size.width / 16f
-        val center = Offset(8f * k, 8f * k)
-        drawCircle(d.bg.copy(alpha = 0.92f), radius = 6.2f * k, center = center)
-        drawCircle(d.line2.copy(alpha = if (Skin.dark) 0.72f else 0.58f), radius = 6.2f * k, center = center, style = Stroke(1.05f * k))
-        drawCircle(d.accent, radius = 2.65f * k, center = center)
+        val s = size.width / 24f
+        val w = 1.6f * s
+        val p = Path().apply {
+            // 极简调色盘外轮廓：右上至左下圆润主弧，右下角轻收拇指凹口
+            moveTo(12f * s, 3.2f * s)
+            cubicTo(7.1f * s, 3.2f * s, 3.2f * s, 7.1f * s, 3.2f * s, 12f * s)
+            cubicTo(3.2f * s, 16.9f * s, 7.1f * s, 20.8f * s, 12f * s, 20.8f * s)
+            cubicTo(13.5f * s, 20.8f * s, 14.5f * s, 19.8f * s, 14.5f * s, 18.6f * s)
+            cubicTo(14.5f * s, 18.0f * s, 14.2f * s, 17.5f * s, 13.9f * s, 17.1f * s)
+            cubicTo(13.6f * s, 16.7f * s, 13.4f * s, 16.2f * s, 13.4f * s, 15.7f * s)
+            cubicTo(13.4f * s, 14.6f * s, 14.3f * s, 13.8f * s, 15.4f * s, 13.8f * s)
+            lineTo(17.5f * s, 13.8f * s)
+            cubicTo(19.4f * s, 13.8f * s, 20.8f * s, 12.4f * s, 20.8f * s, 10.6f * s)
+            cubicTo(20.8f * s, 6.4f * s, 16.9f * s, 3.2f * s, 12f * s, 3.2f * s)
+            close()
+        }
+        drawPath(p, color = c, style = Stroke(width = w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val dotR = 1.25f * s
+        drawCircle(c, radius = dotR, center = Offset(8.2f * s, 10.6f * s))
+        drawCircle(accent, radius = dotR * 1.1f, center = Offset(11.8f * s, 7.6f * s))
+        drawCircle(c, radius = dotR, center = Offset(15.8f * s, 9.6f * s))
     }
 }
 
