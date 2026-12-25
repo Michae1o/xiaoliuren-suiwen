@@ -288,16 +288,15 @@ html body #q:focus, html body #bg:focus {
   100% { background-position: -140% 0; }
 }
 @keyframes xlrGoldMist {
-  0% { opacity: 0; transform: translateX(-5px) scale(0.86); }
-  4% { opacity: 1; }
-  22% { opacity: 0.42; }
-  78% { opacity: 0.38; transform: translateX(2px) scale(1.06); }
-  100% { opacity: 0; transform: translateX(6px) scale(1.12); }
+  0% { opacity: 0; transform: translateX(-4px) scale(0.92); }
+  14% { opacity: 0.42; }
+  55% { opacity: 0.28; transform: translateX(2px) scale(1.02); }
+  100% { opacity: 0; transform: translateX(6px) scale(1.06); }
 }
 @keyframes xlrGoldCore {
-  0% { opacity: 0; transform: scale(0.80); }
-  5% { opacity: 1; }
-  100% { opacity: 0; transform: scale(1.34); }
+  0% { opacity: 0; transform: scale(0.84); }
+  12% { opacity: 0.55; }
+  100% { opacity: 0; transform: scale(1.26); }
 }
 .xlr-wait {
   position: relative;
@@ -399,9 +398,9 @@ html[data-skin="mg"] .xlr-wait-sub {
   background-size: 100% 100%;
   background-position: center;
   background-repeat: no-repeat;
-  animation: xlrGoldMist 2200ms linear both;
+  animation: xlrGoldMist 1000ms linear both;
 }
-/* 乍现芯闪：亮金大光斑，0.46s 内从中心胀散（「宝箱盖一掀」那一下，一出来就散掉） */
+/* 乍现芯闪：柔和淡金光斑，0.38s 内从中心胀散 */
 .xlr-wait.gold.burst::after {
   content: "";
   position: absolute;
@@ -419,7 +418,7 @@ html[data-skin="mg"] .xlr-wait-sub {
     radial-gradient(60px 52px at 196px 48%, rgba(255, 208, 104, 0.62), rgba(255, 208, 104, 0) 70%),
     radial-gradient(68px 58px at 246px 51%, rgba(243, 190, 86, 0.86), rgba(243, 190, 86, 0) 70%),
     radial-gradient(52px 44px at 286px 54%, rgba(243, 190, 86, 0.62), rgba(243, 190, 86, 0) 70%);
-  animation: xlrGoldCore 460ms linear both;
+  animation: xlrGoldCore 380ms linear both;
 }
 html[data-skin="hei"] .xlr-wait.gold.burst::after,
 html[data-skin="mg"] .xlr-wait.gold.burst::after {

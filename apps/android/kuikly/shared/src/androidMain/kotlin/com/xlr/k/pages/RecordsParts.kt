@@ -122,7 +122,8 @@ internal object RecDrawer {
     fun anim(scope: kotlinx.coroutines.CoroutineScope, target: Float) {
         job?.cancel()
         if (target > 0.5f && Session.recProg < 0.05f) {
-            /* 从 0 打开（点顶栏菜单图标那条路）：重档震动一次；拖动松手吸附那条不再重复震 */
+            /* 从 0 打开（点顶栏菜单图标那条路）：先抓当前首页做毛玻璃模糊底，再震动并展开 */
+            Platform.captureDrawerBackdrop?.invoke()
             Platform.haptic?.invoke(2)
         }
         if (target > 0.5f) Session.recordsOpen = true
@@ -168,11 +169,18 @@ internal fun RecordsOverlay() {
     val active by remember {
         androidx.compose.runtime.derivedStateOf { Session.recordsOpen || Session.recProg > 0.001f }
     }
+    var blurToken by remember { mutableStateOf(0) }
     LaunchedEffect(active) {
         Platform.drawerOwnsIme = active
+        if (active) {
+            if (Session.recProg < 0.08f) {
+                Platform.captureDrawerBackdrop?.invoke()
+            }
+            blurToken++
+        }
     }
     if (!active) return
-    RecordsOverlayContent()
+    RecordsOverlayContent(blurToken = blurToken)
 }
 
 /** 薄壳 1：只订阅 Session.recProg 画遮暗层，避免抽屉滑行每帧重组内部列表。 */
@@ -187,15 +195,17 @@ private fun DrawerBackdropShell(onClose: () -> Unit) {
     )
 }
 
-/** 薄壳 2：只订阅 Session.recProg 负责抽屉面板平移动画，content 在滑行期间零重组。 */
+/** 薄壳 2：只订阅 Session.recProg 负责抽屉面板平移动画，底层铺全版本毛玻璃模糊图 + 半透晶面，content 滑行期间零重组。 */
 @Composable
 private fun com.tencent.kuikly.compose.foundation.layout.BoxScope.DrawerSlideShell(
     panelW: Float,
+    blurToken: Int,
     onPanelWidth: (Float) -> Unit,
     onTapPanel: () -> Unit,
     content: @Composable com.tencent.kuikly.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
     val recProgSafe = Session.recProg.coerceIn(0f, 1f)
+    val drawerShape = RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth(0.82f)
@@ -203,16 +213,18 @@ private fun com.tencent.kuikly.compose.foundation.layout.BoxScope.DrawerSlideShe
             .align(Alignment.CenterStart)
             .onGloballyPositioned { onPanelWidth(it.size.width.toFloat()) }
             .graphicsLayer { translationX = -panelW * (1f - recProgSafe) }
-            .clip(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp))
-            .glassMaterial(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp), drawer = true)
+            .clip(drawerShape)
             /* ⚠ 面板自己吃掉空白处的点击：否则会穿透到后面那层（点了就关抽屉/跳回主界面）。 */
             .tapSwallow { onTapPanel() },
-        content = content,
-    )
+    ) {
+        DrawerBlurBackdrop(token = blurToken)
+        Box(modifier = Modifier.fillMaxSize().glassMaterial(drawerShape, drawer = true))
+        Box(modifier = Modifier.fillMaxSize(), content = content)
+    }
 }
 
 @Composable
-private fun RecordsOverlayContent() {
+private fun RecordsOverlayContent(blurToken: Int) {
 
     var ver by remember { mutableStateOf(0) }
     var settledPage by remember { mutableStateOf(0) }
@@ -342,6 +354,7 @@ private fun RecordsOverlayContent() {
         )
         DrawerSlideShell(
             panelW = panelW,
+            blurToken = blurToken,
             onPanelWidth = { w -> if (kotlin.math.abs(w - panelW) > 0.5f) panelW = w },
             onTapPanel = {
                 menuId = ""
@@ -543,8 +556,8 @@ private fun RecordsOverlayContent() {
                                                             }
                                                         },
                                                         onOpen = { detailId = id },
-                                                        onMenu = { mx, my, _ ->
-                                                            /* 长按记录：重档震动 + 弹出原生 Android PopupWindow（可自由越过抽屉边界） */
+                                                        onMenu = { mx, my, rx, ry, rw, rh ->
+                                                            /* 长按记录：重档震动 + 原位浮起胶囊 + Android 12+ GPU 背景微模糊 + 原生菜单 */
                                                             Platform.haptic?.invoke(2)
                                                             val showPopup = Platform.showPopupMenu
                                                             if (showPopup != null) {
@@ -561,10 +574,15 @@ private fun RecordsOverlayContent() {
                                                                 val d = Skin.def
                                                                 val bgCol = d.surface.copy(alpha = 0.97f).toArgbInt()
                                                                 val inkCol = d.ink.toArgbInt()
+                                                                val accentCol = d.accent.toArgbInt()
                                                                 val dangerCol = KY_DANGER.toArgbInt()
                                                                 val borderCol = (if (d.dark) d.ink.copy(alpha = 0.22f) else d.line2.copy(alpha = 0.55f)).toArgbInt()
                                                                 val divCol = d.line.copy(alpha = 0.70f).toArgbInt()
-                                                                showPopup(mx, my, entries, bgCol, inkCol, dangerCol, borderCol, divCol) { idx ->
+                                                                showPopup(
+                                                                    mx, my, rx, ry, rw, rh,
+                                                                    recordQuestion(r), r["fb"] == "对",
+                                                                    entries, bgCol, inkCol, accentCol, dangerCol, borderCol, divCol,
+                                                                ) { idx ->
                                                                     val picked = entries.getOrNull(idx)?.first ?: return@showPopup
                                                                     when (picked) {
                                                                         "看这一卦", "接着问" -> detailId = id
@@ -1140,25 +1158,6 @@ private fun RecordDrawerGlyph(kind: String) {
     }
 }
 
-@Composable
-private fun MenuItem(label: String, danger: Boolean = false, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(41.dp)
-            .tapNoIndication { onClick() }
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text_(
-            text = label,
-            fontSize = 12.5f,
-            lineHeight = 20f,
-            color = if (danger) Color(0.70f, 0.26f, 0.22f) else KY_INK,
-        )
-    }
-}
-
 /** 纯净单行无框条目（与 iOS RecRowView 一致）：46dp 高度、单行「所问」、右侧仅在应验时落一枚 5dp 极细微点，无分割线。 */
 @Composable
 private fun RecRow(
@@ -1168,8 +1167,11 @@ private fun RecRow(
     showDivider: Boolean = false,
     onToggleSelect: () -> Unit = {},
     onOpen: () -> Unit,
-    onMenu: (Float, Float, Boolean) -> Unit,
+    onMenu: (Float, Float, Float, Float, Float, Float) -> Unit,
 ) {
+    var rowAt by remember { mutableStateOf(Offset.Zero) }
+    var rowW by remember { mutableStateOf(0f) }
+    var rowH by remember { mutableStateOf(0f) }
     var qAt by remember { mutableStateOf(Offset.Zero) }
     val fb = r["fb"].orEmpty()
 
@@ -1183,11 +1185,18 @@ private fun RecRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(46.dp)
+            .onGloballyPositioned {
+                rowAt = it.localToRoot(Offset.Zero)
+                rowW = it.size.width.toFloat()
+                rowH = it.size.height.toFloat()
+            }
             .padding(horizontal = 8.dp, vertical = 2.dp)
             .onGloballyPositioned { qAt = it.localToRoot(Offset.Zero) }
             .recordRowPress(
                 onTap = if (selecting) onToggleSelect else onOpen,
-                onLongPress = if (selecting) null else { off -> onMenu(qAt.x + off.x, qAt.y + off.y, false) },
+                onLongPress = if (selecting) null else { off ->
+                    onMenu(qAt.x + off.x, qAt.y + off.y, rowAt.x, rowAt.y, rowW, rowH)
+                },
             )
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

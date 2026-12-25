@@ -148,45 +148,283 @@ class MainActivity : AppCompatActivity() {
         com.xlr.k.pages.Platform.exitApp = {
             runOnUiThread { finish() }
         }
-        /* 原生记录长按浮层菜单（PopupWindow）：挂在 decorView 独立窗口层，可自由越过 82% 抽屉边界、
-           带系统硬件柔影、皮肤配色圆角卡片与原生水波纹反馈，点外部或系统返回键自动收起。 */
-        com.xlr.k.pages.Platform.showPopupMenu = { anchorX, anchorY, items, bgArgb, inkArgb, dangerArgb, borderArgb, dividerArgb, onPick ->
+        com.xlr.k.pages.Platform.captureDrawerBackdrop = {
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    DrawerBlurHost.capture(container)
+                }
+            }
+        }
+        /* 原生记录长按浮起条目 + 浮层菜单（仿 iOS UIContextMenuInteraction）：
+           · Android 12+ (API 31+) 给底层画布挂原生 GPU RenderEffect 微模糊；
+           · Android 11 及以下自动退回柔和暗幕，零兼容风险；
+           · 被长按条目在原位浮起为实心圆角胶囊 + 硬件柔影 + 弹簧微放大；
+           · 原生菜单紧贴浮起胶囊上下弹开，可自由越过 82% 抽屉边界。 */
+        com.xlr.k.pages.Platform.showPopupMenu = { anchorX, anchorY, rowX, rowY, rowW, rowH, rowTitle, rowShowDot, items, bgArgb, inkArgb, accentArgb, dangerArgb, borderArgb, dividerArgb, onPick ->
             runOnUiThread {
                 if (isFinishing || isDestroyed || items.isEmpty()) return@runOnUiThread
                 val density = resources.displayMetrics.density
                 fun dp(v: Float) = (v * density + 0.5f).toInt()
-                val menuW = dp(164f)
-                val cornerPx = 16f * density
+                val dm = resources.displayMetrics
+                val loc = IntArray(2)
+                container.getLocationInWindow(loc)
 
-                val card = android.widget.LinearLayout(this).apply {
-                    orientation = android.widget.LinearLayout.VERTICAL
-                    setPadding(0, dp(5f), 0, dp(5f))
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                        cornerRadius = cornerPx
-                        setColor(bgArgb)
-                        setStroke(dp(0.85f).coerceAtLeast(1), borderArgb)
-                    }
-                    elevation = 16f * density
-                    outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-                    clipToOutline = true
+                val root = android.widget.FrameLayout(this).apply {
+                    layoutParams = android.view.ViewGroup.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    clipChildren = false
+                    clipToPadding = false
                 }
 
+                val isApi31 = android.os.Build.VERSION.SDK_INT >= 31
+                val scrim = android.view.View(this).apply {
+                    setBackgroundColor(if (isApi31) 0x20000000 else 0x33000000)
+                    alpha = 0f
+                }
+                root.addView(
+                    scrim,
+                    android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+
                 val popup = android.widget.PopupWindow(
-                    card,
-                    menuW,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    root,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                     true,
                 ).apply {
-                    isOutsideTouchable = true
+                    isOutsideTouchable = false
                     isFocusable = true
-                    elevation = 16f * density
+                    isClippingEnabled = false
+                    animationStyle = 0
                     setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
                 }
 
-                val rippleColor = android.content.res.ColorStateList.valueOf(
-                    (inkArgb and 0x00FFFFFF) or (0x1A shl 24)
+                var dismissed = false
+                var blurAnim: android.animation.ValueAnimator? = null
+                fun applyBlur(radius: Float) {
+                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                        if (radius <= 0.35f) {
+                            container.setRenderEffect(null)
+                        } else {
+                            container.setRenderEffect(
+                                android.graphics.RenderEffect.createBlurEffect(
+                                    radius, radius, android.graphics.Shader.TileMode.CLAMP
+                                )
+                            )
+                        }
+                    }
+                }
+                popup.setOnDismissListener {
+                    blurAnim?.cancel()
+                    applyBlur(0f)
+                }
+
+                // 1) 原位浮起全圆角药丸（对齐 iOS Photo 1：纯胶囊半圆端头 + 柔和硬件阴影）
+                val liftLeft = loc[0] + rowX.toInt() + dp(12f)
+                val liftTop = loc[1] + rowY.toInt()
+                val liftW = (rowW.toInt() + dp(10f)).coerceAtMost(dm.widthPixels - liftLeft - dp(12f)).coerceAtLeast(dp(140f))
+                val liftH = rowH.toInt().coerceAtLeast(dp(46f))
+                val solidBg = (bgArgb and 0x00FFFFFF) or (0xFF shl 24)
+
+                val liftedRow = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(dp(18f), 0, dp(18f), 0)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                        cornerRadius = liftH / 2f
+                        setColor(solidBg)
+                    }
+                    elevation = 0f
+                    outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+                    clipToOutline = true
+                    setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                }
+                val titleTv = android.widget.TextView(this).apply {
+                    text = rowTitle
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                    setTextColor(inkArgb)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                liftedRow.addView(
+                    titleTv,
+                    android.widget.LinearLayout.LayoutParams(
+                        0,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f,
+                    ),
                 )
+                if (rowShowDot) {
+                    val dot = android.view.View(this).apply {
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            shape = android.graphics.drawable.GradientDrawable.OVAL
+                            setColor((accentArgb and 0x00FFFFFF) or (0xBF shl 24))
+                        }
+                    }
+                    liftedRow.addView(
+                        dot,
+                        android.widget.LinearLayout.LayoutParams(dp(5f), dp(5f)).apply {
+                            marginStart = dp(8f)
+                        },
+                    )
+                }
+                root.addView(
+                    liftedRow,
+                    android.widget.FrameLayout.LayoutParams(liftW, liftH).apply {
+                        leftMargin = liftLeft
+                        topMargin = liftTop
+                    },
+                )
+
+                // 2) 原生菜单卡片（对齐 iOS Photo 1：216dp 宽 + 22dp 大圆角 + 左侧 18dp 细线图标）
+                val menuW = dp(216f)
+                val card = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    setPadding(0, dp(8f), 0, dp(8f))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                        cornerRadius = 22f * density
+                        setColor((bgArgb and 0x00FFFFFF) or (0xF2 shl 24))
+                        setStroke(dp(0.85f).coerceAtLeast(1), borderArgb)
+                    }
+                    elevation = 18f * density
+                    outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+                    clipToOutline = true
+                    setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                }
+
+                var flip = false
+                var curProg = 0f
+                val maxBlur = 8f
+                val maxElev = 14f * density
+                val slideDist = dp(10f).toFloat()
+
+                fun applyFrame(p: Float) {
+                    curProg = p
+                    val clamped = p.coerceIn(0f, 1f)
+                    scrim.alpha = clamped
+                    applyBlur(maxBlur * clamped)
+                    // 浮起药丸：带轻微回弹的丝滑抬起与落回
+                    val liftScale = 1f + 0.028f * p
+                    liftedRow.scaleX = liftScale
+                    liftedRow.scaleY = liftScale
+                    liftedRow.translationY = -dp(1.5f) * clamped
+                    liftedRow.elevation = maxElev * clamped
+                    liftedRow.alpha = (clamped * 3.5f).coerceIn(0f, 1f)
+                    // 菜单卡片：从药丸边缘弹性展开 / 收回
+                    val cardScale = 0.86f + 0.14f * p
+                    card.scaleX = cardScale
+                    card.scaleY = cardScale
+                    card.translationY = (1f - clamped) * (if (flip) slideDist else -slideDist)
+                    card.alpha = (clamped * 1.45f).coerceIn(0f, 1f)
+                }
+
+                fun dismissWithAnim(pickedIdx: Int? = null) {
+                    if (dismissed) return
+                    dismissed = true
+                    blurAnim?.cancel()
+                    val startP = curProg.coerceIn(0f, 1f)
+                    blurAnim = android.animation.ValueAnimator.ofFloat(startP, 0f).apply {
+                        duration = 210L
+                        interpolator = android.view.animation.PathInterpolator(0.32f, 0f, 0.2f, 1f)
+                        addUpdateListener { a -> applyFrame(a.animatedValue as Float) }
+                        addListener(object : android.animation.AnimatorListenerAdapter() {
+                            override fun onAnimationEnd(animation: android.animation.Animator) {
+                                applyBlur(0f)
+                                try { popup.dismiss() } catch (_: Throwable) {}
+                                if (pickedIdx != null) onPick(pickedIdx)
+                            }
+                        })
+                        start()
+                    }
+                }
+
+                root.isFocusableInTouchMode = true
+                root.setOnKeyListener { _, keyCode, event ->
+                    if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) {
+                        dismissWithAnim(null)
+                        true
+                    } else false
+                }
+                root.setOnClickListener { dismissWithAnim(null) }
+                scrim.setOnClickListener { dismissWithAnim(null) }
+                liftedRow.setOnClickListener { dismissWithAnim(null) }
+
+                val rippleColor = android.content.res.ColorStateList.valueOf(
+                    (inkArgb and 0x00FFFFFF) or (0x18 shl 24)
+                )
+                fun menuIconView(label: String, color: Int): android.view.View {
+                    val sz = dp(18f)
+                    return object : android.view.View(this) {
+                        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            this.color = color
+                            style = android.graphics.Paint.Style.STROKE
+                            strokeWidth = 1.45f * density
+                            strokeCap = android.graphics.Paint.Cap.ROUND
+                            strokeJoin = android.graphics.Paint.Join.ROUND
+                        }
+                        private val pf = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            this.color = color
+                            style = android.graphics.Paint.Style.FILL
+                        }
+                        override fun onDraw(c: android.graphics.Canvas) {
+                            val u = width / 18f
+                            when (label) {
+                                "看这一卦" -> {
+                                    c.drawRoundRect(3f * u, 2.2f * u, 13.5f * u, 15.8f * u, 1.8f * u, 1.8f * u, p)
+                                    c.drawLine(5.8f * u, 6.2f * u, 10.6f * u, 6.2f * u, p)
+                                    c.drawLine(5.8f * u, 9.2f * u, 9.4f * u, 9.2f * u, p)
+                                    c.drawCircle(12.2f * u, 12.2f * u, 2.3f * u, p)
+                                    c.drawLine(14.0f * u, 14.0f * u, 15.8f * u, 15.8f * u, p)
+                                }
+                                "应验" -> {
+                                    c.drawCircle(9f * u, 9f * u, 6.8f * u, p)
+                                    c.drawLine(6.0f * u, 9.2f * u, 8.2f * u, 11.4f * u, p)
+                                    c.drawLine(8.2f * u, 11.4f * u, 12.2f * u, 6.8f * u, p)
+                                }
+                                "没应验" -> {
+                                    c.drawCircle(9f * u, 9f * u, 6.8f * u, p)
+                                    c.drawLine(6.5f * u, 6.5f * u, 11.5f * u, 11.5f * u, p)
+                                    c.drawLine(11.5f * u, 6.5f * u, 6.5f * u, 11.5f * u, p)
+                                }
+                                "接着问" -> {
+                                    c.drawRoundRect(2.5f * u, 3.2f * u, 15.5f * u, 13.0f * u, 3f * u, 3f * u, p)
+                                    c.drawLine(6.2f * u, 13.0f * u, 4.5f * u, 15.5f * u, p)
+                                    c.drawLine(4.5f * u, 15.5f * u, 9.2f * u, 13.0f * u, p)
+                                }
+                                "复制断辞" -> {
+                                    c.drawRoundRect(6.0f * u, 5.5f * u, 14.8f * u, 15.5f * u, 2f * u, 2f * u, p)
+                                    c.drawLine(3.5f * u, 12.2f * u, 3.5f * u, 3.5f * u, p)
+                                    c.drawLine(3.5f * u, 3.5f * u, 11.2f * u, 3.5f * u, p)
+                                }
+                                "多选" -> {
+                                    c.drawCircle(4.2f * u, 6.0f * u, 1.8f * u, p)
+                                    c.drawCircle(4.2f * u, 12.2f * u, 1.8f * u, p)
+                                    c.drawLine(8.2f * u, 6.0f * u, 15.2f * u, 6.0f * u, p)
+                                    c.drawLine(8.2f * u, 12.2f * u, 15.2f * u, 12.2f * u, p)
+                                }
+                                "删除" -> {
+                                    c.drawLine(3.2f * u, 5.0f * u, 14.8f * u, 5.0f * u, p)
+                                    c.drawLine(6.8f * u, 2.8f * u, 11.2f * u, 2.8f * u, p)
+                                    c.drawLine(4.8f * u, 5.0f * u, 5.5f * u, 14.8f * u, p)
+                                    c.drawLine(13.2f * u, 5.0f * u, 12.5f * u, 14.8f * u, p)
+                                    c.drawLine(5.5f * u, 14.8f * u, 12.5f * u, 14.8f * u, p)
+                                    c.drawLine(7.6f * u, 8.0f * u, 7.6f * u, 12.0f * u, p)
+                                    c.drawLine(10.4f * u, 8.0f * u, 10.4f * u, 12.0f * u, p)
+                                }
+                                else -> c.drawCircle(9f * u, 9f * u, 2.2f * u, pf)
+                            }
+                        }
+                    }.apply {
+                        layoutParams = android.widget.LinearLayout.LayoutParams(sz, sz)
+                    }
+                }
 
                 items.forEachIndexed { idx, (label, danger) ->
                     if (danger && idx > 0) {
@@ -197,21 +435,20 @@ class MainActivity : AppCompatActivity() {
                             div,
                             android.widget.LinearLayout.LayoutParams(
                                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                                dp(0.6f).coerceAtLeast(1),
+                                dp(0.7f).coerceAtLeast(1),
                             ).apply {
-                                topMargin = dp(3f)
-                                bottomMargin = dp(3f)
-                                marginStart = dp(12f)
-                                marginEnd = dp(12f)
+                                topMargin = dp(5f)
+                                bottomMargin = dp(5f)
+                                marginStart = dp(18f)
+                                marginEnd = dp(18f)
                             },
                         )
                     }
-                    val tv = android.widget.TextView(this).apply {
-                        text = label
-                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                        setTextColor(if (danger) dangerArgb else inkArgb)
-                        gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
-                        setPadding(dp(16f), 0, dp(16f), 0)
+                    val itemColor = if (danger) dangerArgb else inkArgb
+                    val itemRow = android.widget.LinearLayout(this).apply {
+                        orientation = android.widget.LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        setPadding(dp(18f), 0, dp(18f), 0)
                         isClickable = true
                         isFocusable = true
                         background = android.graphics.drawable.RippleDrawable(
@@ -219,16 +456,27 @@ class MainActivity : AppCompatActivity() {
                             null,
                             android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE),
                         )
-                        setOnClickListener {
-                            popup.dismiss()
-                            onPick(idx)
-                        }
+                        setOnClickListener { dismissWithAnim(idx) }
                     }
-                    card.addView(
+                    itemRow.addView(menuIconView(label, itemColor))
+                    val tv = android.widget.TextView(this).apply {
+                        text = label
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                        setTextColor(itemColor)
+                    }
+                    itemRow.addView(
                         tv,
                         android.widget.LinearLayout.LayoutParams(
+                            0,
+                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f,
+                        ).apply { marginStart = dp(14f) },
+                    )
+                    card.addView(
+                        itemRow,
+                        android.widget.LinearLayout.LayoutParams(
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                            dp(41f),
+                            dp(46f),
                         ),
                     )
                 }
@@ -238,39 +486,46 @@ class MainActivity : AppCompatActivity() {
                     android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
                 )
                 val menuH = card.measuredHeight
-                val dm = resources.displayMetrics
-                val loc = IntArray(2)
-                container.getLocationInWindow(loc)
-                val wx = loc[0] + anchorX.toInt()
-                val wy = loc[1] + anchorY.toInt()
-                val margin = dp(10f)
-                val gap = dp(6f)
-                val px = (wx - dp(12f)).coerceIn(margin, (dm.widthPixels - menuW - margin).coerceAtLeast(margin))
-                val flip = wy + gap + menuH + margin > dm.heightPixels
+                val margin = dp(14f)
+                val gap = dp(12f)
+                val px = liftLeft.coerceIn(margin, (dm.widthPixels - menuW - margin).coerceAtLeast(margin))
+                val belowY = liftTop + liftH + gap
+                flip = belowY + menuH + margin > dm.heightPixels
                 val py = if (flip) {
-                    (wy - menuH - gap).coerceAtLeast(margin)
+                    (liftTop - menuH - gap).coerceAtLeast(margin)
                 } else {
-                    (wy + gap).coerceAtLeast(margin)
+                    belowY
                 }
 
-                card.alpha = 0f
-                card.scaleX = 0.93f
-                card.scaleY = 0.93f
-                card.pivotX = (wx - px).toFloat().coerceIn(0f, menuW.toFloat())
+                root.addView(
+                    card,
+                    android.widget.FrameLayout.LayoutParams(menuW, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        leftMargin = px
+                        topMargin = py
+                    },
+                )
+
+                liftedRow.pivotX = liftW * 0.25f
+                liftedRow.pivotY = liftH / 2f
+                card.pivotX = dp(36f).toFloat()
                 card.pivotY = if (flip) menuH.toFloat() else 0f
-                popup.showAtLocation(window.decorView, android.view.Gravity.NO_GRAVITY, px, py)
-                card.animate()
-                    .alpha(1f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(165L)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
-                    .start()
+                applyFrame(0f)
+
+                popup.showAtLocation(window.decorView, android.view.Gravity.NO_GRAVITY, 0, 0)
+                root.requestFocus()
+                // 同步物理曲线：遮暗 + GPU 模糊 + 药丸浮起 + 菜单展开 同频一气呵成
+                blurAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 280L
+                    interpolator = android.view.animation.OvershootInterpolator(0.85f)
+                    addUpdateListener { a -> applyFrame(a.animatedValue as Float) }
+                    start()
+                }
             }
         }
         val delegate = object : KuiklyRenderViewBaseDelegatorDelegate {
             override fun registerExternalRenderView(export: com.tencent.kuikly.core.render.android.IKuiklyRenderExport) {
                 export.renderViewExport("XLRRealtimeFog", { context -> com.xlr.k.fog.RealtimeFogView(context) })
+                export.renderViewExport("XLRDrawerBlur", { context -> com.xlr.k.DrawerBlurView(context) })
                 export.renderViewExport("XLRRecallAtmosphere", { context -> com.xlr.k.recall.RecallAtmosphereView(context) })
                 export.renderViewExport("XLRRecallSeasonal", { context -> com.xlr.k.recall.RecallSeasonalView(context) })
             }

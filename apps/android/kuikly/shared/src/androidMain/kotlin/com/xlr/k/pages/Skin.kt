@@ -501,14 +501,14 @@ private fun buildGlassSpec(
     val opt = glassOpticalFor(skinKey)
 
     if (drawer) {
-        val solid = d.surface.copy(alpha = 1f)
-        val topSheen = over(rim.copy(alpha = if (dark) 0.04f else 0.28f), solid)
-        val botShade = over(d.ink.copy(alpha = if (dark) 0.05f else 0.015f), solid)
-        val edgeColor = if (dark) rim.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.78f)
+        val frost = d.surface.copy(alpha = if (dark) 0.80f else 0.82f)
+        val topSheen = over(rim.copy(alpha = if (dark) 0.08f else 0.34f), frost)
+        val botShade = over(d.ink.copy(alpha = if (dark) 0.08f else 0.025f), frost)
+        val edgeColor = if (dark) rim.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.86f)
         return GlassSpec(
-            brush = Brush.verticalGradient(0.00f to topSheen, 0.10f to solid, 0.90f to solid, 1.00f to botShade),
+            brush = Brush.verticalGradient(0.00f to topSheen, 0.12f to frost, 0.88f to frost, 1.00f to botShade),
             borderColor = edgeColor,
-            borderWidth = 0.85.dp,
+            borderWidth = 0.9.dp,
         )
     }
 

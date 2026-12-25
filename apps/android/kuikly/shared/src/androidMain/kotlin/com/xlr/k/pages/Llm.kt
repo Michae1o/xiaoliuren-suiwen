@@ -97,13 +97,22 @@ object Platform {
     var updInstall: ((String) -> Unit)? = null
     /** 宿主当前系统时钟制式（"h24" | "h23" | "h12" | "h11"） */
     var hourCycle: (() -> String)? = null
-    /** 安卓原生浮层菜单（PopupWindow，可自由越过抽屉边界并自带硬件阴影与涟漪水波纹） */
+    /** 抽屉打开前抓取当前画布做缩略高斯模糊，供全版本安卓毛玻璃抽屉使用 */
+    var captureDrawerBackdrop: (() -> Unit)? = null
+    /** 安卓原生浮起条目 + 浮层菜单（PopupWindow + Android 12+ RenderEffect 背景微模糊，低版本淡遮暗） */
     var showPopupMenu: ((
         anchorX: Float,
         anchorY: Float,
+        rowX: Float,
+        rowY: Float,
+        rowW: Float,
+        rowH: Float,
+        rowTitle: String,
+        rowShowDot: Boolean,
         items: List<Pair<String, Boolean>>,
         bgArgb: Int,
         inkArgb: Int,
+        accentArgb: Int,
         dangerArgb: Int,
         borderArgb: Int,
         dividerArgb: Int,
