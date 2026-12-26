@@ -52,7 +52,7 @@ internal fun SkinFogBackdrop(skin: String) {
     // User-selected historical folded PNGs belong to Dunhuang tier 2 only.
     val foldedDunhuang = skin == "dh" && shownLevel == 1
     val originalPeriod = (skin == "dh" || skin == "mg") && !foldedDunhuang
-    val moving = shownLevel > 0 && !Skin.isFogFrozen(shownLevel)
+    val moving = shownLevel > 0 && !Skin.isFogFrozen(shownLevel) && !Session.recordsOpen && !Session.settingsOpen
     val clock = remember(skin, shownLevel) { Animatable(if (shownLevel > 0) Skin.fogPngPhase(skin) else 0f) }
     val realtime = shownLevel == 2 && realtimeFogAvailable() && skin in REALTIME_FOG_SKINS
     LaunchedEffect(skin, shownLevel, moving) {

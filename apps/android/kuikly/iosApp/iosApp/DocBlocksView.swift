@@ -20,6 +20,8 @@ struct DocBlocksView: View {
     /// 首块要不要立成大字：本机速断 true、模型断辞 false
     var bigFirst: Bool = true
     var selectable: Bool = false
+    /// 窄容器（如侧边详情抽屉）收紧大字判词与括注比例，避免孤字换行
+    var compact: Bool = false
 
     private enum Blk {
         case h(String)
@@ -124,24 +126,42 @@ struct DocBlocksView: View {
             result.append(span)
             pendingGap = 0
         }
+        let leadSize: CGFloat = compact ? 22 : 30
+        let longLeadSize: CGFloat = compact ? 19 : 22
+        let noteSize: CGFloat = compact ? 13.5 : 17
+        let bodySize: CGFloat = compact ? 14 : 13.5
+        let bodyLineH: CGFloat = compact ? 25 : 26
+        let leadKern: CGFloat = compact ? 0.6 : 1.0
         for b in Self.blocks(raw, bigFirst: bigFirst) {
             switch b {
-            case .gap: pendingGap += 7
+            case .gap: pendingGap += compact ? 8 : 7
             case .h(let text):
-                append(Self.stripBold(text), size: 13, color: m.ink, weight: .medium, before: 14, after: 4)
+                append(Self.stripBold(text), size: 13, color: m.ink,
+                       weight: compact ? .semibold : .medium,
+                       before: compact ? 16 : 14, after: compact ? 5 : 4)
             case .p(let text, let kind):
                 let clean = Self.stripBold(text)
                 if (kind == 1 || kind == 2), let v = Self.verdict(clean) {
-                    append(v.lead, size: 30, color: m.jyc, weight: .medium, serif: true, kern: 1)
-                    result.append(NSAttributedString(string: "（" + v.note + "）", attributes: [
-                        .font: UIFont.systemFont(ofSize: 17), .foregroundColor: UIColor(m.dim2)
-                    ]))
-                    if !v.tail.isEmpty { append(v.tail, size: 13.5, color: m.dim, lineHeight: 26, before: 2, markdown: true) }
+                    if compact {
+                        append(v.lead, size: leadSize, color: m.jyc, weight: .medium, serif: true,
+                               lineHeight: 30, after: 2, kern: leadKern)
+                        if !v.note.isEmpty {
+                            append(v.note, size: noteSize, color: m.dim2, weight: .regular,
+                                   lineHeight: 20, before: 0, after: 6, kern: 0.4)
+                        }
+                    } else {
+                        append(v.lead, size: leadSize, color: m.jyc, weight: .medium, serif: true, kern: leadKern)
+                        result.append(NSAttributedString(string: "（" + v.note + "）", attributes: [
+                            .font: UIFont.systemFont(ofSize: noteSize), .foregroundColor: UIColor(m.dim2)
+                        ]))
+                    }
+                    if !v.tail.isEmpty { append(v.tail, size: bodySize, color: m.dim, lineHeight: bodyLineH, before: 2, markdown: true) }
                 } else if kind == 1 || kind == 2 {
-                    append(clean, size: kind == 1 || clean.count <= 18 ? 30 : 22,
-                           color: m.jyc, weight: .medium, serif: true, kern: 1)
+                    append(clean, size: kind == 1 || clean.count <= 18 ? leadSize : longLeadSize,
+                           color: m.jyc, weight: .medium, serif: true,
+                           lineHeight: compact ? 30 : nil, after: compact ? 6 : 0, kern: leadKern)
                 } else {
-                    append(clean, size: 13.5, color: m.dim, lineHeight: 26, markdown: true)
+                    append(clean, size: bodySize, color: m.dim, lineHeight: bodyLineH, markdown: true)
                 }
             }
         }
@@ -150,33 +170,54 @@ struct DocBlocksView: View {
 
     @ViewBuilder
     private func blockView(_ b: Blk) -> some View {
+        let leadSize: CGFloat = compact ? 22 : 30
+        let longLeadSize: CGFloat = compact ? 19 : 22
+        let noteSize: CGFloat = compact ? 13 : 17
+        let bodySize: CGFloat = compact ? 14 : 13.5
+        let bodyLineH: CGFloat = compact ? 25 : 26
+        let leadKern: CGFloat = compact ? 0.6 : 1.0
         switch b {
         case .gap:
-            Spacer().frame(height: 7)
+            Spacer().frame(height: compact ? 8 : 7)
 
         case .h(let t):
             Text(Self.stripBold(t))
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13, weight: compact ? .semibold : .medium))
                 .foregroundColor(m.ink)
-                .padding(.top, 14)
-                .padding(.bottom, 4)
+                .padding(.top, compact ? 16 : 14)
+                .padding(.bottom, compact ? 5 : 4)
 
         case .p(let t, let kind):
             let s = Self.stripBold(t)
             if kind == 1 || kind == 2, let v = Self.verdict(s) {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .bottom, spacing: 2) {
+                    if compact {
                         Text(v.lead)
-                            .font(.system(size: 30, weight: .medium, design: .serif))
-                            .kerning(1.0)
+                            .font(.system(size: leadSize, weight: .medium, design: .serif))
+                            .kerning(leadKern)
                             .foregroundColor(m.jyc)
-                        Text("（" + v.note + "）")
-                            .font(.system(size: 17))
-                            .foregroundColor(m.dim2)
-                            .padding(.bottom, 6)
+                        if !v.note.isEmpty {
+                            Text(v.note)
+                                .font(.system(size: noteSize))
+                                .kerning(0.4)
+                                .foregroundColor(m.dim2)
+                                .padding(.top, 3)
+                                .padding(.bottom, 6)
+                        }
+                    } else {
+                        HStack(alignment: .bottom, spacing: 2) {
+                            Text(v.lead)
+                                .font(.system(size: leadSize, weight: .medium, design: .serif))
+                                .kerning(leadKern)
+                                .foregroundColor(m.jyc)
+                            Text("（" + v.note + "）")
+                                .font(.system(size: noteSize))
+                                .foregroundColor(m.dim2)
+                                .padding(.bottom, 6)
+                        }
                     }
                     if !v.tail.isEmpty {
-                        rich(v.tail, size: 13.5, lineHeight: 26, color: m.dim)
+                        rich(v.tail, size: bodySize, lineHeight: bodyLineH, color: m.dim)
                             .padding(.top, 2)
                     }
                 }
@@ -184,21 +225,21 @@ struct DocBlocksView: View {
 
             } else if kind == 1 {
                 Text(s)
-                    .font(.system(size: 30, weight: .medium, design: .serif))
-                    .kerning(1.0)
+                    .font(.system(size: leadSize, weight: .medium, design: .serif))
+                    .kerning(leadKern)
                     .foregroundColor(m.jyc)
                     .fixedSize(horizontal: false, vertical: true)
 
             } else if kind == 2 {
                 let big = s.count <= 18
                 Text(s)
-                    .font(.system(size: big ? 30 : 22, weight: .medium, design: .serif))
-                    .kerning(1.0)
+                    .font(.system(size: big ? leadSize : longLeadSize, weight: .medium, design: .serif))
+                    .kerning(leadKern)
                     .foregroundColor(m.jyc)
                     .fixedSize(horizontal: false, vertical: true)
 
             } else {
-                rich(s, size: 13.5, lineHeight: 26, color: m.dim)
+                rich(s, size: bodySize, lineHeight: bodyLineH, color: m.dim)
             }
         }
     }

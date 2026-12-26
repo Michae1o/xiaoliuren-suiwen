@@ -39,6 +39,7 @@ static NSString *const kXLFFogPhaseKeyTemplate = @"xlr-fog-%@-phase";
 @property (nonatomic, strong, nullable) id<MTLRenderPipelineState> pipeline;
 @property (nonatomic, copy)   NSString *skin;
 @property (nonatomic, assign) BOOL moving;
+@property (nonatomic, assign) BOOL suspended;
 @property (nonatomic, assign) double phaseSeconds;
 @property (nonatomic, assign) float seed;
 @property (nonatomic, assign) CFTimeInterval lastTick;
@@ -60,9 +61,14 @@ static NSString *const kXLFFogPhaseKeyTemplate = @"xlr-fog-%@-phase";
     if (self = [super initWithFrame:frame]) {
         _skin = @"bw";
         _moving = YES;
+        _suspended = NO;
         _seed = 1.0f;
         /* ⚠ 这里**不建** MTKView：Kuikly 创建组件时尺寸往往还是 0（alloc/init 之后再设 frame），
            那时候建出来的 MTKView 是 0×0，之后永远不渲染。推迟到 didMoveToWindow。 */
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(p_onFogSuspend:)
+                                                     name:@"xlrFogSuspend"
+                                                   object:nil];
     }
     return self;
 }
@@ -81,8 +87,17 @@ static NSString *const kXLFFogPhaseKeyTemplate = @"xlr-fog-%@-phase";
 }
 
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     _mtkView.delegate = nil;
     [_mtkView setPaused:YES];
+}
+
+- (void)p_onFogSuspend:(NSNotification *)note {
+    BOOL on = [note.userInfo[@"on"] boolValue];
+    if (self.suspended == on) return;
+    self.suspended = on;
+    self.hasLastTick = NO;
+    [self p_applyMoving];
 }
 
 - (void)layoutSubviews {
@@ -114,7 +129,7 @@ static NSString *const kXLFFogPhaseKeyTemplate = @"xlr-fog-%@-phase";
     }
     self.layoutCount += 1;
     if (self.mtkView && r.size.width > 0 && r.size.height > 0) {
-        if (self.mtkView.isPaused && self.moving && self.pipelineReady) {
+        if (self.mtkView.isPaused && self.moving && !self.suspended && self.pipelineReady) {
             NSLog(@"[XLRFOG] layoutSubviews: 尺寸已就绪但仍暂停 ⇒ 恢复");
             [self.mtkView setPaused:NO];
         }
@@ -138,8 +153,8 @@ static NSString *const kXLFFogPhaseKeyTemplate = @"xlr-fog-%@-phase";
     mv.opaque = NO;
     mv.backgroundColor = UIColor.clearColor;
     mv.clearColor = MTLClearColorMake(0, 0, 0, 0);
-    /* 跟安卓一致：30fps。60fps 对这么慢的流体毫无意义，只会让 GPU 一直满转。 */
-    mv.preferredFramesPerSecond = 30;
+    /* 20fps：超慢流体肉眼完全无感，但能大幅降低上层 iOS 26 液态玻璃每帧重采样开销，让手势保持高帧率。 */
+    mv.preferredFramesPerSecond = 20;
     /* ⚠ 雾是**极低频的柔和纹理**，渲染分辨率减半肉眼看不出来（着色器里每像素要跑 4 组噪声 × 3 层，
        像素数直接等于计算量）。实机上全分辨率 1206×2622 @30fps 跑起来会明显发烫/掉帧，
        减半后计算量降到 1/4，MTKView 会自动把 drawable 拉伸回全屏，雾这种材质看不出区别。 */
@@ -232,11 +247,11 @@ static NSString *const kXLFFogPhaseKeyTemplate = @"xlr-fog-%@-phase";
 }
 
 - (void)p_applyMoving {
-    BOOL run = self.moving && self.pipelineReady;
-    NSLog(@"[XLRFOG] p_applyMoving moving=%d ready=%d ⇒ paused=%d",
-          self.moving, self.pipelineReady, !run);
+    BOOL run = self.moving && !self.suspended && self.pipelineReady;
+    NSLog(@"[XLRFOG] p_applyMoving moving=%d suspended=%d ready=%d ⇒ paused=%d",
+          self.moving, self.suspended, self.pipelineReady, !run);
     [self.mtkView setPaused:!run];
-    if (!run) [self.mtkView draw];   // 停之前补一帧，避免留下空画布
+    if (!run && !self.suspended) [self.mtkView draw];   // 停之前补一帧，避免留下空画布
 }
 
 #pragma mark - 相位持久化（对齐安卓的 SharedPreferences）

@@ -1,13 +1,39 @@
 import SwiftUI
 import UIKit
 
+/// 抽屉逐帧拖动进度：单独拆分，拖动时只触发位移薄壳，不重建 ContentView 与整块抽屉面板。
+final class DrawerProgressModel: ObservableObject {
+    @Published var prog: CGFloat = 0
+}
+
 /// 记录抽屉（原生）。数值与结构照 Kuikly 那版：
 /// 面板宽 0.72 屏、右侧圆角 22、搜索框 38 高（顶部 56）、页签 12.5 + 18×2 下划线、
 /// 行 56 高（日期 10pt + 问句 12.5 + ⋮ 34）、左滑露出 76 宽的删除、按天分组。
 final class DrawerModel: ObservableObject {
     @Published var open: Bool = false
-    /// 0 = 全收起，1 = 全打开（跟手用）
-    @Published var prog: CGFloat = 0
+    /// 抽屉是否挂载在视图树中（收起动画结束后卸载，避免关闭时仍常驻 82% 屏宽的液态玻璃面板吃 GPU）
+    @Published var mounted: Bool = false
+    /// 逐帧跟手进度（不 @Published，避免任何订阅 DrawerModel 的视图每帧重建）
+    let progress = DrawerProgressModel()
+    private var unmountWork: DispatchWorkItem?
+
+    func scheduleUnmountIfClosed() {
+        unmountWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if !self.open && self.progress.prog <= 0.001 {
+                self.mounted = false
+            }
+        }
+        unmountWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
+    }
+
+    func ensureMounted() {
+        unmountWork?.cancel()
+        unmountWork = nil
+        if !mounted { mounted = true }
+    }
     @Published var recs: [RecItem] = [] { didSet { _groupedCache = nil } }
     @Published var rules: [RuleItem] = []
     /// 回收站（已删、可还原）
@@ -201,27 +227,37 @@ struct NativeDrawer: View {
     private var panelW: CGFloat { W * 0.82 }
 
     var body: some View {
-        /* ⚠ 这里**不读** s.prog：它每帧都在变，一读就等于「开合动画的每一帧都重建整块面板」
-           （搜索框 + 页签 + 整个列表 + 回收站页）。
-           位移和遮暗都交给下面两个薄壳，它们各自观察 prog ⇒ 只有那一层重组。 */
-        ZStack(alignment: .leading) {
-            DrawerBackdrop(s: s) { close() }
-            panel
-                .frame(width: panelW)
-                .modifier(DrawerSlide(s: s, width: panelW))
+        /* ⚠ prog 已拆到 s.progress，抽屉关闭时直接卸载整块液态玻璃面板，避免常驻 82% 屏宽玻璃吃 GPU。 */
+        Group {
+            if s.mounted || s.open {
+                ZStack(alignment: .leading) {
+                    DrawerBackdrop(p: s.progress) { close() }
+                    panel
+                        .frame(width: panelW)
+                        .modifier(DrawerSlide(p: s.progress, width: panelW))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .onChange(of: searchFocused) { f in
             if f { TapOutsideToDismiss.shared.install() } else { TapOutsideToDismiss.shared.remove() }
         }
-        .onDisappear { TapOutsideToDismiss.shared.remove() }
+        .onDisappear {
+            TapOutsideToDismiss.shared.remove()
+            NotificationCenter.default.post(name: Notification.Name("xlrFogSuspend"), object: nil, userInfo: ["on": false])
+        }
+        .onChange(of: s.mounted) { active in
+            NotificationCenter.default.post(name: Notification.Name("xlrFogSuspend"), object: nil, userInfo: ["on": active])
+        }
         .onChange(of: s.open) { on in
+            if on { s.ensureMounted() }
             withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.86)) {
-                s.prog = on ? 1 : 0
+                s.progress.prog = on ? 1 : 0
             }
             if on {
                 s.sync()
             } else {
+                s.scheduleUnmountIfClosed()
                 searchFocused = false
                 xlrEndEditing()
                 TapOutsideToDismiss.shared.remove()
@@ -1448,21 +1484,307 @@ private struct RecDetailView: View {
     }
 
     private func detailEyebrow(_ title: String) -> some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(m.accent.opacity(0.65))
-                .frame(width: 4, height: 4)
+        HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
-                .kerning(1.0)
-                .foregroundColor(m.dim)
+                .font(.system(size: 11, weight: .medium))
+                .kerning(1.4)
+                .foregroundColor(m.dim2)
+            Rectangle()
+                .fill(m.line.opacity(0.45))
+                .frame(height: 0.5)
         }
     }
 
     var body: some View {
         let okColor = Color(.sRGB, red: 0.24, green: 0.50, blue: 0.36)
-        VStack(alignment: .leading, spacing: 0) {
-            /* 悬浮玻璃顶栏：左 ‹ 返回；右 复制|删除 双拼玻璃胶囊（键盘在场时附带一键收起） */
+        let showFollowBar = (r.ans == "model" && !noteFocused)
+        let followReady = !followQ.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        ZStack(alignment: .top) {
+            ScrollViewReader { sp in
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    /* 卷首题头：衬线主标题 + 三宫印记（与全文共享同一条 18pt 左右边线） */
+                    SelectableBodyText(r.q.isEmpty ? "未填写所问" : r.q, size: 20, color: m.ink, spacing: 6, weight: .semibold, serif: true)
+                    if !r.bg.isEmpty {
+                        HStack(alignment: .center, spacing: 10) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(m.accent.opacity(0.65))
+                                .frame(width: 2)
+                            SelectableBodyText(r.bg, size: 12.5, color: m.dim, spacing: 5)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(m.ink.opacity(m.dark ? 0.07 : 0.032))
+                        )
+                        .padding(.top, 12)
+                    }
+
+                    /* 三宫印记（无内缩盒子，与标题和断辞严格左对齐） */
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            SelectableBodyText(guaMain, size: 15.5, color: m.ink, spacing: 4, weight: .medium, serif: true)
+                            if !guaMetaLine.isEmpty {
+                                Text(guaMetaLine)
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(m.dim2)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if r.fb == "对" || r.fb == "错" {
+                            let isOk = r.fb == "对"
+                            let badgeColor = isOk ? okColor : s.accentColorRed
+                            Text(isOk ? "应验" : "未验")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(badgeColor)
+                                .padding(.horizontal, 9)
+                                .frame(height: 22)
+                                .background(
+                                    Capsule()
+                                        .fill(badgeColor.opacity(m.dark ? 0.16 : 0.10))
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(badgeColor.opacity(m.dark ? 0.34 : 0.25), lineWidth: 0.5)
+                                )
+                        }
+                    }
+                    .padding(.top, 12)
+
+                    /* 断辞阅读区 */
+                    detailEyebrow("断辞")
+                        .padding(.top, 20)
+                        .padding(.bottom, 10)
+                    if r.duanci.isEmpty {
+                        Text("这一卦没出过断辞。").font(.system(size: 12)).foregroundColor(m.dim2)
+                    } else {
+                        DocBlocksView(m: m, raw: r.duanci, bigFirst: r.ans != "model", selectable: true, compact: true)
+                    }
+
+                    /* ---- 追问：有才显示（顺序：断辞 → 追问 → 复盘印证） ---- */
+                    if !r.thread.isEmpty || followBusy {
+                        detailEyebrow(r.thread.isEmpty ? "追问" : "追问（\(r.thread.count + (followBusy ? 1 : 0))）")
+                            .padding(.top, 24)
+                            .padding(.bottom, 10)
+                        ForEach(Array(r.thread.enumerated()), id: \.offset) { _, p in
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(alignment: .top, spacing: 0) {
+                                    Text("问 · ").font(.system(size: 12.5, weight: .medium)).foregroundColor(m.accent)
+                                    SelectableBodyText(p.count > 0 ? p[0] : "", size: 12.5, color: m.ink, spacing: 4, weight: .medium)
+                                }
+                                if p.count > 1 {
+                                    SelectableBodyText(p[1], size: 12.5, color: m.dim, spacing: 5)
+                                }
+                            }
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(m.ink.opacity(m.dark ? 0.065 : 0.03))
+                            )
+                            .padding(.bottom, 8)
+                        }
+                        if followBusy {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(alignment: .top, spacing: 0) {
+                                    Text("问 · ").font(.system(size: 12.5, weight: .medium)).foregroundColor(m.accent)
+                                    SelectableBodyText(pendingQ, size: 12.5, color: m.ink, spacing: 4, weight: .medium)
+                                }
+                                if s.live.isEmpty {
+                                    ThreeDots(color: m.dim2).padding(.top, 4)
+                                } else {
+                                    SelectableBodyText(s.live, size: 12.5, color: m.dim, spacing: 5)
+                                }
+                            }
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(m.ink.opacity(m.dark ? 0.065 : 0.03))
+                            )
+                            .padding(.bottom, 8)
+                        }
+                    }
+
+                    /* 「复盘印证」同级章节（去掉内嵌小卡片外壳，与断辞左右严格齐边） */
+                    detailEyebrow("复盘印证")
+                        .padding(.top, 24)
+                        .padding(.bottom, 8)
+                    Text("这一卦的断辞（连追问一起）算不算应验")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(m.dim2)
+                        .padding(.bottom, 12)
+
+                    HStack(spacing: 8) {
+                        let okOn = r.fb == "对"
+                        let errOn = r.fb == "错"
+                        Button {
+                            haptic(.light)
+                            s.act("fb", "\(r.id)|对")
+                        } label: {
+                            Text(okOn ? "应验 ✓" : "应验")
+                                .font(.system(size: 12.5, weight: okOn ? .semibold : .medium))
+                                .foregroundColor(okOn ? okColor : m.dim)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 36)
+                                .background(
+                                    Capsule().fill(
+                                        okOn
+                                            ? okColor.opacity(m.dark ? 0.20 : 0.12)
+                                            : m.ink.opacity(m.dark ? 0.07 : 0.038)
+                                    )
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        okOn
+                                            ? okColor.opacity(m.dark ? 0.42 : 0.34)
+                                            : m.line.opacity(0.65),
+                                        lineWidth: 0.6
+                                    )
+                                )
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            haptic(.light)
+                            s.act("fb", "\(r.id)|错")
+                        } label: {
+                            Text(errOn ? "没应验 ✓" : "没应验")
+                                .font(.system(size: 12.5, weight: errOn ? .semibold : .medium))
+                                .foregroundColor(errOn ? s.accentColorRed : m.dim)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 36)
+                                .background(
+                                    Capsule().fill(
+                                        errOn
+                                            ? s.accentColorRed.opacity(m.dark ? 0.20 : 0.11)
+                                            : m.ink.opacity(m.dark ? 0.07 : 0.038)
+                                    )
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        errOn
+                                            ? s.accentColorRed.opacity(m.dark ? 0.42 : 0.32)
+                                            : m.line.opacity(0.65),
+                                        lineWidth: 0.6
+                                    )
+                                )
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.bottom, 12)
+
+                    ZStack(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(m.ink.opacity(m.dark ? 0.08 : 0.038))
+                        if note.isEmpty {
+                            Text("写下实际结果，便于日后复盘…")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(m.dim2)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 11)
+                                .allowsHitTesting(false)
+                        }
+                        GrowingTextView(text: $note, fontSize: 13, lineHeight: 20,
+                                        color: UIColor(m.ink), maxLines: 4,
+                                        onHeight: { _ in }, showsDoneBar: true,
+                                        onFocus: { f in noteFocused = f })
+                            .frame(height: 76)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                    }
+                    .frame(height: 88)
+                    .id("noteField")
+                    .onChange(of: note) { _ in s.act("note", "\(r.id)|\(note)") }
+
+                    /* ---- 复盘（标了「没应验」且已有复盘或已接模型时才出现；未接模型时与「应验」保持一致不写说明） ---- */
+                    if r.fb == "错" {
+                        if !r.rv.isEmpty {
+                            Spacer().frame(height: 12)
+                            SelectableBodyText(r.rv, size: 12.5, color: m.ink, spacing: 6)
+                            Spacer().frame(height: 8)
+                            HStack(spacing: 8) {
+                                setBtn("写入准则", primary: true) { s.act("ruleAdd", r.id); s.tab = "rules" }
+                                setBtn("算了，不记", primary: false) { s.act("ruleDrop", r.id) }
+                            }
+                            Spacer().frame(height: 6)
+                            Text("写入后，以后每次解卦都会一并交给模型")
+                                .font(.system(size: 10.5)).foregroundColor(m.dim2)
+                        } else if !s.noModel {
+                            Spacer().frame(height: 12)
+                            if !r.rvErr.isEmpty {
+                                Text(r.rvErr).font(.system(size: 10.5)).foregroundColor(s.accentColorRed)
+                                Spacer().frame(height: 6)
+                                setBtn("重新复盘", primary: false) { s.act("review", r.id) }
+                            } else if !r.note.isEmpty {
+                                Group {
+                                    if s.live.isEmpty {
+                                        Text("复盘进行中…").font(.system(size: 10.5)).foregroundColor(m.dim2)
+                                    } else {
+                                        SelectableBodyText(s.live, size: 12.5, color: m.ink, spacing: 6)
+                                    }
+                                }
+                                .onAppear {
+                                    if !reviewAsked { reviewAsked = true; s.act("review", r.id) }
+                                }
+                            } else if !s.live.isEmpty {
+                                SelectableBodyText(s.live, size: 12.5, color: m.ink, spacing: 6)
+                            } else {
+                                setBtn("复盘这一卦", primary: false) { askReview = true }
+                            }
+                        }
+                    }
+
+                    /* 不是模型解的：底部没有输入栏，在这里说明一句 */
+                    if r.ans != "model" {
+                        detailEyebrow("接着问")
+                            .padding(.top, 22)
+                            .padding(.bottom, 8)
+                        Text("用模型解过这一卦之后，这里就能接着问。")
+                            .font(.system(size: 11.5)).foregroundColor(m.dim2)
+                    }
+
+                    Spacer().frame(height: showFollowBar ? (80 + safeBottom) : (32 + safeBottom))
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 102)
+                /* 点详情里的空白处：收输入法 */
+                .background(
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { xlrEndEditing() }
+                )
+            }
+            /* 键盘起来时把「可视区」底边裁到键盘之上（这块是自绘层，系统不会替我们避让），
+               再把「实际情况」那个框滚到可视区底部 ⇒ 输入框跟页面一起抬上来。
+               ：键盘弹出来了，输入框却压在键盘底下、页面一动不动。 */
+            .padding(.bottom, noteFocused ? kbOverlap : 0)
+            .onChange(of: noteFocused) { f in
+                if f { scrollNote(sp, after: 0.28) }
+            }
+            .onChange(of: kbOverlap) { _ in
+                if noteFocused { scrollNote(sp, after: 0.28) }
+            }
+            }
+
+            /* 顶部柔和渐隐遮罩 + 悬浮玻璃顶栏：滚动时文字自然淡入玻璃下方，不再被水平硬切 */
+            LinearGradient(
+                colors: [m.surface, m.surface.opacity(0.88), m.surface.opacity(0)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 108)
+            .allowsHitTesting(false)
+
             LiquidGlassContainer(spacing: 8) {
                 HStack(spacing: 8) {
                     Button {
@@ -1554,342 +1876,76 @@ private struct RecDetailView: View {
                     )
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 18)
             .padding(.top, 54)
-            .padding(.bottom, 10)
-
-            ScrollViewReader { sp in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    /* 卷首题头：眉标 + 衬线主标题 + 轻引文背景 */
-                    Text("卦例详情")
-                        .font(.system(size: 11))
-                        .kerning(1.0)
-                        .foregroundColor(m.dim2)
-                        .padding(.bottom, 5)
-                    SelectableBodyText(r.q.isEmpty ? "未填写所问" : r.q, size: 17.5, color: m.ink, spacing: 6, weight: .semibold, serif: true)
-                    if !r.bg.isEmpty {
-                        HStack(alignment: .center, spacing: 10) {
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(m.accent.opacity(0.72))
-                                .frame(width: 2.5)
-                            SelectableBodyText(r.bg, size: 12.5, color: m.dim, spacing: 5)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(m.ink.opacity(m.dark ? 0.08 : 0.038))
-                        )
-                        .padding(.top, 10)
-                    }
-
-                    /* 三宫液态玻璃印记卡 */
-                    HStack(alignment: .center, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            SelectableBodyText(guaMain, size: 16, color: m.ink, spacing: 4, weight: .semibold, serif: true)
-                            if !guaMetaLine.isEmpty {
-                                Text(guaMetaLine)
-                                    .font(.system(size: 11))
-                                    .foregroundColor(m.dim2)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        if r.fb == "对" || r.fb == "错" {
-                            let isOk = r.fb == "对"
-                            let badgeColor = isOk ? okColor : s.accentColorRed
-                            Text(isOk ? "应验" : "未验")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundColor(badgeColor)
-                                .padding(.horizontal, 8)
-                                .frame(height: 22)
-                                .background(
-                                    Capsule()
-                                        .fill(badgeColor.opacity(m.dark ? 0.16 : 0.11))
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(badgeColor.opacity(m.dark ? 0.34 : 0.28), lineWidth: 0.6)
-                                )
-                        }
-                    }
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 11)
-                    .liquidGlass(
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous),
-                        interactive: false,
-                        fallbackFill: m.ctl,
-                        strokeColor: m.edge.opacity(0.55),
-                        strokeWidth: 0.7
+        }
+        /* ---- 悬浮液态玻璃「接着问」胶囊栏（与首页起卦卡同源，替代直角底栏） ---- */
+        .overlay(alignment: .bottom) {
+            if showFollowBar {
+                ZStack(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [m.surface.opacity(0), m.surface.opacity(0.90), m.surface],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .padding(.top, 14)
+                    .frame(height: 76 + (kbH > 0 ? 0 : safeBottom))
+                    .allowsHitTesting(false)
 
-                    /* 断辞阅读区 */
-                    detailEyebrow("断辞")
-                        .padding(.top, 18)
-                        .padding(.bottom, 6)
-                    if r.duanci.isEmpty {
-                        Text("这一卦没出过断辞。").font(.system(size: 11.5)).foregroundColor(m.dim2)
-                    } else {
-                        DocBlocksView(m: m, raw: r.duanci, bigFirst: r.ans != "model", selectable: true)
-                            .padding(.top, 2)
-                    }
-
-                    /* ---- 追问：有才显示（顺序：断辞 → 追问 → 复盘印证） ---- */
-                    if !r.thread.isEmpty || followBusy {
-                        detailEyebrow(r.thread.isEmpty ? "追问" : "追问（\(r.thread.count + (followBusy ? 1 : 0))）")
-                            .padding(.top, 20)
-                            .padding(.bottom, 8)
-                        ForEach(Array(r.thread.enumerated()), id: \.offset) { _, p in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(alignment: .top, spacing: 0) {
-                                    Text("问 · ").font(.system(size: 12.5, weight: .medium)).foregroundColor(m.accent)
-                                    SelectableBodyText(p.count > 0 ? p[0] : "", size: 12.5, color: m.ink, spacing: 4, weight: .medium)
+                    LiquidGlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ZStack(alignment: .leading) {
+                                if followQ.isEmpty {
+                                    Text("接着问一句…")
+                                        .font(.system(size: 13.5))
+                                        .foregroundColor(m.dim2)
                                 }
-                                if p.count > 1 {
-                                    SelectableBodyText(p[1], size: 12, color: m.dim, spacing: 4)
-                                }
+                                TextField("", text: $followQ)
+                                    .font(.system(size: 13.5))
+                                    .foregroundColor(m.ink)
+                                    .submitLabel(.send)
+                                    .onSubmit { sendFollow() }
                             }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 9)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(m.ink.opacity(m.dark ? 0.07 : 0.032))
-                            )
-                            .padding(.bottom, 8)
-                        }
-                        if followBusy {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(alignment: .top, spacing: 0) {
-                                    Text("问 · ").font(.system(size: 12.5, weight: .medium)).foregroundColor(m.accent)
-                                    SelectableBodyText(pendingQ, size: 12.5, color: m.ink, spacing: 4, weight: .medium)
-                                }
-                                if s.live.isEmpty {
-                                    ThreeDots(color: m.dim2).padding(.top, 4)
-                                } else {
-                                    SelectableBodyText(s.live, size: 12, color: m.dim, spacing: 4)
-                                }
-                            }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 9)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(m.ink.opacity(m.dark ? 0.07 : 0.032))
-                            )
-                            .padding(.bottom, 8)
-                        }
-                    }
-
-                    /* 一体化「复盘印证」液态玻璃卡 */
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("复盘印证")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .kerning(0.8)
-                            .foregroundColor(m.ink)
-                        Text("这一卦的断辞（连追问一起）算不算应验")
-                            .font(.system(size: 10.5))
-                            .foregroundColor(m.dim2)
-                            .padding(.top, 3)
-                            .padding(.bottom, 10)
-
-                        /* 双段液态玻璃切换胶囊（应验 | 没应验） */
-                        LiquidGlassContainer(spacing: 4) {
-                            HStack(spacing: 4) {
-                                let okOn = r.fb == "对"
-                                let errOn = r.fb == "错"
-                                Button {
-                                    haptic(.light)
-                                    s.act("fb", "\(r.id)|对")
-                                } label: {
-                                    Text(okOn ? "应验 ✓" : "应验")
-                                        .font(.system(size: 12.5, weight: okOn ? .semibold : .regular))
-                                        .foregroundColor(okOn ? okColor : m.dim)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 32)
-                                        .background(
-                                            Group {
-                                                if okOn {
-                                                    Capsule().fill(okColor.opacity(m.dark ? 0.22 : 0.14))
-                                                }
-                                            }
-                                        )
-                                        .contentShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    haptic(.light)
-                                    s.act("fb", "\(r.id)|错")
-                                } label: {
-                                    Text(errOn ? "没应验 ✓" : "没应验")
-                                        .font(.system(size: 12.5, weight: errOn ? .semibold : .regular))
-                                        .foregroundColor(errOn ? s.accentColorRed : m.dim)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 32)
-                                        .background(
-                                            Group {
-                                                if errOn {
-                                                    Capsule().fill(s.accentColorRed.opacity(m.dark ? 0.20 : 0.12))
-                                                }
-                                            }
-                                        )
-                                        .contentShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(3)
+                            .padding(.horizontal, 15)
+                            .frame(height: 40)
                             .liquidGlass(
                                 in: Capsule(),
                                 interactive: true,
                                 fallbackFill: m.ctl,
-                                strokeColor: m.edge.opacity(0.5),
+                                strokeColor: m.edge.opacity(0.55),
                                 strokeWidth: 0.6
                             )
-                        }
-                        .padding(.bottom, 10)
 
-                        ZStack(alignment: .topLeading) {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(m.ink.opacity(m.dark ? 0.10 : 0.045))
-                            if note.isEmpty {
-                                Text("写下实际结果，便于日后复盘…")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(m.dim2)
-                                    .padding(.horizontal, 12)
-                                    .padding(.top, 11)
-                                    .allowsHitTesting(false)
-                            }
-                            GrowingTextView(text: $note, fontSize: 13, lineHeight: 20,
-                                            color: UIColor(m.ink), maxLines: 4,
-                                            onHeight: { _ in }, showsDoneBar: true,
-                                            onFocus: { f in noteFocused = f })
-                                .frame(height: 76)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                        }
-                        .frame(height: 88)
-                        .id("noteField")
-                        .onChange(of: note) { _ in s.act("note", "\(r.id)|\(note)") }
-
-                        /* ---- 复盘（标了「没应验」且已有复盘或已接模型时才出现；未接模型时与「应验」保持一致不写说明） ---- */
-                        if r.fb == "错" {
-                            if !r.rv.isEmpty {
-                                Spacer().frame(height: 12)
-                                SelectableBodyText(r.rv, size: 12.5, color: m.ink, spacing: 6)
-                                Spacer().frame(height: 8)
-                                HStack(spacing: 8) {
-                                    setBtn("写入准则", primary: true) { s.act("ruleAdd", r.id); s.tab = "rules" }
-                                    setBtn("算了，不记", primary: false) { s.act("ruleDrop", r.id) }
+                            /* 问着时只转三点，不写「问着呢」 */
+                            if followBusy {
+                                ThreeDots(color: m.accent)
+                                    .frame(width: 36, height: 36)
+                            } else {
+                                Button {
+                                    guard followReady else { return }
+                                    haptic(.light)
+                                    sendFollow()
+                                } label: {
+                                    Image(systemName: "arrow.up")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(m.onPrimary)
+                                        .frame(width: 36, height: 36)
+                                        .liquidGlass(
+                                            in: Circle(),
+                                            tint: m.primary.opacity(0.92),
+                                            interactive: true,
+                                            fallbackFill: m.primary,
+                                            strokeColor: m.primary.opacity(0.25)
+                                        )
+                                        .opacity(followReady ? 1 : 0.35)
+                                        .animation(.easeOut(duration: 0.16), value: followReady)
                                 }
-                                Spacer().frame(height: 6)
-                                Text("写入后，以后每次解卦都会一并交给模型")
-                                    .font(.system(size: 10.5)).foregroundColor(m.dim2)
-                            } else if !s.noModel {
-                                Spacer().frame(height: 12)
-                                if !r.rvErr.isEmpty {
-                                    Text(r.rvErr).font(.system(size: 10.5)).foregroundColor(s.accentColorRed)
-                                    Spacer().frame(height: 6)
-                                    setBtn("重新复盘", primary: false) { s.act("review", r.id) }
-                                } else if !r.note.isEmpty {
-                                    Group {
-                                        if s.live.isEmpty {
-                                            Text("复盘进行中…").font(.system(size: 10.5)).foregroundColor(m.dim2)
-                                        } else {
-                                            SelectableBodyText(s.live, size: 12.5, color: m.ink, spacing: 6)
-                                        }
-                                    }
-                                    .onAppear {
-                                        if !reviewAsked { reviewAsked = true; s.act("review", r.id) }
-                                    }
-                                } else if !s.live.isEmpty {
-                                    SelectableBodyText(s.live, size: 12.5, color: m.ink, spacing: 6)
-                                } else {
-                                    setBtn("复盘这一卦", primary: false) { askReview = true }
-                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
-                    .padding(13)
-                    .liquidGlass(
-                        in: RoundedRectangle(cornerRadius: 18, style: .continuous),
-                        interactive: false,
-                        fallbackFill: m.ctl,
-                        strokeColor: m.edge.opacity(0.55),
-                        strokeWidth: 0.7
-                    )
-                    .padding(.top, 20)
-
-                    /* 不是模型解的：底部没有输入栏，在这里说明一句 */
-                    if r.ans != "model" {
-                        detailEyebrow("接着问")
-                            .padding(.top, 18)
-                            .padding(.bottom, 6)
-                        Text("用模型解过这一卦之后，这里就能接着问。")
-                            .font(.system(size: 11)).foregroundColor(m.dim2)
-                    }
-
-                    Spacer().frame(height: 28)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, kbH > 0 ? (detailBottom > 0 ? kbOverlap + 8 : kbH + 8) : max(12, safeBottom))
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                /* 点详情里的空白处：收输入法 */
-                .background(
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { xlrEndEditing() }
-                )
-            }
-            /* 键盘起来时把「可视区」底边裁到键盘之上（这块是自绘层，系统不会替我们避让），
-               再把「实际情况」那个框滚到可视区底部 ⇒ 输入框跟页面一起抬上来。
-               ：键盘弹出来了，输入框却压在键盘底下、页面一动不动。 */
-            .padding(.bottom, noteFocused ? kbOverlap : 0)
-            .onChange(of: noteFocused) { f in
-                if f { scrollNote(sp, after: 0.28) }
-            }
-            .onChange(of: kbOverlap) { _ in
-                if noteFocused { scrollNote(sp, after: 0.28) }
-            }
-            }
-
-            /* ---- 接着问：输入栏钉在详情底部；键盘一弹就跟着顶到键盘之上 ----
-               ⚠ 正在写「实际情况」时不显示它 —— 那块键盘是给反馈用的，
-                 两根输入栏一起被顶起来看着很怪。 */
-            if r.ans == "model" && !noteFocused {
-                VStack(spacing: 0) {
-                    Rectangle().fill(m.line).frame(height: 1)
-                    HStack(spacing: 8) {
-                        ZStack(alignment: .leading) {
-                            if followQ.isEmpty {
-                                Text("接着问一句…").font(.system(size: 12)).foregroundColor(m.dim2)
-                            }
-                            TextField("", text: $followQ)
-                                .font(.system(size: 12)).foregroundColor(m.ink)
-                                .submitLabel(.send)
-                                .onSubmit { sendFollow() }
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 36)
-                        .background(Capsule().fill(m.ctl))
-                        .overlay(Capsule().strokeBorder(m.edge.opacity(0.5), lineWidth: 0.6))
-                        /* 问着时只转三点，不写「问着呢」 */
-                        if followBusy {
-                            ThreeDots(color: m.accent)
-                                .frame(width: 44)
-                        } else {
-                            setBtn("发送", primary: true) { sendFollow() }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 9)
-                    .padding(.bottom, 9)
-                }
-                .background(m.surface)
-                .padding(.bottom, kbH > 0 ? (detailBottom > 0 ? kbOverlap : kbH) : safeBottom)
             }
         }
         .onAppear { note = r.note }
@@ -1969,27 +2025,27 @@ private struct RecDetailView: View {
 
 // MARK: - 形状 / 图标 / 小工具
 
-/// 抽屉面板的位移 + 命中开关：只观察 prog，**不牵动面板内容**重建。
+/// 抽屉面板的位移 + 命中开关：只观察 DrawerProgressModel.prog，**不牵动面板内容**重建。
 private struct DrawerSlide: ViewModifier {
-    @ObservedObject var s: DrawerModel
+    @ObservedObject var p: DrawerProgressModel
     let width: CGFloat
     func body(content: Content) -> some View {
         content
-            .offset(x: -width * (1 - s.prog))
-            .allowsHitTesting(s.prog > 0.001)
+            .offset(x: -width * (1 - p.prog))
+            .allowsHitTesting(p.prog > 0.001)
     }
 }
 
 /// 主页那条遮暗：进度越大越暗（Kuikly 那版是 0.10 的黑），单独成层同理。
 private struct DrawerBackdrop: View {
-    @ObservedObject var s: DrawerModel
+    @ObservedObject var p: DrawerProgressModel
     var onTap: () -> Void
 
     var body: some View {
         Color(.sRGB, red: 0.07, green: 0.06, blue: 0.05)
-            .opacity(0.10 * Double(s.prog))
+            .opacity(0.10 * Double(p.prog))
             .ignoresSafeArea()
-            .allowsHitTesting(s.prog > 0.01)
+            .allowsHitTesting(p.prog > 0.01)
             .onTapGesture { onTap() }
     }
 }

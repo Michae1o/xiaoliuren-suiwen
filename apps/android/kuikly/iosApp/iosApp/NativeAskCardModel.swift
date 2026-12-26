@@ -71,25 +71,25 @@ final class AskCardModel: ObservableObject {
 
         if let v = s("q"), v != q { q = v }
         if let v = s("bg"), v != bg { bg = v }
-        if let v = i("mode") { mode = v }
-        if let v = s("n0") { nums[0] = v }
-        if let v = s("n1") { nums[1] = v }
-        if let v = s("n2") { nums[2] = v }
-        if let v = i("year") { year = v }
-        if let v = i("month") { month = v }
-        if let v = i("day") { day = v }
-        if let v = i("zi") { zi = v }
-        if let v = s("ziName") { ziName = v }
-        if let v = s("catName") { catName = v }
-        if let v = s("moreOpen") { moreOpen = (v == "1") }
-        if let v = s("bgOpen") { bgOpen = (v == "1") }
-        if let v = s("castLabel") { castLabel = v }
-        if let v = s("hint") { hint = v }
-        if let v = s("greet1") { greet1 = v }
-        if let v = s("greet2") { greet2 = v }
-        if let v = s("err") { err = v }
-        if let v = s("splash") { splashOn = (v == "1") }
-        ready = true
+        if let v = i("mode"), v != mode { mode = v }
+        if let v = s("n0"), v != nums[0] { nums[0] = v }
+        if let v = s("n1"), v != nums[1] { nums[1] = v }
+        if let v = s("n2"), v != nums[2] { nums[2] = v }
+        if let v = i("year"), v != year { year = v }
+        if let v = i("month"), v != month { month = v }
+        if let v = i("day"), v != day { day = v }
+        if let v = i("zi"), v != zi { zi = v }
+        if let v = s("ziName"), v != ziName { ziName = v }
+        if let v = s("catName"), v != catName { catName = v }
+        if let v = s("moreOpen") { let b = (v == "1"); if b != moreOpen { moreOpen = b } }
+        if let v = s("bgOpen") { let b = (v == "1"); if b != bgOpen { bgOpen = b } }
+        if let v = s("castLabel"), v != castLabel { castLabel = v }
+        if let v = s("hint"), v != hint { hint = v }
+        if let v = s("greet1"), v != greet1 { greet1 = v }
+        if let v = s("greet2"), v != greet2 { greet2 = v }
+        if let v = s("err"), v != err { err = v }
+        if let v = s("splash") { let b = (v == "1"); if b != splashOn { splashOn = b } }
+        if !ready { ready = true }
         autoRow()
     }
 
@@ -150,7 +150,10 @@ final class AskCardModel: ObservableObject {
     }
 
     /// 高度回传（Kuikly 用它在卡片上方摆问候语）
+    private var lastReportedHeight: CGFloat = -1
     func report(height: CGFloat) {
+        guard abs(height - lastReportedHeight) > 0.5 else { return }
+        lastReportedHeight = height
         NotificationCenter.default.post(
             name: Notification.Name("xlrAskHeight"),
             object: nil, userInfo: ["h": Double(height)]

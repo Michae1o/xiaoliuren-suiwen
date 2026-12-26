@@ -38,6 +38,7 @@ struct NativeAskCard: View {
         .onPreferenceChange(AskHeightKey.self) { h in m.report(height: h) }
         .onAppear { displayMode = m.mode }
         .onChange(of: m.mode) { v in
+            if #available(iOS 26.0, *) { return }
             withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { displayMode = v }
         }
     }
@@ -71,13 +72,15 @@ struct NativeAskCard: View {
             /* 用条件插入 + 外层 .animation：插入那一帧整张卡就跟着长，和键盘收起是同一时刻起步
                （之前用固定高度容器 + 事后量高度，量到之前高度一直是 0 ⇒ 键盘先收完、卡才长，
                看着就是「先合起来再展开」）。裁切在外层，收起时内容不会露到卡外。 */
-            if m.moreOpen { detail }
+            if m.moreOpen {
+                detail
+                    .clipped()
+                    .transition(.opacity)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        /* 回落时里面的字要跟着收起：内容按卡片圆角裁掉，玻璃壳画在裁切之外。 */
-        .clipShape(RoundedRectangle(cornerRadius: m.rCard, style: .continuous))
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: m.moreOpen)
         .background(cardGlass)
         /* 把卡片的屏幕矩形报给 Kotlin：开屏那颗球要落在它上面（以前是 Kuikly 自己量，
@@ -102,7 +105,7 @@ struct NativeAskCard: View {
             .onPreferenceChange(DetailHKey.self) { h in if h > 1 { detailH = h } }
     }
 
-    // MARK: - 卡面玻璃（照 Skin.glassMaterial 三层）
+    // MARK: - 卡面玻璃（iOS 26+ 走系统原生液态玻璃，低版本照 Skin.glassMaterial 三层）
 
     @ViewBuilder
     private var cardGlass: some View {
@@ -183,22 +186,49 @@ struct NativeAskCard: View {
     // MARK: - 取数方式（轨道 + 可拖的药丸）+ 两个圆按钮
 
     private var mainRow: some View {
-        LiquidGlassContainer(spacing: 8) {
-            HStack(spacing: 0) {
-                modeTrack
-                Spacer(minLength: 0)
-                detailButton
-                Spacer().frame(width: 8)
-                goButton
+        HStack(spacing: 0) {
+            modeTrack
+            Spacer(minLength: 0)
+            LiquidGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    detailButton
+                    goButton
+                }
             }
-            .frame(height: 36)
+        }
+        .frame(height: 36)
+    }
+
+    /* 轨道：iOS 26+ 直接裸用纯 SwiftUI 原生 segmented Picker（不套外层 .liquidGlass 与 36pt 框，
+       避免把底槽叠暗、上下露出双层边；120Hz 丝滑滑动，拖拽时自带系统原生液态玻璃折射与色散）。 */
+    @ViewBuilder
+    private var modeTrack: some View {
+        if #available(iOS 26.0, *) {
+            Picker("取数方式", selection: Binding(
+                get: { m.mode },
+                set: { idx in
+                    guard idx != m.mode else { return }
+                    xlrHaptic(.light)
+                    DispatchQueue.main.async {
+                        m.mode = idx
+                        m.push("mode", "\(idx)")
+                    }
+                }
+            )) {
+                ForEach(0..<min(3, m.modeTitles.count), id: \.self) { i in
+                    Text(m.modeTitles[i]).tag(i)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
+        } else {
+            legacyModeTrack
         }
     }
 
-    /* 轨道：36 高 = 2 + 32 + 2（和两个圆钮同径、同中线）；**宽度只包住三格**，
-       ⛔ 里面不能放 GeometryReader 之类会撑满的兄弟节点，否则轨道会一路长到 + 按钮。
-       材质：iOS 26 系统液态玻璃；低版本退回半透明填充 + 细描边。 */
-    private var modeTrack: some View {
+    private var legacyModeTrack: some View {
         HStack(spacing: 2) {
             ForEach(0..<3, id: \.self) { i in
                 Text(m.modeTitles[i])
@@ -223,8 +253,6 @@ struct NativeAskCard: View {
             }
         }
         .padding(2)
-        /* 药丸画在 **background** 里、且在玻璃**之前**应用：
-           iOS 26+ 外层轨道已是液态玻璃，内部药丸改用纯净半透高亮胶囊，避免「玻璃套玻璃」双重折射发浑。 */
         .background(alignment: .topLeading) {
             GeometryReader { _ in
                 let r = dragRect ?? cellFrames[displayMode] ?? .zero
@@ -233,7 +261,6 @@ struct NativeAskCard: View {
                     .overlay(Capsule().strokeBorder(Color.primary.opacity(m.dark ? 0.14 : 0.08), lineWidth: 0.6))
                     .frame(width: max(0, r.width), height: 32)
                     .offset(x: r.minX, y: 2)
-                    .scaleEffect(x: 1, y: dragRect == nil ? 1 : 0.9)
             }
             .allowsHitTesting(false)
         }
@@ -246,16 +273,14 @@ struct NativeAskCard: View {
                     guard !cellFrames.isEmpty else { return }
                     let cur = cellFrames[m.mode] ?? .zero
                     let d = g.translation.width
-                    /* 前缘跟手、后缘拖半拍 ⇒ 被拉长一截，同 Kotlin 的橡皮筋。
-                       0.42/0.62 那组拉得太长，收到 0.26/0.34。 */
-                    let stretch = min(abs(d) * 0.26, cur.width * 0.34)
+                    let stretch = min(abs(d) * 0.12, cur.width * 0.14)
                     let w = cur.width + stretch
                     let rawL = d >= 0 ? (cur.minX + cur.width + d) - w : cur.minX + d
                     let total = (cellFrames.values.map { $0.maxX }.max() ?? cur.maxX)
                     let l = min(max(0, rawL), max(0, total - w))
                     dragRect = CGRect(x: l, y: 0, width: w, height: 32)
                 }
-                .onEnded { g in
+                .onEnded { _ in
                     defer { withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { dragRect = nil } }
                     guard !cellFrames.isEmpty else { return }
                     let probe = (dragRect?.midX) ?? 0

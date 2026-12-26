@@ -1343,19 +1343,11 @@ private fun RecDetail(r: Rec, onChange: () -> Unit, onBack: () -> Unit, onRuleWr
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                     SelectableCardText(textKey = listOf(r, Session.recordsOpen)) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            /* 卷首题头：眉标 + 衬线主标题 + 轻引文背景 */
-                            Text_(
-                                text = "卦例详情",
-                                fontSize = 11f,
-                                lineHeight = 16f,
-                                letterSpacing = 1.0f,
-                                color = KY_DIM2,
-                            )
-                            Spacer(modifier = Modifier.height(5.dp))
+                            /* 卷首题头：衬线主标题 + 轻引文背景 + 三宫印记（与全文共享同一条左右边线） */
                             Text_(
                                 text = recordQuestion(r),
-                                fontSize = 17.5f,
-                                lineHeight = 26f,
+                                fontSize = 19f,
+                                lineHeight = 27f,
                                 weight = 600,
                                 serif = true,
                                 color = KY_INK,
@@ -1389,14 +1381,10 @@ private fun RecDetail(r: Rec, onChange: () -> Unit, onBack: () -> Unit, onRuleWr
                                 }
                             }
 
-                            /* 三宫玻璃印记卡 */
-                            Spacer(modifier = Modifier.height(14.dp))
-                            val stripShape = RoundedCornerShape(16.dp)
+                            /* 三宫印记（无内缩盒子，与标题和断辞严格左对齐，避免侧栏上玻璃叠玻璃） */
+                            Spacer(modifier = Modifier.height(12.dp))
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .glassMaterial(stripShape, control = true)
-                                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -1485,88 +1473,73 @@ private fun RecDetail(r: Rec, onChange: () -> Unit, onBack: () -> Unit, onRuleWr
                         }
                     }
 
-                    /* 一体化「复盘印证」玻璃卡 */
-                    Spacer(modifier = Modifier.height(20.dp))
-                    val revCardShape = RoundedCornerShape(18.dp)
-                    Column(
+                    /* 「复盘印证」同级章节（去掉内嵌小卡片外壳，与断辞左右严格齐边） */
+                    Spacer(modifier = Modifier.height(22.dp))
+                    DetailSecEyebrow("复盘印证")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text_(
+                        text = "这一卦的断辞（连追问一起）算不算应验",
+                        fontSize = 11f,
+                        lineHeight = 16.5f,
+                        color = KY_DIM2,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FeedbackSeg(
+                        fb = fb,
+                        onPick = { next ->
+                            Platform.haptic?.invoke(0)
+                            RecStore.setFb(id, next)
+                            onChange()
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val noteShape = RoundedCornerShape(12.dp)
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .glassMaterial(revCardShape)
-                            .padding(13.dp),
+                            .clip(noteShape)
+                            .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f))
+                            .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text_(
-                            text = "复盘印证",
-                            fontSize = 12.5f,
-                            lineHeight = 18f,
-                            weight = 600,
-                            letterSpacing = 0.8f,
-                            color = KY_INK,
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text_(
-                            text = "这一卦的断辞（连追问一起）算不算应验",
-                            fontSize = 10.5f,
-                            lineHeight = 16f,
-                            color = KY_DIM2,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        FeedbackSeg(
-                            fb = fb,
-                            onPick = { next ->
-                                Platform.haptic?.invoke(0)
-                                RecStore.setFb(id, next)
-                                onChange()
-                            },
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        val noteShape = RoundedCornerShape(12.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(noteShape)
-                                .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f))
-                                .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (noteDraft.isEmpty()) {
-                                    Text_(
-                                        text = "写下实际结果，便于日后复盘…",
-                                        fontSize = 12f,
-                                        lineHeight = 19f,
-                                        color = KY_DIM2,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = noteDraft,
-                                    onValueChange = {
-                                        noteDraft = it
-                                        RecStore.setNote(id, it)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textStyle = TextStyle(fontSize = 12.5f.sp, lineHeight = 19f.sp, color = KY_INK),
-                                    cursorBrush = SolidColor(KY_INK),
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (noteDraft.isEmpty()) {
+                                Text_(
+                                    text = "写下实际结果，便于日后复盘…",
+                                    fontSize = 12f,
+                                    lineHeight = 19f,
+                                    color = KY_DIM2,
                                 )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .height(26.dp)
-                                    .glassMaterial(RoundedCornerShape(999.dp), control = true)
-                                    .pressSpring(scale = 0.94f, haptic = true) {
-                                        RecStore.setNote(id, noteDraft)
-                                        dismissIme()
-                                    }
-                                    .padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text_(text = "完成", fontSize = 11f, lineHeight = 15f, weight = 500, color = KY_INK)
-                            }
+                            BasicTextField(
+                                value = noteDraft,
+                                onValueChange = {
+                                    noteDraft = it
+                                    RecStore.setNote(id, it)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                textStyle = TextStyle(fontSize = 12.5f.sp, lineHeight = 19f.sp, color = KY_INK),
+                                cursorBrush = SolidColor(KY_INK),
+                            )
                         }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .glassMaterial(RoundedCornerShape(999.dp), control = true)
+                                .pressSpring(scale = 0.94f, haptic = true) {
+                                    RecStore.setNote(id, noteDraft)
+                                    dismissIme()
+                                }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text_(text = "完成", fontSize = 11f, lineHeight = 15f, weight = 500, color = KY_INK)
+                        }
+                    }
 
-                        if (fb == "错") {
-                            RvArea(r = r, onChange = onChange, onRuleWritten = onRuleWritten)
-                        }
+                    if (fb == "错") {
+                        RvArea(r = r, onChange = onChange, onRuleWritten = onRuleWritten)
                     }
 
                     /* 接着问 */

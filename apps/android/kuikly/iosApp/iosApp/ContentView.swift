@@ -25,7 +25,7 @@ struct ContentView: View {
     /* 原生选择器（时辰/事类/年/月/日）：Kotlin 发 xlrPickerShow，这里弹系统滚轮 sheet */
     @ObservedObject private var pickerCenter = PickerCenter.shared
     /* 原生起卦卡：Kuikly 那份卡在 iOS 上不再画，改成这块 SwiftUI（高度动画走 Core Animation） */
-    @ObservedObject private var ask = AskCardModel()
+    @StateObject private var ask = AskCardModel()
     /* 原生记录抽屉的状态（数据由 Kotlin 推 JSON 过来） */
     @StateObject private var drawer = DrawerModel()
     /* 原生皮肤菜单浮层（iOS 26 液态玻璃） */
@@ -84,7 +84,7 @@ struct ContentView: View {
 
     private var recallReminderBlocked: Bool {
         recallScenePhase != .active || !askShown || !ask.ready || ask.moreOpen || kbShift > 0 ||
-            imeAllowed || drawer.open || drawer.prog > 0.001 || skinMenu.open ||
+            imeAllowed || drawer.open || drawer.mounted || skinMenu.open ||
             pickerCenter.show || sheetShown || recallReport != nil
     }
 
@@ -325,12 +325,15 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("xlrDrawerProg"))) { note in
                 let v = (note.userInfo?["v"] as? NSNumber)?.doubleValue ?? 0
                 if v <= 0.0001 {
-                    withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.86)) { drawer.prog = 0 }
+                    withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.86)) { drawer.progress.prog = 0 }
                     if drawer.open { drawer.open = false }
+                    drawer.scheduleUnmountIfClosed()
                 } else if v >= 0.9999 {
-                    withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.86)) { drawer.prog = 1 }
+                    drawer.ensureMounted()
+                    withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.86)) { drawer.progress.prog = 1 }
                 } else {
-                    drawer.prog = CGFloat(v)      /* 逐帧跟手：不加动画 */
+                    drawer.ensureMounted()
+                    drawer.progress.prog = CGFloat(v)      /* 逐帧跟手：不加动画，且不触动 ContentView 重建 */
                 }
             }
             .onChange(of: askShown) { on in
