@@ -108,7 +108,7 @@ jobs:
   # ------------------------------------------------------------------ 未签名 ipa（真机）
   ipa:
     if: ${{ inputs.sim != '2' }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 30
 
     steps:
@@ -117,17 +117,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 选镜像里最新的 Xcode
+      - name: 选择 Xcode 并校验 XcodeGen
+        shell: bash
         run: |
+          set -euo pipefail
           newest=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-          echo "用 $newest"
           sudo xcode-select -s "$newest"
           xcodebuild -version
-
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 --check
+          unzip -q xcodegen.zip
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          xcodegen/bin/xcodegen --version
       - name: 核对开源判据并编译未签名真机包
         run: |
           bash apps/ios/Tests/check.sh
-          command -v xcodegen || brew install xcodegen
           bash apps/ios/ci-device.sh "$GITHUB_SHA"
 
       - name: 上传 ipa
