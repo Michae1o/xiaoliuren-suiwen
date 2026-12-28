@@ -21,7 +21,6 @@ buddy=/usr/libexec/PlistBuddy
 for key in XLR_SOURCE_REVISION; do
     "$buddy" -c "Delete :$key" "$plist" 2>/dev/null || true
 done
-"$buddy" -c "Add :string $variant" "$plist"
 "$buddy" -c "Add :XLR_SOURCE_REVISION string $revision" "$plist"
 build_device() {
   xcodebuild -project iosApp.xcodeproj -scheme iosApp -configuration Release -sdk iphoneos \
