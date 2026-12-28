@@ -44,8 +44,9 @@ function buildPath(set) {
   let prevY = 0;
   for (let i = 0; i <= ARC_N; i++) {
     const t = (i * TWO_PI) / ARC_N;
-    const x = set.cx + set.a * Math.cos(t) * cs - set.b * Math.sin(t) * sn;
-    const y = set.cy + set.a * Math.cos(t) * sn + set.b * Math.sin(t) * cs;
+    const a = set.a * Math.cos(t), b = set.b * Math.sin(t);
+    const x = set.cx + a * cs - b * sn;
+    const y = set.cy + a * sn + b * cs;
     if (i > 0) acc += Math.hypot(x - prevX, y - prevY);
     prevX = x;
     prevY = y;
@@ -123,13 +124,15 @@ export default function SplashOrbit() {
     fit();
 
     let raf = 0;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     /* ★ 相位基准用 performance.now() 的**绝对值**，不再从本组件挂载时刻起算。
        加密壳的加载层（protect.py 里的 bootSky）画的是同一片星图，两层各自 rAF：
        若各从自己的起点算，交接那 0.98 秒里两片星相位不同 ⇒ 用户看到「星点重叠成重影」。
        共用绝对时钟后，两层相位逐帧相同，重合得看不出接缝。 */
+    const night = set.key === 'hei' || set.key === 'mg';
     const tick = (now) => {
       /* 开屏被 legacy 的 killSplash() 直接从 DOM 摘掉时，React 侧不一定会卸载本组件；
-         节点一旦离开文档就停表，别让 49 个 transform 每帧写到游离节点上。 */
+         节点一旦离开文档就停表，别让 星图 transform 每帧写到游离节点上。 */
       if (!stage.isConnected) { return; }
       const p = ((now % TURN_MS) + TURN_MS) % TURN_MS / TURN_MS;
       const g = set.g;
@@ -137,8 +140,9 @@ export default function SplashOrbit() {
         const gi = i * 7;
         const id = set.ids[i];
         const ang = path.angleAt(path.s0[i] + path.total * p);
-        const x = set.cx + set.a * Math.cos(ang) * path.cs - set.b * Math.sin(ang) * path.sn;
-        const y = set.cy + set.a * Math.cos(ang) * path.sn + set.b * Math.sin(ang) * path.cs;
+        const cx = set.a * Math.cos(ang), cy = set.b * Math.sin(ang);
+        const x = set.cx + cx * path.cs - cy * path.sn;
+        const y = set.cy + cx * path.sn + cy * path.cs;
         const bob = (8 + (id % 3) * 1.5) *
           Math.sin((p * TURN_MS * TWO_PI) / BOB_PERIODS[id % 4] + id * PHI);
         const dx = (x - g[gi + 4]).toFixed(2);
@@ -148,22 +152,26 @@ export default function SplashOrbit() {
         const b = tileRefs.current[i * 2 + 1];
         if (a) a.style.transform = tr;
         if (b) {
-          b.style.transform = tr;
           /* 星芒脉冲：与安卓端同一个式子（sin 三次方 ⇒ 亮一下、暗一阵） */
           const w = (1 + Math.sin(p * TWO_PI * (4 + (id % 3)) + id * 2.3999632)) * 0.5;
           const w3 = w * w * w;
-          b.style.opacity = (set.key === 'hei' || set.key === 'mg' ? 0.45 + 0.55 * w3 : 0.12 + 0.88 * w3)
-            .toFixed(3);
+          const opacity = (night ? 0.45 + 0.55 * w3 : 0.12 + 0.88 * w3).toFixed(3);
+          if (b.style.opacity !== opacity) b.style.opacity = opacity;
         }
       }
       if (northRef.current) {
         northRef.current.style.transform = 'translateY(' + (northBob * Math.sin(p * TWO_PI * 6)).toFixed(2) + 'px)';
       }
-      raf = requestAnimationFrame(tick);
+      if (!reduced.matches && !document.hidden) raf = requestAnimationFrame(tick);
     };
     /* 首帧同步算一次（不等 rAF）：否则第一次绘制是「没位移」的那一版 */
-    tick(performance.now());
-    raf = requestAnimationFrame(tick);
+    const sync = () => {
+      cancelAnimationFrame(raf);
+      tick(performance.now());
+    };
+    sync();
+    reduced.addEventListener('change', sync);
+    document.addEventListener('visibilitychange', sync);
 
     let ro = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -175,29 +183,26 @@ export default function SplashOrbit() {
 
     return () => {
       cancelAnimationFrame(raf);
+      reduced.removeEventListener('change', sync);
+      document.removeEventListener('visibilitychange', sync);
       if (ro) ro.disconnect();
       else window.removeEventListener('resize', fit);
     };
   }, [set]);
 
-  const tile = (cls, refIdx, left, top, width, height) => (
-    <span
-      key={cls}
-      ref={(el) => { tileRefs.current[refIdx] = el; }}
-      className={'sl-o ' + cls}
-      style={{ left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px' }}
-    />
-  );
-
+  // 星芒与宿组始终同位。外层承担位移，内层只改亮度。
   const cells = [];
   for (let i = 0; i < n; i++) {
     const gi = i * 7;
-    const left = set.g[gi];
-    const top = set.g[gi + 1];
-    const width = set.g[gi + 2];
-    const height = set.g[gi + 3];
-    cells.push(tile('sl-o-s so-' + set.key + '-s' + pad2(i + 1), i * 2, left, top, width, height));
-    cells.push(tile('sl-o-f so-' + set.key + '-f' + pad2(i + 1), i * 2 + 1, left, top, width, height));
+    const suffix = pad2(i + 1);
+    cells.push(
+      <span key={set.key + suffix} className={'sl-o sl-o-s so-' + set.key + '-s' + suffix}
+        ref={el => { tileRefs.current[i * 2] = el; }}
+        style={{ left: set.g[gi], top: set.g[gi + 1], width: set.g[gi + 2], height: set.g[gi + 3] }}>
+        <span className={'sl-o sl-o-f so-' + set.key + '-f' + suffix}
+          ref={el => { tileRefs.current[i * 2 + 1] = el; }} />
+      </span>
+    );
   }
 
   return (

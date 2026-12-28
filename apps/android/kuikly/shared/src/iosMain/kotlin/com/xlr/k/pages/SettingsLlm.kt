@@ -68,6 +68,7 @@ internal object LlmDraft {
     var key by mutableStateOf("")
     var temp by mutableStateOf("0.5")
     var wire by mutableStateOf("direct")
+    var preferAsync by mutableStateOf(true)
     var proxy by mutableStateOf("http://127.0.0.1:8080")
     var eye by mutableStateOf(false)
     var models by mutableStateOf(listOf<String>())
@@ -86,12 +87,14 @@ internal object LlmDraft {
         key = c.key
         temp = c.temp.toString()
         wire = c.wire
+        preferAsync = c.preferAsync
         proxy = c.proxy
         ready = true
     }
 
     fun cfg() = LlmCfg(
         wire = wire,
+        preferAsync = preferAsync,
         base = base.trim(),
         model = model.trim(),
         key = key.trim(),
@@ -478,6 +481,18 @@ internal fun LlmPage() {
             }
             Spacer(modifier = Modifier.height(20.dp))
 
+            if (supportsTaskApi(d.cfg())) {
+                SetLabel("智谱解卦")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SetBtn("后台优先", primary = d.preferAsync) { d.preferAsync = true }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    SetBtn("逐字显示", primary = !d.preferAsync) { d.preferAsync = false }
+                }
+                SetHint(if (d.preferAsync) "取得任务编号后可离开，回来自动取回全文。接口明确不支持时改为逐字显示。"
+                    else "边解边看。切到后台后，iOS 可能限制运行时间，已收到的文字会保留。")
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+
             /* ⑤ 测试 / 保存 */
             SetSecTitle("5　点一下，看通不通")
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -494,6 +509,7 @@ internal fun LlmPage() {
                     d.wire = "direct"
                     d.proxy = "http://127.0.0.1:8080"
                     d.temp = "0.5"
+                    d.preferAsync = true
                     d.models = emptyList()
                     d.pullHint = ""
                     d.modelsNote = ""
@@ -582,10 +598,11 @@ private fun ModelConfigCard(
     var tapPulse by remember { mutableStateOf(false) }
     var pulseJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
+    val reduced = UiMotion.reduced
     val pressed = touchDown || tapPulse
     val pressProgress by animateFloatAsState(
         if (pressed) 1f else 0f,
-        if (pressed) snap() else tween(155, easing = KY_EASE_OUT),
+        if (pressed || reduced) snap() else tween(155, easing = KY_EASE_OUT),
     )
     fun activate() {
         // Even a touch shorter than one frame leaves a small visible pulse.
@@ -600,7 +617,8 @@ private fun ModelConfigCard(
     }
     val angle by animateFloatAsState(
         if (open) 90f else 0f,
-        if (open) tween(ModelConfigEnterMs, easing = KY_EASE_OUT) else tween(ModelConfigExitMs, easing = KY_EASE_IN),
+        if (reduced) snap() else if (open) tween(ModelConfigEnterMs, easing = KY_EASE_OUT)
+        else tween(ModelConfigExitMs, easing = KY_EASE_IN),
     )
     // Mix against the actual settings background, once, into an opaque flat
     // surface. Only this fill responds to a press; the hit box and type stay put.
@@ -679,7 +697,9 @@ private fun ModelConfigValue(text: String, fontSize: Float, lineHeight: Float, c
 /** Keep the provider grid lazy; each visible section reveals from the top and clips during motion. */
 private fun LazyListScope.modelConfigItem(open: Boolean, content: @Composable () -> Unit) {
     item {
-        Box(Modifier.fillMaxWidth().clipToBounds()) {
+        if (UiMotion.reduced) {
+            if (open) Column(Modifier.fillMaxWidth()) { content() }
+        } else Box(Modifier.fillMaxWidth().clipToBounds()) {
             AnimatedVisibility(
                 visible = open,
                 enter = expandVertically(animationSpec = tween(ModelConfigEnterMs, easing = KY_EASE_OUT), expandFrom = Alignment.Top)

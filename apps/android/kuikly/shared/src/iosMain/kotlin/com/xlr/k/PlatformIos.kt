@@ -2,27 +2,22 @@ package com.xlr.k
 
 import com.xlr.k.pages.Platform
 import com.xlr.k.pages.IosRecall
-import com.xlr.k.pages.StreamSnap
+import com.xlr.k.pages.ModelRequests
+import com.xlr.k.pages.ReadingJobs
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
-import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
-import io.ktor.utils.io.readUTF8Line
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
@@ -98,6 +93,7 @@ object PlatformIos {
 
         Platform.get = { k -> d.stringForKey(key(k)) }
         Platform.put = { k, v -> d.setObject(v, forKey = key(k)) }
+        Platform.remove = { k -> d.removeObjectForKey(key(k)) }
 
         val info = NSBundle.mainBundle.infoDictionary
         Platform.version = (info?.get("CFBundleShortVersionString") as? String) ?: "1.0"
@@ -203,82 +199,17 @@ object PlatformIos {
             parseModelIds(httpText(url, headers, null, method = "GET"))
         }
 
-        /* 真流式：ktor 的 ByteReadChannel 逐行读 SSE，把 delta.content 追进正文。
-           共享层 Llm.kt 是把 StreamSnap.text 当「已解析的正文」用的
-           （它直接 onText(s.text)），所以这里必须解析掉 "data: {...}" 这层壳，
-           不能把原始 SSE 文本丢给上层。 */
-        Platform.streamStart = { url, headers, body ->
-            val id = nextStreamId++
-            streams[id] = StreamState("", done = false, err = "")
-            streamScope.launch {
-                try {
-                    http.preparePost(url) {
-                        headers.forEach { (k, v) -> header(k, v) }
-                        contentType(ContentType.Application.Json)
-                        if (body != null) setBody(body)
-                    }.execute { resp ->
-                        if (!resp.status.isSuccess()) {
-                            throw IllegalStateException("HTTP ${resp.status.value}")
-                        }
-                        val ch = resp.bodyAsChannel()
-                        while (true) {
-                            val line = ch.readUTF8Line() ?: break
-                            if (!line.startsWith("data:")) continue
-                            val payload = line.removePrefix("data:").trim()
-                            if (payload.isEmpty()) continue
-                            if (payload == "[DONE]") break
-                            val delta = sseDelta(payload) ?: continue
-                            /* ⚠ 每次换一个新对象而不是原地 append：
-                               读的人可能在别的线程，StringBuilder 并发读会读到半截。 */
-                            val cur = streams[id] ?: continue
-                            streams[id] = StreamState(cur.text + delta, done = false, err = "")
-                        }
-                    }
-                    val cur = streams[id] ?: return@launch
-                    streams[id] = StreamState(cur.text, done = true, err = "")
-                } catch (e: Throwable) {
-                    val cur = streams[id]
-                    streams[id] = StreamState(cur?.text ?: "", done = true, err = e.message ?: "请求失败")
-                }
-            }
-            id
-        }
-        Platform.streamRead = { id ->
-            val s = streams[id]
-            if (s == null) StreamSnap("", true, "没有这个流") else StreamSnap(s.text, s.done, s.err)
+        ModelRequests.client = http
+        ReadingJobs.onState = { id, phase ->
+            platform.Foundation.NSNotificationCenter.defaultCenter.postNotificationName(
+                "xlrReadingState", null, mapOf<Any?, Any?>("id" to id, "phase" to phase),
+            )
         }
     }
 
-    /* 不可变快照：读的人可能在渲染线程，不能让它读到半截 StringBuilder */
-    private class StreamState(val text: String, val done: Boolean, val err: String)
-
-    /** 流式请求跑在后台（不能阻塞调用方，否则 UI 卡住） */
-    private val streamScope = CoroutineScope(Dispatchers.Default)
-
-    /** 从一条 SSE 的 data 里抠出 delta.content（各家都遵循 OpenAI 的格式） */
-    private fun sseDelta(payload: String): String? {
-        val key = "\"content\":\""
-        val at = payload.indexOf(key)
-        if (at < 0) return null
-        val sb = StringBuilder()
-        var i = at + key.length
-        while (i < payload.length) {
-            val c = payload[i]
-            if (c == '\\' && i + 1 < payload.length) {
-                sb.append(c).append(payload[i + 1])
-                i += 2
-                continue
-            }
-            if (c == '"') break
-            sb.append(c)
-            i++
-        }
-        if (sb.isEmpty()) return null
-        return com.xlr.k.judge.junesc(sb.toString())
-    }
-
-    private var nextStreamId = 1
-    private val streams = mutableMapOf<Int, StreamState>()
+    fun expireReading(recordId: String) = ReadingJobs.expire(recordId)
+    fun readingBackground() = ReadingJobs.checkpoint()
+    fun readingForeground() = ReadingJobs.resumePending()
 
     /**
      * 同步 HTTP —— 共享层的 chat/list 都是同步签名（安卓那边用 HttpURLConnection 阻塞）。

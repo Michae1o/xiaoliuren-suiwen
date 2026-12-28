@@ -61,27 +61,29 @@ internal val SET_PAGES = listOf(
 internal fun SettingsOverlay() {
     var mounted by remember { mutableStateOf(false) }
     val p = remember { Animatable(0f) }
-    LaunchedEffect(Session.settingsOpen) {
+    val reduced = UiMotion.reduced
+    LaunchedEffect(Session.settingsOpen, reduced) {
         if (Session.settingsOpen) {
             mounted = true
-            p.animateTo(1f, tween(280, easing = KY_EASE_OUT))
-        } else if (mounted) {
-            p.animateTo(0f, tween(200, easing = KY_EASE_IN))
-            mounted = false
+            if (reduced) p.snapTo(1f) else p.animateTo(1f, tween(300, easing = KY_EASE_OUT))
         } else {
-            /* 兜底：设置早就关着，别让雾层一直不挂 */
+            if (mounted && !reduced) p.animateTo(0f, tween(220, easing = KY_EASE_IO))
+            else p.snapTo(0f)
+            mounted = false
             Session.settingsSwiping = false
         }
     }
     if (!mounted) return
 
-    val sheetPx = with(LocalDensity.current) { 2412.dp.toPx() }
+    // 只滑动当前窗口的高度，避免从 2412dp 外开始，或收起才几帧就看不见。
+    val sheetProgress = p.value
     val tabDp = with(LocalDensity.current) { 1.dp.toPx() }
-    println("XLRDBG SettingsOverlay compose tab=" + Session.settingsTab)
 
     /* 选中的栏（挂在 Session 上：局部 remember 在这层壳里写完不触发重组） */
     val tab = Session.settingsTab
-    var tabX by remember { mutableStateOf(0f) }
+    val tabIdx = SET_PAGES.indexOfFirst { it.k == tab }.coerceAtLeast(0)
+    var previousTab by remember { mutableStateOf(tabIdx) }
+    var direction by remember { mutableStateOf(0f) }
     var tabW by remember { mutableStateOf(0f) }
     val barX = remember { Animatable(0f) }
     val barW = remember { Animatable(0f) }
@@ -91,19 +93,21 @@ internal fun SettingsOverlay() {
     /* 同步给雾层：拖动期间它整层不挂（设置页不透明，雾看不见，白合成 9 层全屏大图） */
     LaunchedEffect(swiping) { Session.settingsSwiping = swiping }
 
-    /* 内容切换（点顶栏 tab）：淡入 + 从右边轻轻推上来（非线性）。
+    /* 点击顶栏按标签所在方向轻推，首次打开只随整页进场。
        滑动切栏不走这条路（那是下面那条跟手轨道）。 */
     val cp = remember { Animatable(1f) }
     /* 这一次切栏是不是滑动划出来的（是 ⇒ 画面已经在正中，别再淡一次，否则会闪一下） */
     var fromSwipe by remember { mutableStateOf(false) }
-    LaunchedEffect(tab) {
-        if (fromSwipe) {
+    LaunchedEffect(tab, reduced) {
+        direction = tabIdx.compareTo(previousTab).toFloat()
+        previousTab = tabIdx
+        if (fromSwipe || reduced || direction == 0f) {
             fromSwipe = false
             cp.snapTo(1f)
             swiping = false
         } else {
             cp.snapTo(0f)
-            cp.animateTo(1f, tween(240, easing = KY_EASE_OUT))
+            cp.animateTo(1f, tween(220, easing = KY_EASE_OUT))
         }
     }
     /* 横滑跟手：内容整个跟着手指走，松手再过阈值翻页（边界有阻尼，收尾 easeOut）。
@@ -130,9 +134,10 @@ internal fun SettingsOverlay() {
     var lastMs by remember { mutableStateOf(0L) }
     var swipeVel by remember { mutableStateOf(0f) }
     fun glideEdge(target: Float, dur: Int, then: () -> Unit) {
-        scope.launch {
+        glideJob?.cancel()
+        glideJob = scope.launch {
             val a = Animatable(edgeDx)
-            a.animateTo(target, tween(dur, easing = KY_EASE_OUT)) { edgeDx = value }
+            a.animateTo(target, tween(if (UiMotion.reduced) 0 else dur, easing = KY_EASE_OUT)) { edgeDx = value }
             edgeDx = target
             then()
         }
@@ -145,7 +150,7 @@ internal fun SettingsOverlay() {
         val job = scope.launch {
             swDx = from
             val a = Animatable(from)
-            a.animateTo(target, tween(dur, easing = KY_EASE_OUT)) { swDx = value }
+            a.animateTo(target, tween(if (UiMotion.reduced) 0 else dur, easing = KY_EASE_OUT)) { swDx = value }
             swDx = target
             then()
         }
@@ -169,7 +174,7 @@ internal fun SettingsOverlay() {
             .fillMaxSize()
             /* 边缘右滑时整层跟着手指右移（跟手，不是松手才动） */
             .graphicsLayer {
-                translationY = sheetPx * (1f - p.value)
+                translationY = size.height * (1f - sheetProgress)
                 translationX = edgeDx
             }
             .background(KY_BG)
@@ -177,7 +182,7 @@ internal fun SettingsOverlay() {
                子控件（输入框/按钮）自己的点击先吃掉，落到这里的只有真空白区。 */
             .tapSwallow { dismissIme() }
     ) {
-        Spacer(modifier = Modifier.height(46.dp))
+        Spacer(modifier = Modifier.height(SystemBarSpace.top.dp))
         /* 早期版本 `.sethead`（legacy.css）：**一行** flex，gap 14、padding 13/22、底下一条细线 ——
            [← 返回 胶囊] [设置] ── [版本号] */
         Row(
@@ -189,9 +194,10 @@ internal fun SettingsOverlay() {
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .glassMaterial(RoundedCornerShape(999.dp), control = true)
+                    .height(44.dp)
                     .pressSpring(scale = 0.95f, haptic = true) { Session.settingsOpen = false }
+                    .padding(vertical = 7.dp)
+                    .glassMaterial(RoundedCornerShape(999.dp), control = true)
                     .padding(horizontal = 13.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -217,13 +223,14 @@ internal fun SettingsOverlay() {
         }
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
         /* 顶栏 tab：一行六格，选中项下面一条强调色细条（滑过去） */
-        Column(modifier = Modifier.fillMaxWidth().glassMaterial(RoundedCornerShape(0.dp))) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             /* ⚠ 指示条位置**别用坐标反推**：Kuikly 里 positionInRoot/positionInParent 拿到的是相对
                各自父容器的值，Row 的 8dp 内边距一掺进来就整体偏 7dp（「线段是歪的，
                没和上面的字对齐」，实测中心差 21px ≈ 7dp）。
                改成：六格等宽（weight 1f，行内不留边距）⇒ 第 i 格的中心 = 行宽/6*(i+0.5)，
                指示条宽取**文字实测宽**、按这个中心摆，天然压在字下方。 */
             var rowW by remember { mutableStateOf(0f) }
+            val tabFont = if (rowW > 0f && rowW / tabDp < 342f) 12f else 13f
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -234,18 +241,25 @@ internal fun SettingsOverlay() {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp)
+                            .height(44.dp)
                             .pressSpring(scale = 0.96f, haptic = !on) {
-                                if (!on) Session.settingsTab = pg.k
+                                if (!on) {
+                                    glideJob?.cancel()
+                                    swDx = 0f
+                                    swiping = false
+                                    fromSwipe = false
+                                    Session.settingsTab = pg.k
+                                }
                             },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text_(
                             text = pg.n,
-                            fontSize = 13f,
+                            fontSize = tabFont,
                             lineHeight = 20f,
                             weight = if (on) 500 else 400,
-                            color = if (on) KY_INK else KY_DIM2,
+                            color = if (on) KY_INK else KY_DIM,
+                            maxLines = 1,
                             modifier = Modifier.onGloballyPositioned {
                                 if (pg.k == tab) tabW = it.size.width.toFloat()
                             },
@@ -258,23 +272,28 @@ internal fun SettingsOverlay() {
                  ⇒ 不做「当帧瞬移」，也不做原来那 280ms 慢悠悠：**短时长 + 强 ease-out**
                     （KY_EASE_OUT = cubic-bezier(.22,1,.36,1)：起手就把大部分路走完，尾巴轻轻收住），
                     看上去是被手带过去、拖一下停稳，而不是「等页面切完才慢慢挪」。 */
-            val tabIdx = SET_PAGES.indexOfFirst { it.k == tab }.coerceAtLeast(0)
-            LaunchedEffect(tabIdx, rowW, tabW) {
+            LaunchedEffect(tabIdx, rowW, tabW, reduced) {
                 if (rowW > 0f && tabW > 0f) {
                     val cell = rowW / SET_PAGES.size.toFloat()
                     val tx = cell * tabIdx + (cell - tabW) / 2f
                     /* ⚠ 两段动画**同时起**：原来先等宽度那 160ms 走完，位置才出发 ⇒ 看着就是「线段慢半拍」。
                        宽度和位移并发，位移从第一帧就在动，再靠 ease-out 的强起手把大部分路走完。 */
-                    launch { barW.animateTo(tabW, tween(150, easing = KY_EASE_OUT)) }
-                    barX.animateTo(tx, tween(190, easing = KY_EASE_OUT))
+                    if (reduced || barW.value <= 0f) {
+                        barW.snapTo(tabW)
+                        barX.snapTo(tx)
+                    } else {
+                        launch { barW.animateTo(tabW, tween(150, easing = KY_EASE_OUT)) }
+                        barX.animateTo(tx, tween(190, easing = KY_EASE_OUT))
+                    }
                 }
             }
             /* 下划线指示条 */
+            val underlineX = barX.value
             Box(
                 modifier = Modifier
                     .height(2.dp)
                     .width((barW.value / tabDp).dp)
-                    .graphicsLayer { translationX = barX.value }
+                    .graphicsLayer { translationX = underlineX }
                     .background(KY_ACCENT)
             )
         }
@@ -284,6 +303,7 @@ internal fun SettingsOverlay() {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(bottom = if (Platform.imeVisible) 0.dp else SystemBarSpace.bottom.dp)
                 .clipToBounds()
                 .onGloballyPositioned { contentW = it.size.width.toFloat() }
         ) {
@@ -307,7 +327,7 @@ internal fun SettingsOverlay() {
                     .graphicsLayer {
                         /* 滑动期间不淡（跟手滑看着像淡出很怪）；点 tab 才走 cp 的淡入 */
                         alpha = if (swiping) 1f else cp.value
-                        translationX = (1f - cp.value) * 36f + swDx
+                        translationX = (1f - cp.value) * 14f * density * direction + swDx
                     }
                     /* 左右滑切栏（）：**跟手** —— 内容整个跟着手指走；
                        拖过头有阻尼压着（越拖越沉），松手过 22% 宽就翻栏，邻栏跟着一起滑到正中。
@@ -371,7 +391,7 @@ internal fun SettingsOverlay() {
                                         glideTo(swDx, -dir * contentW, 200) {
                                             fromSwipe = true
                                             Session.settingsTab = SET_PAGES[j].k
-                                            kotlinx.coroutines.delay(48)
+                                            if (!UiMotion.reduced) kotlinx.coroutines.delay(48)
                                             swDx = 0f
                                         }
                                     } else {
@@ -404,18 +424,12 @@ internal fun SettingsOverlay() {
                                 if (edgeFirst) {
                                     edgeFirst = false
                                     edgeStartX = change.position.x
-                                    fromEdge = edgeStartX <= edgeBandPx
+                                    fromEdge = edgeDx > 0f || (edgeStartX <= edgeBandPx && amount > 0f)
                                 }
                                 if (fromEdge) {
-                                    if (amount > 0f) {
-                                        /* 右滑：整层跟手右移，别让轨道也动 */
-                                        val lim = contentW.coerceAtLeast(edgeClosePx * 4f)
-                                        edgeDx = (edgeDx + amount).coerceAtMost(lim)
-                                        return@detectHorizontalDragGestures
-                                    } else {
-                                        /* 边缘起手却往左拖 ⇒ 交回正常的切栏逻辑 */
-                                        fromEdge = false
-                                    }
+                                    // 从边缘拉开后可以原路推回，全程只移动设置层，不再误切下一栏。
+                                    edgeDx = (edgeDx + amount).coerceIn(0f, contentW.coerceAtLeast(edgeClosePx))
+                                    return@detectHorizontalDragGestures
                                 }
                                 if (contentW <= 0f) return@detectHorizontalDragGestures
                                 val next = swDx + amount
@@ -493,7 +507,7 @@ internal fun SetLabel(t: String) {
 }
 
 @Composable
-internal fun SetField(value: String, onChange: (String) -> Unit, hint: String = "", ph: String = "") {
+internal fun SetField(value: String, onChange: (String) -> Unit, hint: String = "", ph: String = "", placeholderColor: Color = KY_DIM2) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -512,7 +526,7 @@ internal fun SetField(value: String, onChange: (String) -> Unit, hint: String = 
                 text = ph,
                 fontSize = 13f,
                 lineHeight = 20f,
-                color = KY_DIM2,
+                color = placeholderColor,
                 maxLines = 1,
                 modifier = Modifier.padding(start = 1.dp),
             )

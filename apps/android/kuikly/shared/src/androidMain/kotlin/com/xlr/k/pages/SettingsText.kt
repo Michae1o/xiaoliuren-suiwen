@@ -1,5 +1,4 @@
 package com.xlr.k.pages
-import com.tencent.kuikly.compose.foundation.layout.Arrangement
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
@@ -102,6 +101,7 @@ internal fun SkinPage() {
                 Spacer(Modifier.height(6.dp))
                 val hint = when {
                     Skin.fogLevel == 0 -> "淡雾静置，减少动态消耗。"
+                    UiMotion.reduced -> "已跟随系统减弱动效，雾景暂时静止。"
                     Skin.fogLevel == 1 -> "雾气沿平滑路径缓缓游移。"
                     !realtimeFogAvailable() -> "当前系统使用轻柔流动，实时流雾需要 Android 13 或以上。"
                     else -> "雾形持续变化、交织流动。"
@@ -613,32 +613,21 @@ internal fun NotePage() {
             Spacer(Modifier.height(10.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
             Spacer(Modifier.height(12.dp))
-            SetSecTitle("联系作者", top = 0)
-            Text_(text = "软件使用反馈：微信 Trick_Mage", fontSize = 12f, lineHeight = 21f, color = KY_DIM)
-            Text_(text = "小六壬交流：微信 gny950107", fontSize = 12f, lineHeight = 21f, color = KY_DIM)
-            Text_(text = "添加请注明来意。", fontSize = 12f, lineHeight = 21f, color = KY_DIM2)
+            SetSecTitle("反馈", top = 0)
+            Text_(text = "问题与建议请提到仓库的 Issues。", fontSize = 12f, lineHeight = 21f, color = KY_DIM)
 
             Spacer(Modifier.height(10.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
             Spacer(Modifier.height(12.dp))
             SetSecTitle("开源仓库", top = 0)
-            /* 早期版本这里是 <a href> 走 openOut 交系统浏览器（SettingsScreen.jsx:1202）⇒ K 里必须可点，
-               Platform.openUrl 早就接了（引导里的智谱链接在用），这里直接用 */
-            Text_(
-                text = "github.com/Michae1o/xiaoliuren-suiwen  ↗",
-                modifier = Modifier.tapNoIndication {
-                    Platform.openUrl?.invoke("https://github.com/Michae1o/xiaoliuren-suiwen")
-                }.padding(vertical = 4.dp),
-                fontSize = 12f,
-                lineHeight = 21f,
-                color = KY_ACCENT,
-            )
+            Text_(text = "源码就是本仓库", fontSize = 12f, lineHeight = 21f, color = KY_DIM)
             Spacer(modifier = Modifier.height(30.dp))
         }
     }
 }
 
 /* ── 开关（玻璃材质 + 跟手 + 非线性）─────────────────────────────────────────
+
    · 材质：与卡片/按钮同一套 glassMaterial（平涂面 + 上缘一道亮边 + 淡描边）——
      ⛔ 不用阴影、⛔ 不用模糊、⛔ 不加径向渐变（Kuikly 这几样都不落地）。
      轨道在玻璃面上再压一层半透明主色（0.58×p），底面那层玻璃仍透得出来。
@@ -674,49 +663,55 @@ internal fun GlassSwitch(checked: Boolean, confirmExternally: Boolean = false, o
     val shape = RoundedCornerShape(999.dp)
     val p = remember { Animatable(if (checked) 1f else 0f) }
     var dragging by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val press by animateFloatAsState(if (dragging) 1f else 0f, tween(120, easing = KY_EASE_OUT))
-
-    /* 只有「外部改值」（回读配置 / 别处写）才复位；拖动中不打断手 */
-    LaunchedEffect(checked) {
-        val t = if (checked) 1f else 0f
-        if (!dragging && p.targetValue != t) p.animateTo(t, tween(200, easing = KY_EASE_OUT))
-    }
-
-    // pointerInput(Unit) lives across recompositions. Its gesture callbacks must
-    // read the latest model/callback, not the checked value at first composition.
+    val reduced = UiMotion.reduced
+    val press by animateFloatAsState(if (dragging && !reduced) 1f else 0f, tween(if (reduced) 0 else 120, easing = KY_EASE_OUT))
     val latestChecked by rememberUpdatedState(checked)
     val latestOnChange by rememberUpdatedState(onChange)
-    val latestConfirmExternally by rememberUpdatedState(confirmExternally)
+    var dragPosition by remember { mutableStateOf<Float?>(null) }
+    var request by remember { mutableStateOf(0) }
+    val visiblePosition = dragPosition ?: p.value
+
+    // 拖动直接写可见位置，松手后才有一个协程负责落位。取消手势不改开关值。
+    LaunchedEffect(checked, dragging, request, reduced) {
+        if (dragging) return@LaunchedEffect
+        val from = dragPosition
+        if (from != null) {
+            p.snapTo(from)
+            if (dragging || dragPosition != from) return@LaunchedEffect
+            dragPosition = null
+            // 通知开关要等宿主确认，期间不反向回弹。
+            if (confirmExternally && (from >= .5f) != checked) kotlinx.coroutines.delay(250)
+        }
+        val target = if (checked) 1f else 0f
+        if (reduced) p.snapTo(target)
+        else if (p.value != target) p.animateTo(target, tween(200, easing = KY_EASE_OUT))
+    }
 
     Box(
         modifier = Modifier
             .size(trackW, trackH)
             .clip(shape)
             .glassMaterial(shape, control = true, pressed = if (dragging) 1f else 0f)
-            .background(KY_ACCENT.copy(alpha = 0.58f * p.value))
+            .background(KY_ACCENT.copy(alpha = 0.58f * visiblePosition))
             .pointerInput(Unit) {
                 val travelPx = travel.toPx().coerceAtLeast(1f)
                 detectHorizontalDragGestures(
-                    onDragStart = { dragging = true },
+                    onDragStart = {
+                        dragPosition = dragPosition ?: p.value
+                        dragging = true
+                    },
+                    onHorizontalDrag = { _, amount ->
+                        dragPosition = ((dragPosition ?: p.value) + amount / travelPx).coerceIn(0f, 1f)
+                    },
                     onDragEnd = {
                         dragging = false
-                        val on = p.value >= 0.5f
-                        if (on != latestChecked) {
-                            latestOnChange(on)
-                            if (latestConfirmExternally) scope.launch {
-                                kotlinx.coroutines.delay(250)
-                                if (!dragging) p.animateTo(if (latestChecked) 1f else 0f, tween(200, easing = KY_EASE_OUT))
-                            }
-                        } else scope.launch { p.animateTo(if (on) 1f else 0f, tween(200, easing = KY_EASE_OUT)) }
+                        val on = (dragPosition ?: p.value) >= 0.5f
+                        if (on != latestChecked) latestOnChange(on)
+                        request++
                     },
                     onDragCancel = {
                         dragging = false
-                        scope.launch { p.animateTo(if (latestChecked) 1f else 0f, tween(200, easing = KY_EASE_OUT)) }
-                    },
-                    onHorizontalDrag = { _, amount ->
-                        val next = (p.value + amount / travelPx).coerceIn(0f, 1f)
-                        scope.launch { p.snapTo(next) }
+                        request++
                     },
                 )
             },
@@ -724,7 +719,7 @@ internal fun GlassSwitch(checked: Boolean, confirmExternally: Boolean = false, o
     ) {
         Box(
             modifier = Modifier
-                .offset(x = padD + travel * p.value)
+                .offset(x = padD + travel * visiblePosition)
                 .size(knobD)
                 .graphicsLayer {
                     scaleX = 1f + 0.06f * press
@@ -750,11 +745,12 @@ private fun FogLevelControl() {
     var dragging by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableStateOf<Float?>(null) }
     var request by remember { mutableStateOf(0) }
-    val press by animateFloatAsState(if (dragging) 1f else 0f, tween(if (dragging) 100 else 420, easing = KY_EASE_OUT))
+    val reduced = UiMotion.reduced
+    val press by animateFloatAsState(if (dragging && !reduced) 1f else 0f, tween(if (reduced) 0 else if (dragging) 100 else 420, easing = KY_EASE_OUT))
     var widthPx by remember { mutableStateOf(0f) }
     val latestLevel by rememberUpdatedState(level)
     val easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-    LaunchedEffect(level, request, dragging) {
+    LaunchedEffect(level, request, dragging, reduced) {
         if (!dragging) {
             // Seed the settle from the last actual finger position, even if drag end was in the same frame.
             val from = dragPosition
@@ -763,7 +759,8 @@ private fun FogLevelControl() {
                 if (dragging || dragPosition != from) return@LaunchedEffect
                 dragPosition = null
             }
-            position.animateTo(level.toFloat(), tween(360, easing = easing))
+            if (reduced) position.snapTo(level.toFloat())
+            else if (position.value != level.toFloat()) position.animateTo(level.toFloat(), tween(360, easing = easing))
         }
     }
     fun settle(target: Int) {
@@ -857,12 +854,13 @@ private fun FogFreezeControl() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text_("冻结雾气", fontSize = 13f, lineHeight = 21f, weight = 500)
                 Spacer(Modifier.width(8.dp))
-                Text_(if (frozen) "已冻结" else "流动中", fontSize = 10f, lineHeight = 18f,
+                Text_(if (frozen) "已冻结" else if (UiMotion.reduced) "已暂停" else "流动中", fontSize = 10f, lineHeight = 18f,
                     weight = if (frozen) 600 else 400,
                     color = if (frozen) KY_ACCENT else KY_DIM2)
             }
             Text_(
-                if (frozen) "已停在当前画面，关闭后继续流动。"
+                if (UiMotion.reduced) "恢复系统动效后，按此开关决定是否继续流动。"
+                else if (frozen) "已停在当前画面，关闭后继续流动。"
                 else if (level == 2 && realtimeFogAvailable()) "开启后定格当前雾景，停止持续生成。"
                 else "开启后停在此刻，减少持续动画开销。",
                 fontSize = 11f, lineHeight = 18f, color = KY_DIM2,

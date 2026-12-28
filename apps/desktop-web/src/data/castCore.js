@@ -74,7 +74,8 @@ export function goCast() {
   c.n1 = steps[0]; c.n2 = steps[1]; c.n3 = steps[2];
   var B = buildBlocks(c);
   show(c, B);
-  document.getElementById('right').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.getElementById('right').scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
 }
 
 export const CastCore = { bindCast, goCast };

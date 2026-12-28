@@ -25,6 +25,7 @@ import { IS_PHONE } from '../platform.js';   /* ★ 平台只看产物（构建�
 
 /* ===== 装配层声明：切片里那处暴露赋值指到这里（必须排在本函数之前） ===== */
 var OUT = null, KILL = null;
+let unmountSplash = null;
 
 /* ===== buildSplash（源 38-script.txt L1305–1786；逐字切片 ＋ 1 处声明差异） ===== */
   function buildSplash() {
@@ -445,6 +446,12 @@ var OUT = null, KILL = null;
       gone = true;
       var el = document.getElementById('xlrSplash');
       if (!el) return;
+      // 保留手动进入与首启引导。减弱动态效果时只淡出，不再让珠子横穿整屏。
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        el.classList.add('out');
+        setTimeout(killSplash, 150);
+        return;
+      }
       /* ★ 手机版走上面那套新动效；宽屏保持原样（珠子飞向「壹」）。 */
       if (narrowW() && goBtn) { outPhone(); return; }
       var orb = el.querySelector('.sl-orb');   /* 用珠子本体量：外面那层还含上下细线，高≠宽，算出来会落偏 */
@@ -507,7 +514,11 @@ var OUT = null, KILL = null;
     /* 撤开屏层的同时摘掉 sl-on（引导层靠它复位） */
     function killSplash() {
       var e = document.getElementById('xlrSplash');
-      if (e && e.parentNode) e.parentNode.removeChild(e);
+      if (unmountSplash) {
+        const unmount = unmountSplash;
+        unmountSplash = null;
+        unmount();
+      } else if (e && e.parentNode) e.parentNode.removeChild(e);
       try { document.documentElement.classList.remove('sl-on'); } catch (eS1) { }
     }
     /* ★ 口径：：「需要点击开屏中的那个带箭头的按钮（不再自动跳过）」
@@ -517,11 +528,12 @@ var OUT = null, KILL = null;
        只是搬进了本仓 —— 咬断早期实现之后，React 那份开屏的退场动作仍要有人给。 */
     try { OUT = out; KILL = killSplash; } catch (eExp) { }
     if (goBtn) goBtn.addEventListener('click', function (e) { e.stopPropagation(); out(); });
-    /* 层上的点击只做一件事：命中那枚按钮才走。⛔ 不要再恢复「宽屏点哪儿都退场」那条老口径。 */
+    /* 层上的点击只做一件事：命中那枚按钮才走（口径：「启动界面，只能通过点击下一步的按键
+       才能进入下一页，点击其他地方无效」）。⛔ 不要再恢复「宽屏点哪儿都退场」那条老口径。 */
     d.addEventListener('click', function (e) {
       if (goBtn && (e.target === goBtn || goBtn.contains(e.target))) out();
     });
-    /* ★★ 平台口径（要求）
+    /* ★★ 平台口径（
        —— 两端一致：**只能点那枚箭头按钮**才退场；点层内其他地方一律无效。
        ⛔ 不要再加任何 setTimeout(out …) 的自动进入/兜底：那正是这次要去掉的行为。
        判据也不再需要 IS_PHONE —— 没有自动分支了。 */
@@ -533,6 +545,7 @@ export const SplashCore = {
   /** 建开屏层（幂等：源里首行就是「已有 #xlrSplash 就早退」）。
       调用点 = shell/main.jsx 的 mountSplash()：**只在早期实现那张节点不存在时**才调 ⇒ 旧臂零影响。 */
   buildSplash: buildSplash,
+  setUnmount(fn) { unmountSplash = fn; },
   /** 退场（源里那份 `out`）：走 `getElementById('xlrSplash')` ⇒ 作用到 React 渲染的那个节点。
       仅供外壳在早期实现缺位时把它挂到 `window.__xlrSplashOut`（旧臂已由组装期 变更记录 注入 ⇒ 不覆盖）。 */
   out: function () { return OUT ? OUT.apply(null, arguments) : false; },

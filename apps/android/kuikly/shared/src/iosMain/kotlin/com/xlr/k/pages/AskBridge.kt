@@ -114,7 +114,15 @@ internal fun applyAskEdit(k: String, v: String) {
             }
         }
         k == "bgOpen" -> Session.bgOpen = (v == "1")
-        k == "cast" -> Platform.askCast?.invoke()
+        k == "cast" -> {
+            // 与开屏的卡片坐标一致，原生层已将 pt 换成物理像素。
+            if (!CastFx.playing) {
+                val origin = v.split(',')
+                CastFx.fromX = origin.getOrNull(0)?.toFloatOrNull() ?: 0f
+                CastFx.fromY = origin.getOrNull(1)?.toFloatOrNull() ?: 0f
+                Platform.askCast?.invoke()
+            }
+        }
         k.startsWith("pick_") -> applyPickerValue(k.removePrefix("pick_"), v)
         k.startsWith("rect") -> {
             /* 原生卡在屏幕上的矩形（x,y,w,h 逗号分隔）：开屏那颗球要落到它上面。

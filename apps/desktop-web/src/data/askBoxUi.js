@@ -9,10 +9,13 @@
  *
  *   手改会被下次生成覆盖。⇒ 收口放在本文件，由外壳在每次 `ShowCore.show()` 之后调一次。
  */
+import { cancelReadingWait } from './readingWait.js';
+
 export var ASK_TIP = '在本卦的基础上接着问';
 
 /** 每次起卦后调一次：清列表、清消息槽、清灵感胶囊、收起、补小字。返回本次的「卦序」。 */
 export function resetAskBox() {
+  cancelReadingWait();
   var box = document.getElementById('askBox');
   var seq = (window.__askSeq = (window.__askSeq | 0) + 1);
   if (!box) return seq;                       /* 首卦：还没插（早期实现没跑）⇒ 没东西可清 */

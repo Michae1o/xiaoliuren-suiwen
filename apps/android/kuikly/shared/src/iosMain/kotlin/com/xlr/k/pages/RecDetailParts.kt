@@ -127,7 +127,7 @@ internal fun FollowAsk(r: Rec, onChange: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    SetField(q, { q = it }, ph = "接着问一句…")
+    SetField(q, { q = it }, ph = "接着问一句…", placeholderColor = KY_INK.copy(alpha = 0.78f))
     Spacer(modifier = Modifier.height(8.dp))
     SetBtn(if (busy) "问着呢…" else "发送") {
         if (q.isNotBlank() && !busy) {

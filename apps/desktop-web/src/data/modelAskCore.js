@@ -10,7 +10,7 @@
  * 自由变量现在**全部走本仓/包内**（不再经 window）：
  *   plainAll + SYS → 包 `@xlr/shared-judgment`（plainAll 在 plain-text.js；SYS 在 prompt.js）
  *   DEF → settingsCore.js · renderDoc/esc → docRender.js
- *   updateCaseDuanci/markModelAnswered → recordsStore.js
+ *   updateCaseDuanci → recordsStore.js
  * ⛔ 别再退回 window.xxx；也别在这里再抄一份 `plainAll`（那是 R4 要防的「判据副本」）。
  */
 import { plainAll, SYS, zhi, buildBlocks as pkgBuildBlocks, followupUser as pkgFollowupUser } from '@xlr/shared-judgment';
@@ -23,16 +23,17 @@ import { ASK_TAIJI_IMG_MARKUP } from '../components/askTaijiImg.js';
 import { SettingsCore } from './settingsCore.js';
 /* ★ 地址换算 / 请求头 / 正文形状 / 流式增量 / 非流式正文，全走 llmEndpoint 一处
    （智谱官方地址在网页版与安卓上要换成本站中转；Anthropic 协议地址要换形状）。 */
-import { endpoint as epOf, headers as hdrsOf, payload as pyOf, deltaOf, textOf, IS_TAURI, isLocalBase, trimJudgeInjection, isCtxOverflow, localCtxHint } from './llmEndpoint.js';
+import { endpoint as epOf, headers as hdrsOf, payload as pyOf, textOf, IS_TAURI, isLocalBase, trimJudgeInjection, isCtxOverflow, localCtxHint } from './llmEndpoint.js';
 /* 真正发请求那一下住 src/llm/（`src/data/**` 不许出现网络原语，见该文件头） */
 import { fetchLLM } from '../llm/llmFetch.js';
-import { renderDoc, htmlEsc as esc } from './docRender.js';
+import { renderDoc, streamRenderer, htmlEsc as esc } from './docRender.js';
+import { presentStream, readSSE } from './presentStream.js';
 import { RecordsStore } from './recordsStore.js';
 import { ReviewCore } from '../review/reviewCore.js';   /* ruleBlock / reviewBlock：源里那两条钩子 */
 import { ensureChips } from './askBoxUi.js';
+import { beginReadingWait } from './readingWait.js';
 
 var DEF = SettingsCore.DEF;   /* loadSet() 的兜底默认值——与设置界面同一份（一处定义） */
-var updateCaseDuanci = RecordsStore.updateCaseDuanci, markModelAnswered = RecordsStore.markModelAnswered;
 
 /* ★ 声明差异（唯一 1 处，实测三次）：源里那个 `plainAll` 调用 **不带参**、内部自己读
    `window.__ctx` / `window.__blocks`；包内那份（`@xlr/shared-judgment` 的 plain-text.js）是
@@ -80,34 +81,6 @@ function needsKey(s) {
   return '';
 }
 
-function readSSE(resp, onDelta) {
-  return new Promise(function (resolve, reject) {
-    var reader = resp.body.getReader(), dec = new TextDecoder(), buf = '';
-    (function pump() {
-      reader.read().then(function (r) {
-        if (r.done) { resolve(); return; }
-        buf += dec.decode(r.value, { stream: true });
-        var i;
-        while ((i = buf.indexOf('\n')) >= 0) {
-          var line = buf.slice(0, i).replace(/\r$/, '').trim();
-          buf = buf.slice(i + 1);
-          if (!line || line.charAt(0) === ':') continue;
-          if (line.indexOf('data:') === 0) {
-            var d = line.slice(5).trim();
-            if (d === '[DONE]') { resolve(); return; }
-            try {
-              var j = JSON.parse(d);
-              var t = deltaOf(j);          /* ★ OpenAI 与 Anthropic 两种流式事件都认 */
-              if (t) onDelta(t);
-            } catch (e) { }
-          }
-        }
-        pump();
-      }, reject);
-    })();
-  });
-}
-
 function askModel() {
   var c = window.__ctx;
   if (!c) return;
@@ -122,95 +95,45 @@ function askModel() {
      断辞里要把三盘读出来再合回落宫（不显示依据，但解读要有它）。 */
   if (c.withXiang) usrC += '\n\n【附】这一卦带三宫具象：请在断辞里把三盘读出来（前因 → 中段 → 后果），再合回落宫；只读象、不越出这一卦。';
   var ep = apiURL();
-  btn.disabled = true; btn.textContent = '解卦中…';
-  stat.textContent = '模型推演中 · 请稍候';
+  var wait = beginReadingWait(doc, stat, btn);
   window.__md = '';
   var t0 = Date.now();
 
-  var waitNormal = [
-    '夜观天象，细参气机',
-    '静心起念，推演六宫',
-    '察体用生克，候时而断',
-    '观象玩辞，细辨吉凶',
-    '拨云见雾，寻迹落宫',
-    '三宫已定，正在细推',
-    '凝神静气，以象观事',
-    '顺时察微，斟酌断辞',
-    '五行流转，静候落子',
-    '起念已成，细察应期',
-    '审时度势，参悟此局',
-    '气机初动，正待落笔',
-    '虚静观复，细核盘象',
-    '执象而推，稍候片刻'
-  ];
-  var waitGold = [
-    '灵光忽现，气机豁然贯通',
-    '心念相感，此局机锋已明',
-    '天机微露，正合此时落笔',
-    '一念通明，象意自此而显',
-    '云开月见，此卦脉络已清',
-    '气机朗照，灵犀一点即通'
-  ];
-  var isGolden = Math.random() < 0.15;
-  var waitIdx = Math.floor(Math.random() * (isGolden ? waitGold.length : waitNormal.length));
-  var waitTimer = null;
-  function renderWait(burst) {
-    var txt = isGolden ? waitGold[waitIdx % waitGold.length] : waitNormal[waitIdx % waitNormal.length];
-    /* 灵光一现：触发时 ::before 漫起横向淡金雾气（雾纹理）；字面继续金光扫过 */
-    doc.innerHTML =
-      '<div class="xlr-wait' + (isGolden ? ' gold' : '') + (burst ? ' burst' : '') + '">' +
-        '<div class="xlr-wait-row">' +
-          '<span class="xlr-wait-text">' + esc(txt) + '</span>' +
-        '</div>' +
-        (isGolden ? '<div class="xlr-wait-sub">灵光一现 · 气机正合</div>' : '') +
-      '</div>';
-  }
-  function stopWait() {
-    if (waitTimer) { clearInterval(waitTimer); waitTimer = null; }
-  }
-  renderWait(isGolden);
-  waitTimer = setInterval(function () {
-    if (window.__md) { stopWait(); return; }
-    var burstNow = false;
-    if (!isGolden && Math.random() < 0.06) {
-      isGolden = true;
-      burstNow = true;
-      waitIdx = Math.floor(Math.random() * waitGold.length);
-    } else {
-      var len = isGolden ? waitGold.length : waitNormal.length;
-      waitIdx = (waitIdx + 1 + Math.floor(Math.random() * Math.max(1, len - 1))) % len;
-    }
-    renderWait(burstNow);
-  }, 2500);
-
-  fetchLLM(s, [{ role: 'system', content: sysC }, { role: 'user', content: usrC }], true, 8192)
+  return Promise.resolve()
+    .then(function () {
+      return fetchLLM(s, [{ role: 'system', content: sysC }, { role: 'user', content: usrC }], true, 8192);
+    })
     .then(function (resp) {
+      if (!wait.active) return;
       if (!resp.ok) return resp.text().then(function (t) { throw new Error('HTTP ' + resp.status + ' ' + String(t).slice(0, 260)); });
       if (!resp.body || !resp.body.getReader) {
         return resp.json().then(function (j) {
-          stopWait();
+          if (!wait.active) return;
           window.__md = textOf(j) || '(空响应)';
-          doc.innerHTML = renderDoc(window.__md);
+          doc.innerHTML = renderDoc(window.__md, true);
         });
       }
-      return readSSE(resp, function (d) {
-        stopWait();
-        window.__md += d;
-        doc.innerHTML = renderDoc(window.__md) + '<span class="cur"></span>';
-      }).then(function () { stopWait(); doc.innerHTML = renderDoc(window.__md); });
+      return presentStream(
+        receive => readSSE(resp, receive),
+        streamRenderer(doc, true),
+        text => {
+          if (!window.__md) wait.streaming();
+          window.__md = text;
+        },
+        () => wait.active
+      );
     })
     .then(function () {
-      stopWait();
+      if (!wait.active) return;
       var sec = ((Date.now() - t0) / 1000).toFixed(1);
       stat.textContent = '模型 ' + s.model + ' · 用时 ' + sec + ' 秒 · 连接方式：' + (ep.proxy ? '本地中转' : (LOCAL ? '本机直发' : '浏览器直连'));
       var ab = document.getElementById('askBox');
       if (ab) ab.classList.remove('off');   /* ★ 解过卦之后，「接着问」才出现 */
-      updateCaseDuanci();                    /* ★ 自动记录的那一卦：补上断辞 */
-      markModelAnswered();                   /* ★ 记录标记：模型解过（记录页「接着问」门槛） */
+      RecordsStore.updateCaseDuanci(true);  // 断辞与模型标记一次落盘
       fetchFollowSuggestions(window.__ctx, window.__md, window.__askSeq | 0);
     })
     .catch(function (e) {
-      stopWait();
+      if (!wait.active) return;
       var m = String(e && e.message || e);
       /* ★ 本机模型：上下文超限只说一句，其余不铺 */
       if (LOCAL && isCtxOverflow(m)) {
@@ -230,7 +153,7 @@ function askModel() {
       doc.innerHTML = '<span style="color:var(--bad)">' + (netFail ? '无法连接。' : '调用失败：' + esc(m)) + '</span>' +
         '<div class="warn" style="margin-top:10px">请检查网络设置，或更换供应商。</div>';
     })
-    .then(function () { stopWait(); btn.disabled = false; btn.textContent = '让模型解卦'; });
+    .finally(wait.finish);
 }
 
 function recAskHtml(r) {
@@ -275,7 +198,7 @@ function plainCore(c, B) {
 
 /* L339–360 逐字（规格 v2 §5 补两处：判据整段放最前、当时的断辞别漏 —— 断辞取本次解卦落下的 window.__md） */
 function followupUser(c, B, thread, q) {
-  /* ★ 内容只有一份：包内 followup.js（桌面/安卓/iOS/小程序共用）。这里只负责喂料与清洗。 */
+  /* ★ 内容只有一份：包内 followup.js（桌面/安卓/iOS 共用）。这里只负责喂料与清洗。 */
   var th = (thread || []).map(function (it) {
     return { q: it.q, a: String(it.a || '').replace(/<[^>]+>/g, '') };
   });
@@ -313,6 +236,7 @@ function streamAsk(userText, elA, onDone) {
   renderAskWait();
   askTimer = setInterval(function () {
     if (answer) { stopAskWait(); return; }
+    if (document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     askIdx = (askIdx + 1) % askPhrases.length;
     renderAskWait();
   }, 2500);
@@ -329,11 +253,14 @@ function streamAsk(userText, elA, onDone) {
           elA.innerHTML = renderDoc(answer);
         });
       }
-      return readSSE(resp, function (d) {
-        stopAskWait();
-        answer += d;
-        elA.innerHTML = renderDoc(answer) + '<span class="cur"></span>';
-      }).then(function () { stopAskWait(); elA.innerHTML = renderDoc(answer); });
+      return presentStream(
+        receive => readSSE(resp, receive),
+        streamRenderer(elA),
+        text => {
+          if (!answer) stopAskWait();
+          answer = text;
+        }
+      );
     })
     .then(function () { stopAskWait(); onDone(null, answer); })
     .catch(function (e) {

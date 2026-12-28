@@ -8,6 +8,8 @@
 var gselOpen = null;
   function closeGlass() {
     if (!gselOpen) return;
+    gselOpen.__sel.setAttribute('aria-expanded', 'false');
+    gselOpen.__sel.removeAttribute('aria-controls');
     if (gselOpen.parentNode) gselOpen.parentNode.removeChild(gselOpen);
     gselOpen = null;
   }
@@ -23,7 +25,7 @@ var gselOpen = null;
     var nx = Math.max(0, Math.min(bs.length - 1, cur + d));
     for (var j = 0; j < bs.length; j++) bs[j].setAttribute('data-hi', j === nx ? '1' : '0');
     if (bs[nx]) {
-      bs[nx].setAttribute('aria-selected', 'true');
+      // 焦点跟着方向键移动，勾号只跟随已经确认的值。
       try { bs[nx].scrollIntoView({ block: 'nearest' }); } catch (eS) { }
     }
   }
@@ -32,13 +34,16 @@ var gselOpen = null;
     if (!gselOpen || !gselOpen.__sel) return;
     var sel = gselOpen.__sel, box = gselOpen;
     var r = sel.getBoundingClientRect();
-    if (r.width <= 0) { closeGlass(); return; }
-    var w = Math.max(r.width, 148), h = box.offsetHeight;
+    if (r.width <= 0 || r.bottom <= 0 || r.top >= window.innerHeight) { closeGlass(); return; }
+    var w = Math.min(window.innerWidth - 16, Math.max(r.width, 148));
     box.style.width = w + 'px';
     box.style.left = Math.min(Math.max(8, r.left), Math.max(8, window.innerWidth - w - 8)) + 'px';
-    var top = r.bottom + 7;
-    if (top + h > window.innerHeight - 8 && r.top - h - 7 > 8) top = r.top - h - 7;
-    box.style.top = top + 'px';
+    const below = window.innerHeight - r.bottom - 15;
+    const above = r.top - 15;
+    const up = below < Math.min(box.scrollHeight + 2, window.innerHeight * .52, 420) && above > below;
+    box.classList.toggle('up', up);
+    box.style.setProperty('--available', Math.max(0, up ? above : below) + 'px');
+    box.style.top = (up ? r.top - 7 - box.offsetHeight : r.bottom + 7) + 'px';
   }
   function openGlass(sel) {
     closeGlass();
@@ -46,10 +51,17 @@ var gselOpen = null;
     if (r.width <= 0) return;
     var box = document.createElement('div');
     box.className = 'glsel';
+    box.id = 'xlrSelectOptions';
+    box.setAttribute('role', 'listbox');
+    box.setAttribute('aria-label', sel.getAttribute('aria-label') || sel.title || '选择');
+    sel.setAttribute('aria-expanded', 'true');
+    sel.setAttribute('aria-controls', box.id);
     var cur = sel.selectedIndex;
     for (var i = 0; i < sel.options.length; i++) {
       var b = document.createElement('button');
       b.type = 'button';
+      b.setAttribute('role', 'option');
+      b.tabIndex = -1;
       b.textContent = sel.options[i].textContent;
       b.setAttribute('data-i', i);
       b.setAttribute('data-hi', i === cur ? '1' : '0');
@@ -60,6 +72,8 @@ var gselOpen = null;
     gselOpen = box;
     box.__sel = sel;                       /* 记住是哪一栏的弹层（页面上不止一个 select） */
     positionGlass();
+    sel.focus({ preventScroll: true });
+    box.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     box.addEventListener('click', function (e) {
       var t = e.target && e.target.closest ? e.target.closest('button[data-i]') : null;
       if (!t) return;
@@ -98,9 +112,10 @@ var gselOpen = null;
       var sel = gselOpen.__sel;
       var k = e.key;
       if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); closeGlass(); }
+      else if (k === 'Tab') closeGlass();
       else if (k === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); gselHi(gselOpen, 1); }
       else if (k === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); gselHi(gselOpen, -1); }
-      else if (k === 'Enter') {
+      else if (k === 'Enter' || k === ' ') {
         e.preventDefault(); e.stopPropagation();
         var t = gselOpen.querySelector('button[data-hi="1"]');
         if (t && sel) gselPick(sel, parseInt(t.getAttribute('data-i'), 10));

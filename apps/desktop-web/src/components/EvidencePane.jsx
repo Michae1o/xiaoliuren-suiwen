@@ -40,7 +40,7 @@ function renderBlocks(B, openSet, onToggleBlk) {
           {b.d ? <span className="d">{b.d}</span> : null}
           <span className="caret">▶</span>
         </button>
-        <div className="blkw"><div className="blk-in"><div className="blk-b">
+        <div className="blkw" inert={!open}><div className="blk-in"><div className="blk-b">
           {b.items.map((it, j) => (
             <div className="it" key={j}>
               <div className="lb">{it.lb}</div>
@@ -72,14 +72,17 @@ export default function EvidencePane({ B }) {
   return (
     <div className="pane">
       <div className={'evi' + (openAll ? ' open' : '')} id="evi">
-        <div className="evi-h" id="eviH" onClick={() => setOpenAll((v) => !v)}>
+        <button type="button" className="evi-h" id="eviH" aria-expanded={openAll} aria-controls="eviBody"
+          onClick={() => setOpenAll((v) => !v)}>
           <span className="caret">▶</span>
           <span className="t">断卦依据</span>
           <span className="n">{`${n} 组`}</span>
           <span className="sp"></span>
           <span className="n">点开看</span>
+        </button>
+        <div className="evi-b" id="eviBody" inert={!openAll}>
+          <div className="evi-bi">{renderBlocks(LIST, openSet, onToggleBlk)}</div>
         </div>
-        <div className="evi-b"><div className="evi-bi">{renderBlocks(LIST, openSet, onToggleBlk)}</div></div>
       </div>
     </div>
   );

@@ -20,10 +20,10 @@
  * 归属（保证「每个状态只有一个写者」）：
  *   · **React 侧（本文）**：方式三键 → `setMode`；详情键 → `setCastOpen(!castOpen())`；
  *     九数手改 → 源里 `onEdit` 的语义；`#h1/#h2` 的 change → 置 `window.__ziTouchH1/H2`；
- *     `#dt` 今天初值；问候语 `renderGreet()`；每 2 秒 `refreshClock()`（源里 L164 那条 timer 的等价物）。
- *     ② `#h1/#h2` 的「每 2 秒跟钟」（18-script L33–37，按 id/变量写，作用在 React 的节点上）。
- *   · **中和**：外壳把 `window.refreshClock` 覆盖成 no-op（否则 legacy 那条每 2 秒的 timer 会与 React 争写
- *     `#castMini`/九数）。`window.__mode` / `window.__numManual` 仍由两边共用（起卦链要读）。
+ *     `#dt` 今天初值；问候语 `renderGreet()`；整分和重新可见时 `refreshClock()`。
+ *   · 时辰下拉与九数由组件的同一个计时器校准，两个下拉各自保留手选值。
+ *     `window.__mode` / `window.__numManual` 仍与起卦链共用。
+ * ⛔ 本组件**挂载后不再重渲染**（无 useState）：所有动态态都由 `AskCore` 按 id 原地写 —— 这样与
  *   「modern 的重排把节点搬来搬去」互不干扰，也避免 React 覆盖掉 legacy 写的类/文本。
  *
  * ⇒ 组件产出：`#h2/#h1` 的 12 个时辰 option（原本由 18-script 的加载期语句灌）＋「重排前的原骨架」。
@@ -65,7 +65,7 @@
  * ⚠ 三条守卫逐字照抄源 L293–297：`isComposing` / `keyCode === 229` 不拦、`Shift+回车` 换行、其余回车提交。
  */
 import { useEffect } from 'react';
-import { zhi, clockNums } from '@xlr/shared-judgment';
+import { zhi } from '@xlr/shared-judgment';
 import { AskCore } from '../data/askCore.js';
 import { CastCore } from '../data/castCore.js';
 import { CastFx } from '../data/castFx.js';
@@ -108,10 +108,7 @@ function useAskCore() {
           · `#dt` = 今天（源 L39–43 的匿名 IIFE，拿不到 ⇒ 照它的格式写一遍）
           · `setMode(window.__mode || 'clock')`（源 L165；内部会对 clock 调 refreshClock ⇒ 九数/文案一起补齐）
           · `renderGreet()`（源 L214） */
-    let cn = null;
-    try { cn = clockNums(); } catch (eC) { }
-    const ziVal = cn ? String(cn.zi) : '';
-    ['h1', 'h2'].forEach((k) => { const el = $(k); if (el && ziVal) el.value = ziVal; });
+    AskCore.refreshHours();
     const dtEl = $('dt');
     if (dtEl && !dtEl.value) {
       const n = new Date(), p = (x) => (x < 10 ? '0' : '') + x;
@@ -133,6 +130,15 @@ function useAskCore() {
 
     /* ③ 事件接线（源里这些监听绑在旧节点上、节点被摘掉即失效 ⇒ 在 React 的节点上重接） */
     const nodes = { mClock: $('mClock'), mTime: $('mTime'), mNum: $('mNum'), castToggle: $('castToggle'), n1: $('n1'), n2: $('n2'), n3: $('n3'), h1: $('h1'), h2: $('h2') };
+    // 窄窗的加减键之间放不下三个汉字。只换提示，输入值和读屏名称保持不变。
+    const compact = window.matchMedia('(max-width: 409px)');
+    const numbers = [nodes.n1, nodes.n2, nodes.n3];
+    const hints = numbers.map(input => input.placeholder);
+    const fitHints = () => numbers.forEach((input, i) => {
+      input.placeholder = compact.matches ? '—' : hints[i];
+    });
+    fitHints();
+    compact.addEventListener('change', fitHints);
     const on = (el, type, fn) => { if (el) el.addEventListener(type, fn); };
     /* （）：玻璃下拉（自绘弹层）改由 React 这份接管
        三道口子（都是源码里现成的，legacy 一个字不动）：
@@ -144,6 +150,7 @@ function useAskCore() {
          **时机确定版**等价物（不靠轮询）。 */
     const glassRescan = () => { try { GlassSelect.buildGlassSelect(); } catch (eGS) { } };
     const modeChanged = () => {
+      AskCore.clearErr();
       /* 方式一变，`.spill` 药丸要跟着挪（38-script 的几何函数在外壳手里，用事件通知它重摆） */
       try { window.dispatchEvent(new Event('xlr:askmode')); } catch (e) { }
       glassRescan();   /* 方式一变，`.rowh/#h2` 可能刚露出来 ⇒ 补扫（同上） */
@@ -154,6 +161,7 @@ function useAskCore() {
     mark('modeKeys');
     on(nodes.castToggle, 'click', function () { AskCore.setCastOpen(!AskCore.castOpen()); glassRescan(); });
     mark('detailToggle');
+    [$('q'), ...numbers, $('dt')].forEach(input => on(input, 'input', AskCore.clearErr));
     /* 九数手改：源 L168–182 的 `onEdit` 语义（只有「时间取数」下才是"手改"） */
     const onEdit = function () {
       if ((window.__mode || 'clock') !== 'clock') return;
@@ -165,7 +173,10 @@ function useAskCore() {
     mark('numsManual');
     /* 时辰：手改过就不再被时钟覆盖（源 L30–32） */
     on(nodes.h1, 'change', function () { window.__ziTouchH1 = true; });
-    on(nodes.h2, 'change', function () { window.__ziTouchH2 = true; });
+    on(nodes.h2, 'change', function () {
+      window.__ziTouchH2 = true;
+      if (window.__mode === 'clock') AskCore.refreshClock();
+    });
     mark('ziTouch');
 
     /* ：整条起卦链改由 React 发起（`CastCore.goCast()` = 18-script 那段 handler 的逐字切片，见
@@ -347,7 +358,7 @@ function useAskCore() {
     window.addEventListener('keydown', onEnterKey, true);
     mark('keys');
 
-    /* ④ 每 2 秒刷时钟（源 L164：只在「时间取数」下刷）。⚠ 外壳已把 legacy 的同名 timer 中和成 no-op，
+    /* ④ 取数显示精确到分钟，在整分刷新。⚠ 外壳已把 legacy 的同名 timer 中和成 no-op，
           保证 `#castMini`/九数**只有一个写者**。 */
     const syncOsHourCycle = function () {
       try {
@@ -364,10 +375,23 @@ function useAskCore() {
     };
     syncOsHourCycle();
     window.addEventListener('focus', syncOsHourCycle);
-    const t = setInterval(function () { if ((window.__mode || 'clock') === 'clock') AskCore.refreshClock(); }, 2000);
-    mark('clock2s');
+    let clockTimer;
+    const syncClock = () => {
+      clearTimeout(clockTimer);
+      if (document.hidden) return;
+      if ((window.__mode || 'clock') === 'clock') AskCore.refreshClock();
+      else AskCore.refreshHours();
+      clockTimer = setTimeout(syncClock, 60_000 - Date.now() % 60_000);
+    };
+    document.addEventListener('visibilitychange', syncClock);
+    window.addEventListener('focus', syncClock);
+    if (!document.hidden) clockTimer = setTimeout(syncClock, 60_000 - Date.now() % 60_000);
+    mark('clockMinute');
     return function () {
-      clearInterval(t);
+      clearTimeout(clockTimer);
+      document.removeEventListener('visibilitychange', syncClock);
+      window.removeEventListener('focus', syncClock);
+      compact.removeEventListener('change', fitHints);
       if (tNumStep) clearInterval(tNumStep);
       window.removeEventListener('keydown', onEnterKey, true);
       window.removeEventListener('focus', syncOsHourCycle);
@@ -403,7 +427,7 @@ export default function AskPanel() {
             <button type="button" id="mNum" aria-pressed="false">报数</button>
             <span className="spill" aria-hidden="true"></span>
           </div>
-          <button className="castsw" id="castToggle" type="button" aria-expanded="false" aria-controls="castFields">详情</button>
+          <button className="castsw" id="castToggle" type="button" aria-expanded="false" aria-controls="castPanel">详情</button>
         </div>
         {/* 初始带 `off`（详情默认收起），与 legacy 建的 `#castPanel`（初始 `.off`）**同步**。
             之前只写 `className="f"`，靠 `setMode('clock')` 里的 `setCastOpen(false)` 补上 `.off`；
@@ -449,7 +473,7 @@ export default function AskPanel() {
               <path d="M5 12h13M12.4 6.2l5.8 5.8-5.8 5.8"></path>
             </svg>
           </button>
-          <div className="err" id="err"></div>
+          <div className="err" id="err" role="alert"></div>
         </div>
       </div>
     </div>

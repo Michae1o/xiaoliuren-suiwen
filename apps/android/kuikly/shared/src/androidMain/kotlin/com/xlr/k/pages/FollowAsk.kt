@@ -13,7 +13,6 @@ import com.tencent.kuikly.compose.animation.core.FastOutSlowInEasing
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.foundation.Canvas
 import com.tencent.kuikly.compose.foundation.background
-import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.layout.Arrangement
 import com.tencent.kuikly.compose.foundation.layout.Box
 import com.tencent.kuikly.compose.foundation.layout.Column
@@ -34,7 +33,6 @@ import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
 import com.tencent.kuikly.compose.ui.geometry.Offset
-import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.graphics.Path
 import com.tencent.kuikly.compose.ui.graphics.SolidColor
 import com.tencent.kuikly.compose.ui.graphics.StrokeCap
@@ -203,9 +201,14 @@ internal fun askFollow(
 @Composable
 internal fun FollowPane(ctx: Context, B: List<Block>, modifier: Modifier = Modifier, active: Boolean = true) {
     val scope = rememberCoroutineScope()
-    val appear = remember(Session.castSeq) { Animatable(0f) }
+    val moving = active && UiMotion.active && !UiMotion.reduced && !Session.settingsOpen && !Session.recordsOpen
+    val appear = remember(Session.castSeq) { Animatable(if (moving) 0f else 1f) }
 
-    LaunchedEffect(Session.castSeq) {
+    LaunchedEffect(Session.castSeq, UiMotion.reduced) {
+        if (!moving) {
+            appear.snapTo(1f)
+            return@LaunchedEffect
+        }
         appear.snapTo(0f)
         appear.animateTo(1f, tween(320, easing = KY_EASE_OUT))
     }
@@ -272,7 +275,7 @@ internal fun FollowPane(ctx: Context, B: List<Block>, modifier: Modifier = Modif
                                 .fillMaxWidth()
                                 .padding(vertical = 8.dp)
                                 .height(0.6.dp)
-                                .background(KY_LINE.copy(alpha = 0.65f))
+                                .background(KY_LINE.copy(alpha = KY_LINE.alpha * 0.65f))
                         )
                     }
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -304,7 +307,7 @@ internal fun FollowPane(ctx: Context, B: List<Block>, modifier: Modifier = Modif
                         Spacer(modifier = Modifier.height(8.dp))
                         if (it.second.isEmpty()) {
                             Box(modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
-                                FollowWaitShimmer()
+                                FollowWaitShimmer(moving)
                             }
                         } else {
                             SelectableCardText(textKey = listOf(Session.castSeq, idx, it, active, Session.recordsOpen, Session.settingsOpen)) {
@@ -340,7 +343,10 @@ internal fun FollowPane(ctx: Context, B: List<Block>, modifier: Modifier = Modif
                 }
             } else if (Follow.suggestBusy) {
                 Box(modifier = Modifier.padding(start = 2.dp, bottom = 9.dp)) {
-                    FollowSuggestHintShimmer()
+                    ShimmerWaveText(
+                        text = "正在结合本卦推敲追问思路", moving = moving,
+                        fontSize = 11.5f, lineHeight = 17f, letterSpacing = 0.4f,
+                    )
                 }
             }
         }
@@ -351,7 +357,7 @@ internal fun FollowPane(ctx: Context, B: List<Block>, modifier: Modifier = Modif
                     .fillMaxWidth()
                     .padding(end = 6.dp, bottom = 6.dp)
                     .height(0.6.dp)
-                    .background(KY_LINE.copy(alpha = 0.55f))
+                    .background(KY_LINE.copy(alpha = KY_LINE.alpha * 0.55f))
             )
         }
 
@@ -371,7 +377,7 @@ internal fun FollowPane(ctx: Context, B: List<Block>, modifier: Modifier = Modif
                         text = "在本卦的基础上接着问…",
                         fontSize = 13.5f,
                         lineHeight = 20f,
-                        color = KY_DIM2,
+                        color = KY_INK.copy(alpha = 0.78f),
                         maxLines = 1,
                     )
                 }
@@ -391,6 +397,7 @@ internal fun FollowPane(ctx: Context, B: List<Block>, modifier: Modifier = Modif
             AskSendButton(
                 enabled = Follow.q.isNotBlank(),
                 busy = Follow.busy,
+                moving = moving,
                 onSend = { askFollow(ctx, B, scope) },
             )
         }
@@ -446,11 +453,11 @@ private fun FollowSuggestChip(text: String, onTap: () -> Unit) {
 }
 
 @Composable
-private fun AskSendButton(enabled: Boolean, busy: Boolean, onSend: () -> Unit) {
+private fun AskSendButton(enabled: Boolean, busy: Boolean, moving: Boolean, onSend: () -> Unit) {
     val active = enabled || busy
     val pulse = remember { Animatable(0.55f) }
-    LaunchedEffect(busy) {
-        if (!busy) {
+    LaunchedEffect(busy, moving) {
+        if (!busy || !moving) {
             pulse.snapTo(1f)
             return@LaunchedEffect
         }
@@ -507,63 +514,26 @@ private fun AskSendButton(enabled: Boolean, busy: Boolean, onSend: () -> Unit) {
 }
 
 @Composable
-private fun FollowWaitShimmer() {
+internal fun FollowWaitShimmer(moving: Boolean, fontSize: Float = 13f) {
     var idx by remember { mutableStateOf(kotlin.random.Random.nextInt(FOLLOW_WAIT_PHRASES.size)) }
     val alpha = remember { Animatable(1f) }
-    val shimmer = remember { Animatable(0f) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            shimmer.snapTo(0f)
-            shimmer.animateTo(1f, tween(1850, easing = FastOutSlowInEasing))
-            kotlinx.coroutines.delay(220)
+    LaunchedEffect(moving) {
+        if (!moving) {
+            alpha.snapTo(1f)
+            return@LaunchedEffect
         }
-    }
-    LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(2600)
-            alpha.animateTo(0f, tween(180, easing = KY_EASE_IN))
+            alpha.animateTo(0f, tween(160, easing = KY_EASE_IN))
             idx = (idx + 1) % FOLLOW_WAIT_PHRASES.size
-            alpha.animateTo(1f, tween(260, easing = KY_EASE_OUT))
+            alpha.animateTo(1f, tween(220, easing = KY_EASE_OUT))
         }
     }
-
-    val base = KY_DIM.copy(alpha = if (Skin.dark) 0.46f else 0.48f)
-    val peak = if (Skin.dark) Color(0xFFFFFFFF) else Color(0xFFD8D2C6)
-    Box(modifier = Modifier.graphicsLayer { this.alpha = alpha.value }) {
+    val opacity = alpha.value
+    Box(modifier = Modifier.graphicsLayer { this.alpha = opacity }) {
         ShimmerWaveText(
-            text = FOLLOW_WAIT_PHRASES[idx],
-            phase = shimmer.value,
-            baseColor = base,
-            peakColor = peak,
-            fontSize = 13f,
-            lineHeight = 20f,
-            weight = 400,
-            letterSpacing = 0.5f,
+            text = FOLLOW_WAIT_PHRASES[idx], moving = moving,
+            fontSize = fontSize, lineHeight = 20f, letterSpacing = 0.5f,
         )
     }
-}
-
-@Composable
-private fun FollowSuggestHintShimmer() {
-    val shimmer = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            shimmer.snapTo(0f)
-            shimmer.animateTo(1f, tween(1850, easing = FastOutSlowInEasing))
-            kotlinx.coroutines.delay(260)
-        }
-    }
-    val base = KY_DIM2.copy(alpha = if (Skin.dark) 0.46f else 0.50f)
-    val peak = if (Skin.dark) Color(0xFFFFFFFF) else Color(0xFFD8D2C6)
-    ShimmerWaveText(
-        text = "正在结合本卦推敲追问思路",
-        phase = shimmer.value,
-        baseColor = base,
-        peakColor = peak,
-        fontSize = 11.5f,
-        lineHeight = 17f,
-        weight = 400,
-        letterSpacing = 0.4f,
-    )
 }

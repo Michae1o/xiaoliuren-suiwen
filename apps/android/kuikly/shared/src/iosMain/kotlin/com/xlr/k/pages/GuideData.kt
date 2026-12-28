@@ -16,7 +16,7 @@ internal class GStep(
 internal val GUIDE_STEPS = listOf(
     GStep(
         t = "先配一个模型",
-        body = "解卦**本身不联网**——起卦、排盘、本机速断都在你电脑上算完。" +
+        body = "起卦、排盘和本机速断都在手机上完成，**无需联网**。" +
             "配上模型，点「让模型解卦」，它才会按这套体系把这一卦解出来。",
     ),
     GStep(

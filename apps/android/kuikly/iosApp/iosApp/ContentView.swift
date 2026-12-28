@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import shared
 
 /// 收输入法（全 App 共用一个口子）
 func xlrEndEditing() {
@@ -37,6 +38,9 @@ struct ContentView: View {
     @StateObject private var shift = PageShiftModel()
     /* 原生卡只在「壹页 + 没有整屏遮罩」时露出来（Kotlin 那边 xlrAskVis 推过来） */
     @State private var askShown = false
+    @State private var topInset: CGFloat = 46
+    @State private var bottomInset: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /* 详情展开时临时借用旧键盘的位移，让卡片长高和回落同时起步。
        只在这次切换有效：下一条键盘开/关通知必须消费它，不能抵消详情内重新唤起的键盘。 */
     @State private var kbSnap: CGFloat = 0
@@ -109,6 +113,12 @@ struct ContentView: View {
         )
     }
 
+    private func syncInsets(_ insets: EdgeInsets) {
+        topInset = max(46, insets.top)
+        bottomInset = insets.bottom
+        SystemBarSpace.shared.update(top: Float(topInset), bottom: Float(bottomInset))
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             mainSurface
@@ -117,9 +127,9 @@ struct ContentView: View {
 
             if recallReport == nil, let item = recallReminder, !recallReminderBlocked, recallScenePhase == .active {
                 GeometryReader { geo in
-                    // 96pt clears the 86pt native toolbar. Only use this real vacant space;
-                    // the measured ask stack includes greeting, growing draft and any error.
-                    if recallAskHeight > 0 && geo.size.height - 71 - recallAskHeight >= 150 {
+                    // 顶栏随刘海和灵动岛避让，提醒还需 54pt 空间。问卦卡已包含问候语与错误提示。
+                    let reminderTop = topInset + 50
+                    if recallAskHeight > 0 && geo.size.height - 71 - recallAskHeight >= reminderTop + 54 {
                         NativeRecallReminder(item: item,
                             ink: ask.ink, dim: ask.dim, accent: ask.accent,
                             surface: ask.surface, dark: isDarkTheme,
@@ -129,13 +139,18 @@ struct ContentView: View {
                             .id(item.id)
                             .frame(maxWidth: .infinity)
                             .padding(.horizontal, 16)
-                            .padding(.top, 96)
+                            .padding(.top, reminderTop)
                     }
                 }
                 .ignoresSafeArea()
                 .zIndex(1)
             }
         }
+        .background(GeometryReader { geometry in
+            Color.clear
+                .onAppear { syncInsets(geometry.safeAreaInsets) }
+                .onChange(of: geometry.safeAreaInsets) { syncInsets($0) }
+        }.ignoresSafeArea(.keyboard))
         .overlay(alignment: .topLeading) {
             if let report = recallReport {
                 // Take the already-laid-out root's viewport as the proposal. The report must
@@ -191,6 +206,12 @@ struct ContentView: View {
             NativeRecallBridge.send("visibility", active: blocked)
         }
         .modifier(RecallSystemControls(enabled: $recallSystemNotifications))
+        .onOpenURL { url in
+            guard let id = ReadingLink.recordID(url) else { return }
+            if let report = recallReport { requestRecallClose(report.id) }
+            skinMenu.open = false
+            drawer.openReading(id)
+        }
     }
 
     private var mainSurface: some View {
@@ -204,26 +225,30 @@ struct ContentView: View {
             )
             /* ★ 顶栏是原生层，挂在页面之外：页面被键盘顶上去时它不动（钉住）。
                Kotlin 侧 TopBar 在 iOS 上只让出同样的高度（46 + 40）。 */
-            NativeTopBar()
+            NativeTopBar(statusBarH: topInset)
+                .accessibilityHidden(drawer.mounted || skinMenu.open)
             /* 原生起卦卡：贴底、跟随键盘（kbShift 与 Kuikly 页面用的是同一个位移）。
                ⚠ 「不显示」不能从视图树里摘掉：开屏那颗球要靠它量出落点（xlrAskRect），
                摘了就没落点、整段开屏动画错乱。所以常驻 + 透明。 */
             if ask.ready {
                 AskCardHost(ask: ask, shift: shift, active: askShown)
                     .padding(.horizontal, 22)
+                    // 先留出顶栏与键盘的空间，再让卡片决定是否还放得下问候语。
+                    .padding(.top, topInset + 52 + askLift)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, 71)
                     .offset(y: -askLift)
                     .opacity(askShown ? 1 : 0)
                     /* 抽屉盖上来时才让位：淡出而不是瞬消。
                        曲线用 spring（跟手系），⛔ 不用线性 tween。 */
-                    .animation(.interactiveSpring(response: 0.30, dampingFraction: 0.90), value: askShown)
-                    .allowsHitTesting(askShown)
+                    .animation(reduceMotion ? .easeOut(duration: 0.14) : .interactiveSpring(response: 0.30, dampingFraction: 0.90), value: askShown)
+                    .allowsHitTesting(askShown && !skinMenu.open && !drawer.mounted)
+                    .accessibilityHidden(!askShown || skinMenu.open || drawer.mounted)
             }
             /* 原生记录抽屉（iOS）：整块 SwiftUI，数据由 Kotlin 推 JSON */
-            NativeDrawer(m: ask, s: drawer)
+            NativeDrawer(m: ask, s: drawer, topInset: topInset, bottomInset: bottomInset)
             /* 原生皮肤菜单（iOS 26 液态玻璃浮层，贴顶栏右下方展开） */
-            NativeSkinMenuOverlay(m: ask, menu: skinMenu)
+            NativeSkinMenuOverlay(m: ask, menu: skinMenu, topInset: topInset)
             /* 原生全局提示胶囊（非阻塞、iOS 26 液态玻璃） */
             NativeToastOverlay(m: ask, toast: toast)
         }
@@ -325,12 +350,12 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("xlrDrawerProg"))) { note in
                 let v = (note.userInfo?["v"] as? NSNumber)?.doubleValue ?? 0
                 if v <= 0.0001 {
-                    withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.86)) { drawer.progress.prog = 0 }
+                    withAnimation(reduceMotion ? nil : .interactiveSpring(response: 0.34, dampingFraction: 0.86)) { drawer.progress.prog = 0 }
                     if drawer.open { drawer.open = false }
                     drawer.scheduleUnmountIfClosed()
                 } else if v >= 0.9999 {
                     drawer.ensureMounted()
-                    withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.86)) { drawer.progress.prog = 1 }
+                    withAnimation(reduceMotion ? nil : .interactiveSpring(response: 0.34, dampingFraction: 0.86)) { drawer.progress.prog = 1 }
                 } else {
                     drawer.ensureMounted()
                     drawer.progress.prog = CGFloat(v)      /* 逐帧跟手：不加动画，且不触动 ContentView 重建 */
@@ -347,7 +372,7 @@ struct ContentView: View {
             }
             /* 详情开合的那一刻记下键盘位移：卡片底边与长高用同一条弹簧曲线，键盘收起不再另起一段 */
             .onChange(of: ask.moreOpen) { on in
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { kbSnap = on ? kbShift : 0 }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)) { kbSnap = on ? kbShift : 0 }
             }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("xlrSkinMenu"))) { note in
                 skinMenu.apply(note.userInfo)
@@ -392,8 +417,11 @@ private struct AskCardHost: View {
     var active: Bool = true
 
     var body: some View {
-        NativeAskCard(m: ask, active: active)
-            .modifier(PageShiftOffset(shift: shift))
+        GeometryReader { area in
+            NativeAskCard(m: ask, active: active, available: area.size)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .modifier(PageShiftOffset(shift: shift))
+        }
     }
 }
 

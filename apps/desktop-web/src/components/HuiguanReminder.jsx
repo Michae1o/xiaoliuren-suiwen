@@ -42,7 +42,7 @@ export default function HuiguanReminder({ onOpen }) {
       const now = new Date();
       if (active.current?.period.expires <= now) show(null);
       if (!available || offeredThisVisit || active.current) return;
-      const period = pickHuiguanReminder(RecordsStore.loadCases(), now, getHuiguanReminded());
+      const period = pickHuiguanReminder(RecordsStore.loadCases, now, getHuiguanReminded());
       if (period) show(period);
     };
     const queue = () => {

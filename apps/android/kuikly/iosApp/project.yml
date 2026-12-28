@@ -17,6 +17,7 @@ settings:
   base:
     ENABLE_BITCODE: NO
     SWIFT_VERSION: "5.0"
+    SUIWEN_PRODUCT_BUNDLE_IDENTIFIER: cn.guatai.xiaoliuren.ios
     IPHONEOS_DEPLOYMENT_TARGET: "15.0"
 
 targets:
@@ -25,6 +26,7 @@ targets:
     platform: iOS
 
     sources:
+      - path: ReadingShared
       - path: iosApp
         excludes:
           - "Info.plist"
@@ -47,10 +49,14 @@ targets:
       # 实时雾（XLRRealtimeFog.m + FogShader.metal）要用 Metal
       - sdk: Metal.framework
       - sdk: MetalKit.framework
+      - sdk: ActivityKit.framework
+        weak: true
+      - target: ReadingWidget
+        embed: true
 
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: cn.guatai.xiaoliuren.ios
+        PRODUCT_BUNDLE_IDENTIFIER: $(SUIWEN_PRODUCT_BUNDLE_IDENTIFIER)
         INFOPLIST_FILE: iosApp/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: iosApp/Bridging-Header.h
         TARGETED_DEVICE_FAMILY: "1"
@@ -66,3 +72,36 @@ targets:
     scheme:
       testTargets: []
       gatherCoverageData: false
+
+  ReadingWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: ReadingShared
+      - path: ReadingWidget
+        excludes:
+          - "Info.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SUIWEN_PRODUCT_BUNDLE_IDENTIFIER).ReadingWidget
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: $(DERIVED_FILE_DIR)/ReadingWidget-Info.plist
+    # 版本号仍由主应用 Info.plist 唯一提供，覆盖安装时不需要额外维护一份。
+    preBuildScripts:
+      - name: 同步实时活动版本
+        inputFiles:
+          - $(SRCROOT)/iosApp/Info.plist
+          - $(SRCROOT)/ReadingWidget/Info.plist
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/ReadingWidget-Info.plist
+        script: |
+          set -eu
+          cp "$SCRIPT_INPUT_FILE_1" "$SCRIPT_OUTPUT_FILE_0"
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            version=$(plutil -extract "$key" raw -o - "$SCRIPT_INPUT_FILE_0")
+            plutil -replace "$key" -string "$version" "$SCRIPT_OUTPUT_FILE_0"
+          done

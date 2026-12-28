@@ -6,9 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.tencent.kuikly.compose.animation.core.FastOutSlowInEasing
-import com.tencent.kuikly.compose.animation.core.animateFloatAsState
-import com.tencent.kuikly.compose.animation.core.spring
+import com.tencent.kuikly.compose.animation.core.Animatable
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.foundation.Canvas
 import com.tencent.kuikly.compose.foundation.background
@@ -34,40 +32,25 @@ import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.graphics.StrokeCap
 import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
 import com.tencent.kuikly.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import com.tencent.kuikly.compose.ui.graphics.TransformOrigin
 
 /* 皮肤菜单浮层：2×4 东方意象微缩色卡画廊（每张卡直接呈现对应皮肤的真实底色与雾光层次） */
 @Composable
 internal fun SkinMenuOverlay() {
     val open = Session.skinMenuOpen
-    var mounted by remember { mutableStateOf(open) }
-    var shown by remember { mutableStateOf(false) }
-
-    LaunchedEffect(open) {
-        if (open) {
-            mounted = true
-            delay(16)
-            shown = true
-        } else if (mounted) {
-            shown = false
-            delay(190)
-            mounted = false
-        }
+    val reduced = UiMotion.reduced
+    val progress = remember { Animatable(0f) }
+    var mounted by remember { mutableStateOf(false) }
+    LaunchedEffect(open, reduced) {
+        if (open) mounted = true
+        if (!mounted) return@LaunchedEffect
+        val target = if (open) 1f else 0f
+        if (reduced) progress.snapTo(target)
+        else progress.animateTo(target, tween(if (open) 220 else 155, easing = if (open) KY_EASE_OUT else KY_EASE_IO))
+        if (!open) mounted = false
     }
     if (!mounted) return
-
-    val a by animateFloatAsState(if (shown) 1f else 0f, tween(170, easing = FastOutSlowInEasing))
-    val dy by animateFloatAsState(
-        targetValue = if (shown) 0f else -8f,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
-    )
-    val sc by animateFloatAsState(
-        targetValue = if (shown) 1f else 0.93f,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
-    )
-    val aNow = a
-    val dyNow = dy
-    val scNow = sc
+    val visible = progress.value
 
     Box(modifier = Modifier.fillMaxSize()) {
         /* 仅吃外部点击以收起浮层，不压暗背景，便于直接对比换肤后的真实观感。 */
@@ -80,13 +63,14 @@ internal fun SkinMenuOverlay() {
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 94.dp, end = 16.dp)
+                .padding(top = (SystemBarSpace.top + 48f).dp, end = 16.dp)
                 .width(276.dp)
                 .graphicsLayer {
-                    alpha = aNow
-                    translationY = dyNow * density
-                    scaleX = scNow
-                    scaleY = scNow
+                    transformOrigin = TransformOrigin(0.84f, 0f)
+                    alpha = visible
+                    translationY = -6f * (1f - visible) * density
+                    scaleX = 0.95f + 0.05f * visible
+                    scaleY = scaleX
                 }
                 .glassMaterial(menuShape, popup = true)
                 .tapSwallow { }
@@ -114,8 +98,10 @@ internal fun SkinMenuOverlay() {
                             selected = d.key == Skin.cur,
                             modifier = Modifier.weight(1f),
                             onPick = {
-                                Skin.apply(d.key)
-                                Session.skinMenuOpen = false
+                                if (Session.skinMenuOpen) {
+                                    Skin.apply(d.key)
+                                    Session.skinMenuOpen = false
+                                }
                             },
                         )
                     }
@@ -157,11 +143,11 @@ private fun SkinGalleryCard(
         "mg" -> Color(0xFFF2D492)
         else -> d.accent
     }
-    val subColor = if (d.dark) d.dim.copy(alpha = 0.82f) else d.dim.copy(alpha = 0.78f)
+    val subColor = d.ink.copy(alpha = if (d.dark) 0.8f else 0.68f)
     val borderColor = when {
         selected -> d.accent.copy(alpha = if (d.dark) 0.92f else 0.78f)
         d.dark -> Color.White.copy(alpha = 0.16f)
-        else -> d.line.copy(alpha = 0.72f)
+        else -> d.ink.copy(alpha = 0.12f)
     }
     val borderWidth = if (selected) 1.5.dp else 0.75.dp
 
@@ -191,7 +177,7 @@ private fun SkinGalleryCard(
             Spacer(modifier = Modifier.height(2.dp))
             Text_(
                 text = d.tag,
-                fontSize = 10f,
+                fontSize = 11f,
                 lineHeight = 14f,
                 color = subColor,
                 maxLines = 1,

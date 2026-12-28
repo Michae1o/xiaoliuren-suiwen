@@ -1,7 +1,6 @@
 package com.xlr.k.pages
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,16 +8,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.tencent.kuikly.compose.ComposeContainer
-import com.tencent.kuikly.compose.animation.AnimatedContent
-import com.tencent.kuikly.compose.animation.core.Animatable
 import com.tencent.kuikly.compose.animation.core.tween
-import com.tencent.kuikly.compose.animation.fadeIn
-import com.tencent.kuikly.compose.animation.fadeOut
-import com.tencent.kuikly.compose.animation.scaleIn
-import com.tencent.kuikly.compose.animation.scaleOut
-import com.tencent.kuikly.compose.animation.togetherWith
 import com.tencent.kuikly.compose.foundation.background
-import com.tencent.kuikly.compose.ui.draw.drawBehind
 import com.tencent.kuikly.compose.foundation.gestures.detectHorizontalDragGestures
 import com.tencent.kuikly.compose.foundation.gestures.detectTapGestures
 import com.tencent.kuikly.compose.foundation.layout.Box
@@ -26,7 +17,6 @@ import com.tencent.kuikly.compose.foundation.layout.Column
 import com.tencent.kuikly.compose.foundation.layout.Row
 import com.tencent.kuikly.compose.foundation.layout.Spacer
 import com.tencent.kuikly.compose.foundation.layout.fillMaxSize
-import com.tencent.kuikly.compose.foundation.layout.fillMaxHeight
 import com.tencent.kuikly.compose.ui.draw.clipToBounds
 import com.tencent.kuikly.compose.ui.layout.onSizeChanged
 import com.tencent.kuikly.compose.ui.platform.LocalDensity
@@ -39,10 +29,8 @@ import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
 import com.tencent.kuikly.compose.setContent
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
-import com.tencent.kuikly.compose.ui.layout.onGloballyPositioned
 import com.tencent.kuikly.compose.animation.core.animateFloatAsState
 import com.tencent.kuikly.compose.ui.graphics.Color
-import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
 import com.tencent.kuikly.compose.ui.input.pointer.pointerInput
 import com.tencent.kuikly.compose.ui.unit.dp
 import com.tencent.kuikly.core.annotations.Page
@@ -55,9 +43,6 @@ import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
-import kotlinx.coroutines.launch
 
 /* 三个步骤：壹（问卦）/ 贰（起卦）/ 叁（断卦）。
    旧实现把步骤挂在 html[data-step] 上、由一堆选择器分别管显隐；这里收成一个枚举 + 一次 when。 */
@@ -79,11 +64,8 @@ internal enum class XlrStep(val ch: String, val label: String) {
     }
 }
 
-/* 跟手参数（照 phoneAnim.js）：FOLLOW=.86、SWIPE_MIN=110、EDGE_MAX=54、
-   缩放 1-.06p、透明度 1-min(.42,|out|/320)、回弹 max(.2,.4-.18p) 秒 */
-private const val FOLLOW = 0.86f
+/* 步进条卦名字形与刻度触觉的完整行程。 */
 private const val SWIPE_MIN = 110f
-private const val EDGE_MAX = 54f
 
 /* 旧 drawBagua 的池子（phoneAnim BAGUA_ALL）：滑动手势期步进条按进度换这四个字 */
 private val BAGUA_ALL = listOf("乾", "兑", "离", "震", "巽", "坎", "艮", "坤")
@@ -108,11 +90,9 @@ private fun RootScreen() {
     LaunchedEffect(Skin.cur) { Platform.onDark?.invoke(Skin.dark) }
     /* 一屏宽（px）。三页并排，轨道按 -index*w + 跟手位移 平铺 */
     var wPx by remember { mutableStateOf(0f) }
-    /* 轨道当前平移量（px，负值＝往左走）。跟手时同步改它，落位时用 settle 动画到目标 */
-    var posX by remember { mutableStateOf(0f) }
-    val settle = remember { Animatable(0f) }
+    val track = remember { PageTrack() }
     val scope = rememberCoroutineScope()
-    var settling by remember { mutableStateOf(false) }
+    track.settleTo(step.ordinal, wPx, KY_EASE_OUT)
     val dens = LocalDensity.current
     /* 旧 SWIPE_MIN=110（CSS px）⇒ 换算成这个屏的物理像素，给「途中闪八卦」的进度用 */
     val swipeMinPx = with(dens) { SWIPE_MIN.dp.toPx() }
@@ -185,7 +165,7 @@ private fun RootScreen() {
         val e = askErr()
         Session.err = e
         Session.errOn = e.isNotEmpty()
-        if (e.isEmpty() && !CastFx.playing) {
+        if (step == XlrStep.YI && e.isEmpty() && !CastFx.playing) {
             /* 按下起卦：重档震动（「点击起卦按钮」也要震） */
             Platform.haptic?.invoke(2)
             /* 新起一卦：接着问区归零（旧 resetAskBox）、这一卦要记新的一条（旧 addCase 每次 show 都记） */
@@ -199,9 +179,10 @@ private fun RootScreen() {
             Session.askModelLabel = ""
             Session.askErr = ""
             Session.askBusy = false
+            Session.askPending = false
+            Session.modelDone = false
             Session.castSeq += 1
-            CastFx.toX = if (wPx > 0f) wPx / 2f else 540f
-            CastFx.toY = 720f
+            CastFx.clockMs = 0f
             CastFx.playing = true
         }
     }
@@ -213,8 +194,6 @@ private fun RootScreen() {
         Platform.onBack = { handleBack() }
         Skin.load()   /* 皮肤九套：把上次选的皮肤读回来（没有就黑白） */
         val d = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-        Session.ziH1 = ziNow("time")
-        Session.ziH2 = ziNow("clock")
         Session.dtYear = d.year
         Session.dtMonth = d.monthNumber
         Session.dtDay = d.dayOfMonth
@@ -228,55 +207,35 @@ private fun RootScreen() {
         maybeGuide()
     }
 
-    /* 每 2 秒跟钟（旧 AskPanel 的 setInterval）；只挂在「时间取数」上，换方式即停 */
-    LaunchedEffect(Session.mode) {
-        if (Session.mode != "clock") return@LaunchedEffect
+    // 显示精度是分钟。切回前台立即校时，后台不唤醒，每次都按下一次整分对齐。
+    LaunchedEffect(UiMotion.active) {
+        if (!UiMotion.active) return@LaunchedEffect
         while (true) {
-            kotlinx.coroutines.delay(2000)
             refreshClockNums()
+            val now = Clock.System.now().toEpochMilliseconds()
+            kotlinx.coroutines.delay(60_000L - now % 60_000L)
         }
     }
 
-    /* 按下问卦：先播四拍（念起→气动→成象→落卦），2400ms 才真正起卦，3150ms 收层 */
+    // 四拍时长与屏幕刷新率解耦。即使跨过落卦帧，或中途切换减弱动效，也只提交一次。
     LaunchedEffect(CastFx.playing) {
         if (!CastFx.playing) return@LaunchedEffect
-        CastFx.clockMs = 0f
-        var ms = 0f
         var fired = false
-        while (ms < 3150f) {
+        playUiTimeline(3150f) { ms ->
             CastFx.clockMs = ms
             if (!fired && ms >= 2400f) {
                 fired = true
                 doCast()
             }
-            kotlinx.coroutines.delay(16)
-            ms += 16f
         }
-        CastFx.clockMs = 3150f
         CastFx.playing = false
     }
 
-    /* 页码变了（手势松手或按钮触发）⇒ 把轨道滑到这一页 */
-    LaunchedEffect(step, wPx) {
-        if (wPx <= 0f) return@LaunchedEffect
-        val target = -step.ordinal * wPx
-        if (abs(target - posX) < 1f) return@LaunchedEffect
-        settle.snapTo(posX)
-        settling = true
-        settle.animateTo(target, tween(300, easing = KY_EASE_OUT))
-        posX = target
-        settling = false
-    }
-
-    /* iOS：原生卡挂在页面之外，翻页时它不会跟着走 ⇒ 把三页轨道的位移逐帧推过去，
-       Swift 用同一个位移把卡片一起挪（不推的话切页时卡会钉在原地）。
-       ⚠⚠ 必须推**眼睛看到的那一帧**：松手之后那 300ms 是 settle（Animatable）在动，
-           posX 要到动画结束才赋值 ⇒ 上一版只盯 posX，结果是「拖到哪儿卡就停在哪儿」，
-           贰→壹半边卡贴着左边不动，等落位完才归位）。 */
+    // 原生输入卡、顶栏与横轨订阅同一可见位置。松手与下一次触摸之间没有两套坐标。
     LaunchedEffect(Unit) {
         if (!iosOnly()) return@LaunchedEffect
         var lastShift = Float.NaN   /* NaN ⇒ 第一个值一定推（比较恒 false） */
-        androidx.compose.runtime.snapshotFlow { if (settling) settle.value else posX }
+        androidx.compose.runtime.snapshotFlow { track.x }
             .collect { v ->
                 /* 位移不到 0.5px 不推：Swift 侧本来就丢掉（`abs(px-last) >= 0.5` 才写 state），
                    白白跨一次 Kotlin→Swift 通知 + 字典分配。 */
@@ -286,10 +245,9 @@ private fun RootScreen() {
             }
     }
 
-    var dragAcc by remember { mutableStateOf(0f) }
     /* 宿主窗口底色跟着皮肤/昼夜变：详情展开时底部内边距让出来的那块是页面色，不是白（） */
     val pageBg = KY_BG
-    SideEffect { Platform.setPageBg?.invoke(pageBg.red, pageBg.green, pageBg.blue) }
+    LaunchedEffect(pageBg) { Platform.setPageBg?.invoke(pageBg.red, pageBg.green, pageBg.blue) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -310,6 +268,9 @@ private fun RootScreen() {
                     /* ★ 选区还在时，一次横向拖动 = 收掉选区（第二下才翻页／拉抽屉）。
                        原来这里直接 return，页面像被钉死 —— 现象：「选择器出来一次就再也滑不动」。 */
                     if (CardSelection.active) {
+                        // 开始选字会取消上一段指针协程，仍要让未完成的横滑回到当前页。
+                        track.endDrag()
+                        Session.stepGlyphOverride = null
                         detectHorizontalDragGestures(onDragStart = { CardSelection.cancel() }) { _, _ -> }
                         return@pointerInput
                     }
@@ -337,20 +298,18 @@ private fun RootScreen() {
                 var velPxS = 0f
                 detectHorizontalDragGestures(
                     onDragStart = {
-                        blocked = CardSelection.active || Session.recordsOpen || Session.settingsOpen ||
+                        blocked = CardSelection.active || CastFx.playing || Session.recordsOpen || Session.settingsOpen ||
                             Session.guideOn || Session.skinMenuOpen || Session.splashOn
                         drawerMode = false
                         drawerAcc = 0f
                         dirDecided = false
                         pendingDx = 0f
                         if (blocked || CardSelection.active) return@detectHorizontalDragGestures
-                        dragAcc = 0f
                         lastTick = -1
                         firstMove = true
                         lastMs = 0L
                         velPxS = 0f
-                        posX = if (settling) settle.value else posX
-                        settling = false
+                        track.beginDrag()
                         /* 手势期：收起步进条标题、抽 4 个卦名备着（旧 stepCollapseAll + drawBagua） */
                         Session.stepLabelClosed = true
                         Session.stepGlyphOverride = null
@@ -358,6 +317,7 @@ private fun RootScreen() {
                     },
                     onDragCancel = {
                         if (blocked || CardSelection.active) return@detectHorizontalDragGestures
+                        track.endDrag()
                         if (drawerMode) {
                             drawerMode = false
                             Session.recDragging = false
@@ -372,16 +332,10 @@ private fun RootScreen() {
                             return@detectHorizontalDragGestures
                         }
                         Session.stepGlyphOverride = null
-                        settling = true
-                        scope.launch {
-                            settle.snapTo(posX)
-                            settle.animateTo(-step.ordinal * wPx, tween(260, easing = KY_EASE_OUT))
-                            posX = -step.ordinal * wPx
-                            settling = false
-                        }
                     },
                     onDragEnd = {
                         if (blocked || CardSelection.active) return@detectHorizontalDragGestures
+                        track.endDrag()
                         if (drawerMode) {
                             drawerMode = false
                             Session.recDragging = false
@@ -403,9 +357,10 @@ private fun RootScreen() {
                         Session.stepGlyphOverride = null
                         if (wPx > 0f) {
                             val base = -step.ordinal * wPx
-                            val d = posX - base          /* 相对当前页的位移 */
+                            val d = track.x - base          /* 相对当前页的位移 */
                             val cur = step
                             /* ★ 甩动优先：够快就按方向翻，不看位移 ——
+                               「速度快、幅度小」的一划以前永远滑不过去，
                                系统的翻页都是速度与位移二选一，不是只看位移。 */
                             val flick = abs(velPxS) > wPx * 1.15f
                             val want = when {
@@ -417,14 +372,6 @@ private fun RootScreen() {
                             }
                             val allowed = want == XlrStep.YI || Session.swipeUnlocked
                             step = if (allowed) want else cur
-                        }
-                        settling = true
-                        scope.launch {
-                            settle.snapTo(posX)
-                            val target = -step.ordinal * wPx
-                            settle.animateTo(target, tween(300, easing = KY_EASE_OUT))
-                            posX = target
-                            settling = false
                         }
                     },
                     onHorizontalDrag = { change, amount ->
@@ -468,7 +415,6 @@ private fun RootScreen() {
                                 Session.recordsOpen = true
                                 /* 钝感震动：抽屉一被拖起来就闷一下 */
                                 com.xlr.k.pages.Platform.haptic?.invoke(1)
-                                return@detectHorizontalDragGestures
                             }
                         }
                         if (drawerMode) {
@@ -485,7 +431,6 @@ private fun RootScreen() {
                             if (Platform.nativeDrawer) Platform.drawerProg?.invoke(Session.recProg)
                             return@detectHorizontalDragGestures
                         }
-                        dragAcc += amt
                         /* 攒速度（指数平滑，避免最后一帧抖动影响判定） */
                         val nowMs = change.uptimeMillis
                         if (lastMs > 0L) {
@@ -493,20 +438,11 @@ private fun RootScreen() {
                             velPxS = velPxS * 0.55f + (amt / dtMs * 1000f) * 0.45f
                         }
                         lastMs = nowMs
-                        val raw = posX + amt
-                        val minX = -(XlrStep.JIE.ordinal) * wPx
-                        val noNext = raw < minX - 0.5f || (raw < base && cur == XlrStep.JIE) ||
-                            (raw < base && cur == XlrStep.YI && !Session.swipeUnlocked)
-                        val noPrev = raw > 0.5f && cur == XlrStep.YI
-                        posX = if (noNext || noPrev) {
-                            /* 到头：越过边界的部分按阻尼折算 */
-                            val over = raw - base
-                            base + damp(over, EDGE_MAX * density)
-                        } else raw
+                        track.dragBy(amt, wPx, density, Session.swipeUnlocked)
                         /* ★ 顶栏步进条「途中闪八卦」（旧 phoneAnim swipeMove 里那段）：
                            有目标页时，按拖动进度 0/25/50/75% 依次换成起手抽到的 4 个卦名；
                            到头（阻尼那一路）不换。 */
-                        val d = raw - base
+                        val d = track.x - base
                         val hasTarget = if (d < 0f) (cur != XlrStep.JIE && Session.swipeUnlocked) else (cur != XlrStep.YI)
                         val grp = Session.baguaGrp
                         if (hasTarget && grp.isNotEmpty()) {
@@ -545,7 +481,6 @@ private fun RootScreen() {
                 .clipToBounds()
                 .onSizeChanged { if (it.width > 0) wPx = it.width.toFloat() }
         ) {
-            val cur = if (settling) settle.value else posX
             /* 记录抽屉右滑出来时，主页整块被推到右边（DS 就是这么做的：抽屉 72% 宽，
                主页左边缘正好贴着抽屉右边缘 1:1 跟手，两者之间不留缝、也没有「盖在上面」的假象）。 */
             /* 口径 2026-11-09：抽屉就**覆盖**在壹页上，不再把主页推出去
@@ -558,13 +493,13 @@ private fun RootScreen() {
                 animationSpec = tween(250, easing = KY_EASE_OUT),
             )
             val imePx = with(LocalDensity.current) { imeA.dp.toPx() }
-            Box(modifier = Modifier.fillMaxSize().graphicsLayer { translationX = cur + push; translationY = -imePx }) {
+            track.PageLayer(push, -imePx) {
                 YiContent(onCast = tryCast)
             }
-            Box(modifier = Modifier.fillMaxSize().graphicsLayer { translationX = cur + wPx + push; translationY = -imePx }) {
+            track.PageLayer(wPx + push, -imePx) {
                 GuaContent(onNext = { step = XlrStep.JIE }, active = step == XlrStep.GUA, onBack = { step = XlrStep.YI })
             }
-            Box(modifier = Modifier.fillMaxSize().graphicsLayer { translationX = cur + wPx * 2f + push; translationY = -imePx }) {
+            track.PageLayer(wPx * 2f + push, -imePx) {
                 JieContent(active = step == XlrStep.JIE, onNewCast = {
                     Session.clear()
                     Session.evidenceOpen = false
@@ -577,12 +512,12 @@ private fun RootScreen() {
 
         /* ★ iOS 的「原生卡该不该露」放在这里算，别放 TopBar 里：
            那边是 `remember { derivedStateOf { … trackX … } }`，而 trackX 是**参数（值）**，
-           「解完卦滑回壹页，有概率壹页元素全没、只剩背景」）。这里读的是 State，才跟得住。
+           lambda 只捕获第一帧那个数 ⇒ 这个判断从此冻在初始值。这里读的是 State，才跟得住。
            ⚠ 卡片该露的判据 = 壹页还占着屏幕（轨道位移没到 -w）+ 没有整屏遮罩。 */
         if (iosOnly()) {
             val recallHome by remember {
                 androidx.compose.runtime.derivedStateOf {
-                    step == XlrStep.YI && wPx > 0f && !settling && abs(posX) < 1f &&
+                    step == XlrStep.YI && wPx > 0f && !track.settling && abs(track.x) < 1f &&
                         !Session.splashOn && !Session.guideOn && Session.guideZoom == null &&
                         !Session.settingsOpen && !Session.settingsSwiping && !Session.skinMenuOpen &&
                         !Session.recordsOpen && !Session.recDragging && Session.recProg < .01f &&
@@ -594,7 +529,7 @@ private fun RootScreen() {
             IosRecallIdleGate(recallHome)
             val cardNearYi by remember {
                 androidx.compose.runtime.derivedStateOf {
-                    wPx <= 0f || (if (settling) settle.value else posX) > -(wPx - 2f)
+                    wPx <= 0f || track.x > -(wPx - 2f)
                 }
             }
             val drawerAway = Session.recProg > 0.35f
@@ -618,7 +553,7 @@ private fun RootScreen() {
             }
         }
 
-        TopBarLive(step = step, wPx = wPx) { if (settling) settle.value else posX }
+        TopBarLive(step = step, wPx = wPx) { track.x }
         SkinMenuOverlay()
         CastFxLayer()
         AskPicker()
@@ -629,8 +564,6 @@ private fun RootScreen() {
         AppToast()
     }
 }
-
-private fun backMs(p: Float): Int = (max(0.2f, 0.4f - 0.18f * p) * 1000f).toInt()
 
 /* ---------------- 系统返回键 ----------------
    ：「现在任意页面按手机原生返回会直接退回桌面，这可不对」。
@@ -700,12 +633,6 @@ internal fun handleBack(): Boolean {
     return true
 }
 
-/* 到头阻尼：最多让出 EDGE_MAX，越推越沉 */
-private fun damp(dx: Float, edgeMaxPx: Float): Float {
-    val s = if (dx < 0f) -1f else 1f
-    return s * edgeMaxPx * (1f - 1f / (1f + abs(dx) / (150f * edgeMaxPx / 54f)))
-}
-
 /* 收输入法（「不止点空白，点皮肤、点昼夜、点记录栏、左右滑动，都该收」）。
    统一走这里：键盘没挂就不做，避免多余 clearFocus。 */
 internal fun dismissIme() {
@@ -768,13 +695,13 @@ private fun TopBar(step: XlrStep, trackX: Float, wPx: Float) {
             )
         }
         Column(modifier = Modifier.fillMaxWidth()) {
-            Spacer(modifier = Modifier.height(46.dp))
+            Spacer(modifier = Modifier.height(SystemBarSpace.top.dp))
             Box(modifier = Modifier.fillMaxWidth().height(40.dp))
         }
         return
     }
     Column(modifier = Modifier.fillMaxWidth()) {
-        Spacer(modifier = Modifier.height(46.dp))
+        Spacer(modifier = Modifier.height(SystemBarSpace.top.dp))
         Box(modifier = Modifier.fillMaxWidth().height(40.dp)) {
             GlassSurface(
                 modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp).size(40.dp)

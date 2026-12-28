@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RecordsStore } from '../data/recordsStore.js';
 
 export function RecordGlyph({ kind }) {
@@ -12,7 +12,7 @@ export function RecordGlyph({ kind }) {
   </svg>;
 }
 
-export default function RecordsTrash({ dead, onBack, onClose, onDialogChange, renderDetail }) {
+export default function RecordsTrash({ dead, onBack, onClose, onDialogChange, renderDetail, emptyState }) {
   const [menu, setMenu] = useState('');
   const [choosing, setChoosing] = useState(false);
   const [selection, setSelection] = useState([]);
@@ -26,8 +26,10 @@ export default function RecordsTrash({ dead, onBack, onClose, onDialogChange, re
   const afterRender = useRef(null);
   const inspectLocation = useRef(0);
   const target = dead.find((r) => r.id === inspect);
-  const sorted = [...dead].sort((a, b) => Number(b.deleted) - Number(a.deleted));
-  const liveSelection = selection.filter((id) => dead.some((r) => r.id === id));
+  const sorted = useMemo(() => [...dead].sort((a, b) => Number(b.deleted) - Number(a.deleted)), [dead]);
+  const deadIds = useMemo(() => new Set(dead.map(r => r.id)), [dead]);
+  const liveSelection = useMemo(() => selection.filter(id => deadIds.has(id)), [selection, deadIds]);
+  const selectedIds = useMemo(() => new Set(liveSelection), [liveSelection]);
   const rowNode = (attribute, id) => [...(bodyRef.current?.querySelectorAll('[' + attribute + ']') || [])]
     .find((node) => node.getAttribute(attribute) === id);
   const focus = (node) => node?.focus({ preventScroll: true });
@@ -79,6 +81,10 @@ export default function RecordsTrash({ dead, onBack, onClose, onDialogChange, re
     else if (menu) {
       after(() => focus(rowNode('data-trash-more', menu)));
       setMenu('');
+    } else if (choosing) {
+      setSelection([]);
+      setChoosing(false);
+      after(() => focus(bodyRef.current?.querySelector('[data-trash-select]') || backRef.current));
     } else back();
   };
   const prompt = (request) => { setMenu(''); setConfirm(request); };
@@ -110,17 +116,18 @@ export default function RecordsTrash({ dead, onBack, onClose, onDialogChange, re
       <button type="button" ref={backRef} className="rt-back rt-control" data-trash-back onClick={back}>
         <RecordGlyph kind="back" />{target ? '回收站' : '返回记录'}
       </button>
-      <button type="button" className="x rt-close" id="sdbClose" aria-label="关闭" onClick={onClose}>×</button>
+      <h2 id="recordTrashTitle">{target ? '已删除的卦例' : '回收站'}</h2>
+      <button type="button" className="x rt-control rt-close" id="sdbClose" aria-label="关闭记录" onClick={onClose}>
+        <RecordGlyph kind="close" />
+      </button>
     </div>
     <div className="rt-content" ref={bodyRef} inert={Boolean(confirm)}>
       {target && <div className="rt-inspect" key={target.id}>
-        <h2 id="recordTrashTitle">已删除的卦例</h2>{renderDetail(target)}
+        {renderDetail(target)}
       </div>}
       <div className="rt-list-view" hidden={Boolean(target)}>
         <div className="rt-title">
-          <div><h2 id={target ? undefined : 'recordTrashTitle'}>回收站</h2>
-            <p>{dead.length ? dead.length + ' 则卦例可以还原。' : '删掉的卦例会先放在这里。'}</p>
-          </div>
+          {!!dead.length && <p>{dead.length} 则卦例可以还原。</p>}
           {dead.length > 0 && <button type="button" className="rt-text rt-control" data-trash-select
             aria-pressed={choosing} onClick={() => { setMenu(''); setChoosing(!choosing); setSelection([]); }}>
             {choosing ? '完成' : '多选'}
@@ -141,7 +148,7 @@ export default function RecordsTrash({ dead, onBack, onClose, onDialogChange, re
           const name = row.q || '未命名卦例';
           return <li className="rt-row" key={row.id}>
             {choosing ? <label className="rt-name">
-              <input type="checkbox" aria-label={'选择：' + name} checked={liveSelection.includes(row.id)}
+              <input type="checkbox" aria-label={'选择：' + name} checked={selectedIds.has(row.id)}
                 onChange={() => setSelection((old) => old.includes(row.id) ? old.filter((id) => id !== row.id) : [...old, row.id])} />
               <span>{name}</span>
             </label> : <>
@@ -163,7 +170,7 @@ export default function RecordsTrash({ dead, onBack, onClose, onDialogChange, re
               </div>
             </>}
           </li>;
-        })}</ul> : <div className="rt-empty">回收站是空的</div>}
+        })}</ul> : emptyState}
         {!!dead.length && !choosing && <div className="rt-bottom">
           <button type="button" className="rt-text rt-danger rt-control" data-trash-clear
             onClick={() => prompt({ ids: dead.map((r) => r.id), from: '[data-trash-clear]', all: true })}>清空回收站</button>

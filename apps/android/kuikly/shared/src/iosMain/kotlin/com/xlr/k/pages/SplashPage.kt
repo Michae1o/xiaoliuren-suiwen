@@ -7,17 +7,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import com.tencent.kuikly.compose.animation.core.Animatable
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.foundation.Canvas
 import com.tencent.kuikly.compose.foundation.Image
 import com.tencent.kuikly.compose.ui.geometry.Offset
-import com.tencent.kuikly.compose.ui.geometry.Size
-import com.tencent.kuikly.compose.ui.graphics.drawscope.Stroke
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.layout.Box
+import com.tencent.kuikly.compose.foundation.layout.BoxWithConstraints
 import com.tencent.kuikly.compose.foundation.layout.Column
 import com.tencent.kuikly.compose.foundation.layout.Row
 import com.tencent.kuikly.compose.foundation.layout.Spacer
@@ -103,6 +101,13 @@ private fun bezier(b: FloatArray, t: Float): Float {
 @Composable
 internal fun SplashOverlay() {
     if (!Session.splashOn) return
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        SplashContent(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+    }
+}
+
+@Composable
+private fun SplashContent(screenW: Float, screenH: Float) {
     val dens = LocalDensity.current
     val scope = rememberCoroutineScope()
     val den = dens.density
@@ -110,49 +115,15 @@ internal fun SplashOverlay() {
     var t by remember { mutableStateOf(-1f) }        /* <0 = 还没点 */
     var base by remember { mutableStateOf<Base?>(null) }
 
-    /* 时间轴走一步：写 t、判各段里程碑，返回还能不能继续 */
-    fun advance(el: Float): Boolean {
-        t = el
-        if (el >= 920f && !Session.cardReveal) Session.cardReveal = true
-        if (el >= 990f && !Session.chromeReveal) Session.chromeReveal = true
-        if (el >= 1346f && !Session.cardShellOn) Session.cardShellOn = true
-        return el <= T_END
-    }
-
-    /* 点击进入（抽成 lambda，是为了让「自动进入」走完全一样的路径）。
-       xlr-autotest = "1"：只给 CI 截图用 —— 模拟器里没有指针事件，跑不了真点击，
-       宿主预置这个键就自动触发一次「点击进入」。
-       ⚠ 默认不生效（键不存在），正式包与手动点击都不受影响。 */
-    val startEnter: () -> Unit = {
+    fun startEnter() {
+        if (t >= 0f) return
         t = 0f
         scope.launch {
-            /* 时间轴按真实时钟走，不按帧累加：掉帧时节奏才不会变慢。
-                 原来是 `delay(16)`，它不跟屏幕刷新对齐 ——
-                 高刷屏一帧 8.3ms、我们 16ms 才挪一次位置（位置每两帧才变一次，看着一顿一顿），
-                 而且每轮实际 17~18ms，越走越漂。
-                 withFrameNanos 在「这一帧要开始绘制」时给时间戳 ⇒ 位置逐帧刷新，
-                 60Hz 自动 16.7ms、120Hz 自动 8.3ms，节奏一点没变。
-               ⚠ 万一宿主没有帧时钟（withFrameNanos 抛异常），退回原来的 delay(16) 循环 ——
-                 绝不能让开屏卡在第一帧。 */
-            var usedFrames = true
-            try {
-                val t0 = withFrameNanos { it }
-                while (true) {
-                    val el = withFrameNanos { (it - t0) / 1_000_000.0 }.toFloat()
-                    if (!advance(el)) break
-                }
-            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                usedFrames = false
-            }
-            if (!usedFrames) {
-                val t0 = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()
-                while (true) {
-                    val el = (kotlinx.datetime.Clock.System.now().toEpochMilliseconds() - t0).toFloat()
-                    if (!advance(el)) break
-                    delay(16)
-                }
+            playUiTimeline(T_END) { elapsed ->
+                t = elapsed
+                if (elapsed >= 920f) Session.cardReveal = true
+                if (elapsed >= 990f) Session.chromeReveal = true
+                if (elapsed >= 1346f) Session.cardShellOn = true
             }
             Session.splashOn = false
         }
@@ -165,14 +136,23 @@ internal fun SplashOverlay() {
         }
     }
 
-    /* 入场（旧 slUp：0.7s / 延迟 .5s）＋ 呼吸（旧 slBreath：4.2s 一循环 ±3px，1.6s 后开始） */
-    val enterA = remember { Animatable(0f) }
-    val enterY = remember { Animatable(8f) }
+    val reduced = UiMotion.reduced
+    val enterA = remember { Animatable(if (reduced) 1f else 0f) }
+    val enterY = remember { Animatable(if (reduced) 0f else 8f * den) }
     val breath = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        delay(500)
-        launch { enterA.animateTo(1f, tween(700, easing = KY_EASE_OUT)) }
-        enterY.animateTo(0f, tween(700, easing = KY_EASE_OUT))
+    val waiting = t < 0f
+    LaunchedEffect(reduced, waiting, UiMotion.active) {
+        if (!waiting || reduced || !UiMotion.active) {
+            enterA.snapTo(1f)
+            enterY.snapTo(0f)
+            breath.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (enterA.value < 1f) {
+            delay(500)
+            launch { enterA.animateTo(1f, tween(700, easing = KY_EASE_OUT)) }
+            enterY.animateTo(0f, tween(700, easing = KY_EASE_OUT))
+        }
         delay(900)
         while (true) {
             breath.animateTo(-3f * den, tween(2100, easing = KY_EASE_OUT))
@@ -181,10 +161,15 @@ internal fun SplashOverlay() {
     }
 
     val tapped = t >= 0f
+    val enterOpacity = enterA.value
+    val enterShift = enterY.value + breath.value
     val pm = if (!tapped) 0f else (t / MS_MOTION).coerceIn(0f, 1f)
     val mm = if (!tapped) 0f else ((t - MS_MOTION) / MS_MORPH).coerceIn(0f, 1f)
 
-    val screenH = (if (Platform.screenH > 0) Platform.screenH else 2400).toFloat()
+    val availableHeight = screenH / den
+    // 中间轴线到提示下沿共 384dp。矮屏先收顶部留白，星图再按剩余高度等比缩放。
+    val headRoom = minOf(availableHeight * 0.18f, availableHeight * 0.72f - 400f).coerceAtLeast(40f)
+    val artStartPx = (headRoom + 400f) * den
     val rise = minOf(104f * den, screenH * 0.12f)
     val bounce = rise * 0.46f
     val card = Session.cardRect
@@ -279,13 +264,13 @@ internal fun SplashOverlay() {
         /* 开屏的「画」：二十八宿沿倾斜椭圆环绕北斗
            只在没点之前挂载 —— 点下去整层卸载（飞行动画期间每秒重绘几十笔会掉帧，与旧星图同一口径） */
         if (!tapped) {
-            SplashOrbit(alphaProvider = { textA })
+            SplashOrbit(screenW, screenH, artStartPx)
         }
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(modifier = Modifier.height((screenH * 0.18f / den).dp))
+            Spacer(modifier = Modifier.height(headRoom.dp))
             Box(
                 modifier = Modifier
                     .width(1.dp)
@@ -314,7 +299,7 @@ internal fun SplashOverlay() {
                 lineHeight = 20f,
                 letterSpacing = 0.75f,
                 serif = true,
-                color = KY_DIM2,
+                color = KY_DIM,
                 modifier = Modifier.padding(top = 11.dp).graphicsLayer { alpha = textA },
             )
             Box(
@@ -348,7 +333,7 @@ internal fun SplashOverlay() {
                         fontSize = 12f,
                         lineHeight = 24f,
                         serif = true,
-                        color = KY_DIM2,
+                        color = KY_DIM,
                         modifier = Modifier.graphicsLayer { alpha = textA },
                     )
                 }
@@ -363,8 +348,8 @@ internal fun SplashOverlay() {
                         modifier = Modifier
                             .size(58.dp)
                             .graphicsLayer {
-                                alpha = enterA.value
-                                translationY = enterY.value + breath.value + my
+                                alpha = enterOpacity
+                                translationY = enterShift + my
                                 translationX = mx
                                 scaleX = msx
                                 scaleY = msy
@@ -426,21 +411,21 @@ internal fun SplashOverlay() {
                     modifier = Modifier
                         .padding(top = 18.dp)
                         .graphicsLayer {
-                            alpha = enterA.value * textA
+                            alpha = enterOpacity * textA
                             translationY = enterY.value
                         },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(modifier = Modifier.width(40.dp).height(1.dp).background(Color(0.86f, 0.73f, 0.47f, 0.30f)))
+                    Box(modifier = Modifier.width(40.dp).height(1.dp).background(KY_ACCENT.copy(alpha = 0.24f)))
                     Text_(
                         text = "点击进入",
                         fontSize = 11.5f,
                         lineHeight = 18f,
                         letterSpacing = 3.2f,
-                        color = Color(0.60f, 0.57f, 0.50f),
+                        color = KY_DIM,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
-                    Box(modifier = Modifier.width(40.dp).height(1.dp).background(Color(0.86f, 0.73f, 0.47f, 0.30f)))
+                    Box(modifier = Modifier.width(40.dp).height(1.dp).background(KY_ACCENT.copy(alpha = 0.24f)))
                 }
             }
             Spacer(modifier = Modifier.weight(1f))

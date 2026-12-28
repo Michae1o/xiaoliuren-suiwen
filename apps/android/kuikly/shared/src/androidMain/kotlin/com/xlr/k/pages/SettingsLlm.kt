@@ -1,7 +1,5 @@
 package com.xlr.k.pages
 
-import android.animation.ValueAnimator
-import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +28,7 @@ import com.tencent.kuikly.compose.foundation.layout.size
 import com.tencent.kuikly.compose.foundation.layout.width
 import com.tencent.kuikly.compose.foundation.lazy.LazyColumn
 import com.tencent.kuikly.compose.foundation.lazy.LazyListScope
+import com.tencent.kuikly.compose.foundation.lazy.rememberLazyListState
 import com.tencent.kuikly.compose.foundation.shape.CircleShape
 import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
 import com.tencent.kuikly.compose.material3.Text
@@ -202,6 +201,7 @@ private fun LazyListScope.modelEditItem(open: Boolean, reducedMotion: Boolean, c
 }
 
 /* 设置 · 大模型（旧 SettingsScreen.jsx 的 #s-llm，五步向导）
+   ★ 口径：预设**不要列表**，要早期版本那种「一格一家」的贴片（legacy.css .provs/.prov：
      grid auto-fill minmax(148px,1fr) / gap 10px；名字 13.5px 600、注 11px dim2）；
      并且补上「拉取可用模型」。 */
 
@@ -293,6 +293,7 @@ internal fun LlmPage() {
             val ck = d.customK.ifEmpty { LlmStore.customKeyOf(c.base) }
             LlmStore.upsertSvc(ck, c.base, c.model, c.key)
             if (ck.isNotEmpty()) customVer++
+            if (Session.askErr == LlmStore.missing(cfgSnap)) Session.askErr = ""
             cfgSnap = c
             msg = "已保存 · " + c.model
             good = true
@@ -359,9 +360,20 @@ internal fun LlmPage() {
 
     val configured = LlmStore.missing(cfgSnap).isEmpty()
 
-    var editOpen by remember { mutableStateOf(false) }
-    val reducedMotion = Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()
-    var canShowCollapsedStatus by remember { mutableStateOf(true) }
+    val requested = Session.modelEditorRequested
+    val form = rememberLazyListState()
+    var editOpen by remember { mutableStateOf(requested) }
+    val reducedMotion = UiMotion.reduced
+    var canShowCollapsedStatus by remember { mutableStateOf(!requested) }
+    LaunchedEffect(requested) {
+        // 引导也可能从已挂载的配置页进入，不能只靠 remember 的初值。
+        if (requested) {
+            editOpen = true
+            canShowCollapsedStatus = false
+            form.scrollToItem(0)
+            Session.modelEditorRequested = false
+        }
+    }
     LaunchedEffect(editOpen, reducedMotion) {
         if (!editOpen) {
             if (!reducedMotion && !canShowCollapsedStatus) delay(ModelRevealOutMs.toLong())
@@ -372,7 +384,7 @@ internal fun LlmPage() {
         it.base.isNotBlank() && it.base.trimEnd('/') == cfgSnap.base.trimEnd('/')
     }?.n ?: "自定义接口"
 
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    LazyColumn(state = form, modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
         item {
             Column(Modifier.fillMaxWidth()) {
                 Text_("起卦、排盘和断卦依据均在本机计算。配置后可使用「让模型解卦」。",

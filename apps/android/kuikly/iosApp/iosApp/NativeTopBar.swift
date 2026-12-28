@@ -3,6 +3,7 @@ import Combine
 
 /// 当前在第几页（「壹 / 贰 / 叁」）：顶栏状态一推就更新。
 /// 键盘闸（ContentView 里那道「不在壹页就把多余键盘收掉」）靠它放过叁页 ——
+/// 叁页有「接着问」输入框，收掉就等于「点了没反应」。
 var xlrCurrentStep: String = "壹"
 
 /// 原生顶栏（菜单 / 步进徽标 / 皮肤 / 日夜）。
@@ -26,7 +27,8 @@ struct NativeTopBar: View {
     @State private var labelW: CGFloat = 0
     @State private var token = 0
 
-    private let statusBarH: CGFloat = 46
+    let statusBarH: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let rowH: CGFloat = 40
     private let sidePad: CGFloat = 16
     private let hairline: CGFloat = 0.6
@@ -49,6 +51,7 @@ struct NativeTopBar: View {
         }
         .opacity(hidden ? 0 : 1)
         .allowsHitTesting(!hidden)
+        .accessibilityHidden(hidden)
         .animation(.easeOut(duration: 0.18), value: hidden)
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("xlrTopBar"))) { note in
             let info = note.userInfo
@@ -77,7 +80,7 @@ struct NativeTopBar: View {
                 .scaleEffect(labelOpen ? 17.0 / 21.0 : 1)
                 .frame(width: labelOpen ? 17 : 21, height: rowH)
                 .clipped()
-                .animation(.timingCurve(0.34, 1.3, 0.5, 1, duration: 0.46), value: labelOpen)
+                .animation(reduceMotion ? nil : xlrSpringUI, value: labelOpen)
 
             Text("· " + label)
                 .font(.system(size: 12))
@@ -85,15 +88,20 @@ struct NativeTopBar: View {
                 .fixedSize()
                 .offset(x: labelOpen ? 0 : -5)
                 .background(GeometryReader { g in
-                    Color.clear.onAppear { if labelW < 1 { labelW = g.size.width } }
+                    Color.clear
+                        .onAppear { labelW = g.size.width }
+                        .onChange(of: g.size.width) { labelW = $0 }
                 })
                 .frame(width: labelOpen ? (labelW < 1 ? 50 : labelW) : 0, alignment: .leading)
                 .clipped()
                 .padding(.leading, labelOpen ? 7 : 0)
-                .animation(.timingCurve(0.34, 1.3, 0.5, 1, duration: 0.5), value: labelOpen)
+                .animation(reduceMotion ? nil : xlrSpringUI, value: labelOpen)
         }
-        .frame(height: rowH)
+        .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(step + "，" + label)
+        .accessibilityAddTraits(.isButton)
         .onTapGesture { openLabel(2.0) }
     }
 
@@ -109,45 +117,50 @@ struct NativeTopBar: View {
     // MARK: - 玻璃
 
     private var menuButton: some View {
-        Image(systemName: "line.3.horizontal")
-            .font(.system(size: 15, weight: .regular))
-            .foregroundStyle(.primary.opacity(0.85))
-            .frame(width: 40, height: rowH)
-            .liquidGlass(in: Capsule(), interactive: true, strokeWidth: hairline)
-            .contentShape(Capsule())
-            .onTapGesture {
-                xlrHaptic(.light)
-                send("menu")
-            }
+        Button {
+            xlrHaptic(.light)
+            send("menu")
+        } label: {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 15))
+                .foregroundStyle(.primary.opacity(0.85))
+                .frame(width: 40, height: rowH)
+                .liquidGlass(in: Capsule(), interactive: true, strokeWidth: hairline)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .padding(.horizontal, -2)
+        .buttonStyle(GlassPressStyle(nativeGlass: true))
+        .accessibilityLabel("记录与设置")
     }
 
     private var rightCapsule: some View {
         HStack(spacing: 0) {
-            Image(systemName: "paintpalette")
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(.primary.opacity(0.85))
-                .frame(width: 43, height: rowH)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    xlrHaptic(.light)
-                    send("skin")
-                }
+            toolButton("paintpalette", name: "切换主题", action: "skin")
             Rectangle()
                 .fill(Color.primary.opacity(0.10))
                 .frame(width: hairline, height: 22)
-            Image(systemName: dark ? "sun.max" : "moon")
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(.primary.opacity(0.85))
-                .symbolReplaceTransition()
-                .frame(width: 43, height: rowH)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    xlrHaptic(.light)
-                    send("daynight")
-                }
+                .accessibilityHidden(true)
+            toolButton(dark ? "sun.max" : "moon", name: dark ? "切换至白天" : "切换至黑夜", action: "daynight")
         }
         .frame(height: rowH)
         .liquidGlass(in: Capsule(), interactive: true, strokeWidth: hairline)
+    }
+
+    private func toolButton(_ symbol: String, name: String, action: String) -> some View {
+        Button {
+            xlrHaptic(.light)
+            send(action)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 15))
+                .foregroundStyle(.primary.opacity(0.85))
+                .symbolReplaceTransition()
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(GlassPressStyle(nativeGlass: true))
+        .accessibilityLabel(name)
     }
 
     // MARK: - 动作回传
@@ -164,6 +177,7 @@ struct NativeTopBar: View {
 /// 皮肤图标（16 格坐标，逐点照 Kuikly `YiParts.kt` 的 `SkinGlyph()`）：
 /// 外圈 r6.2 描边 1.07 + 三颗 r1.1 实心点 (5.1,7.6) (6.9,4.9) (10.1,5.2)。
 /// 为什么自己画：SF Symbol 里没有这颗，`paintpalette` 是系统那套彩色调色盘，
+/// 跟另外两颗线条图标不是一族。
 private struct SkinGlyph: View {
     var color: Color
 

@@ -1,4 +1,7 @@
-/*
+/* guideCore.js —— 初版由工具提取，下方维护引导层的焦点、层级和翻页反馈。
+   来源：apps/desktop-web/src/legacy/parts/36-script.txt
+   生成：node tools/extract-guide.mjs
+   规矩：**原样搬运** —— 下面四块正文逐字节来自 legacy 源；工具每次运行都做三条核对
         （源里逐字有 / 声明差异逆回去 == 源切片 / 产物里就是这四份正文）。
    —— 四块各自的来源 ——
    ① buildWelcome()：行 267–357（**声明差异 2 处**：show() 的幂等早退 ＋ 智谱链接改超链接，见下）
@@ -23,6 +26,7 @@
 */
 /* eslint-disable */
 import { SettingsCore } from './settingsCore.js';
+import { containTab } from '../components/useOverlayFocus.js';
 
 /* 自由变量 open：源里 = 早期实现那个「打开设置页」；本仓由外壳注入 */
 let __opener = null;
@@ -38,11 +42,14 @@ function buildWelcome() {
     var d = document.createElement('div');
     d.className = 'onb guide';
     d.id = 'onbLayer';
+    d.setAttribute('role', 'dialog');
+    d.setAttribute('aria-modal', 'true');
+    d.setAttribute('aria-labelledby', 'gT');
     d.innerHTML =
       '<div class="card">' +
         '<div class="gtop"><span class="gst" id="gSt"></span>' +
           '<button class="gx" type="button" id="gX">跳过</button></div>' +
-        '<div class="gttl" id="gT"></div>' +
+        '<div class="gttl" id="gT" aria-live="polite"></div>' +
         '<div class="gbody" id="gB"></div>' +
         '<div class="row gnav">' +
           '<button class="sbtn" type="button" id="gPrev">上一步</button>' +
@@ -52,14 +59,20 @@ function buildWelcome() {
     document.body.appendChild(d);
 
     var gi = 0;
+    let trigger, previousOverflow;
+    const configIndex = GUIDE_STEPS.findIndex(step => step.go);
+    const count = configIndex < 0 ? GUIDE_STEPS.length : configIndex + 1;
     function close(flag) {
       try { localStorage.setItem('xlr-onboarded-2', flag || 'skip'); } catch (e) { }
       d.classList.remove('on');
-      document.documentElement.style.overflow = '';
+      document.documentElement.classList.remove('guide-lock');
+      document.documentElement.style.overflow = previousOverflow;
+      if (trigger?.isConnected && trigger !== document.body) trigger.focus({ preventScroll: true });
+      else document.getElementById('btnSet')?.focus({ preventScroll: true });
     }
     function render() {
       var s = GUIDE_STEPS[gi] || GUIDE_STEPS[0];
-      document.getElementById('gSt').textContent = (gi + 1) + ' / ' + GUIDE_STEPS.length;
+      document.getElementById('gSt').textContent = (gi + 1) + ' / ' + count;
       document.getElementById('gT').textContent = s.t;
       var b = '<p class="lead">' + s.h + '</p>';
       if (s.list) {
@@ -70,6 +83,8 @@ function buildWelcome() {
       if (s.link) b += '<p class="glink">页面地址：<a href="' + s.link + '" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline"><b>' + s.link.replace(/^https?:\/\//, '') + '</b></a></p>';
       var gb = document.getElementById('gB');
       gb.innerHTML = b;
+      gb.scrollTop = 0;
+      d.querySelector('.card').scrollTop = 0;
       if (s.img) { var fig = guideImg(s.img); if (fig) gb.appendChild(fig); }
       if (s.imgs) {
         for (var im2 = 0; im2 < s.imgs.length; im2++) {
@@ -80,6 +95,7 @@ function buildWelcome() {
       var prev = document.getElementById('gPrev'), next = document.getElementById('gNext');
       /* 上一步：第一步没有它 —— 用 display:none 直接不占位（原来 visibility:hidden
          会留半行空白，「下一步」孤零零贴在右边）。 */
+      if (gi === 0 && document.activeElement === prev) next.focus({ preventScroll: true });
       prev.style.display = gi === 0 ? 'none' : '';
       next.textContent = s.go ? '去配置' : (gi === GUIDE_STEPS.length - 1 ? '开始问卦' : '下一步');
       /*
@@ -91,10 +107,16 @@ function buildWelcome() {
       } catch (eA) { }
     }
     function show() {
-      if (d.classList.contains('on')) return;   /* 声明差异①：见文件头 —— 同一层连弹两次会把 #gB 重渲一遍 */
+      if (d.classList.contains('on')) return;   /* ★ 声明差异①：见文件头 —— 同一层连弹两次会把 #gB 重渲一遍 */
+      trigger = document.activeElement;
+      previousOverflow = document.documentElement.style.overflow;
+      gi = 0;
+      d.dataset.direction = 'next';
       d.classList.add('on');
+      document.documentElement.classList.add('guide-lock');
       document.documentElement.style.overflow = 'hidden';
       render();
+      document.getElementById('gNext').focus({ preventScroll: true });
     }
     /*
        已经配好了别动他的服务商（免得把人家正在用的那家换掉）。 */
@@ -108,7 +130,10 @@ function buildWelcome() {
         if (card) card.click();
       }
       var k = document.getElementById('stKey');
-      if (k) { try { k.focus({ preventScroll: true }); } catch (e) { } }
+      if (k && k.getClientRects().length) {
+        k.focus({ preventScroll: true });
+        k.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
       var wiz = document.getElementById('stWiz');
       if (wiz) {
         var old = wiz.style.outline;
@@ -120,23 +145,33 @@ function buildWelcome() {
       var s = GUIDE_STEPS[gi];
       if (s.go) { goConfig(); return; }
       if (gi >= GUIDE_STEPS.length - 1) { close('done'); return; }
+      d.dataset.direction = 'next';
       gi++; render();
     });
     document.getElementById('gPrev').addEventListener('click', function () {
-      if (gi > 0) { gi--; render(); }
+      if (gi > 0) { d.dataset.direction = 'prev'; gi--; render(); }
     });
     document.getElementById('gX').addEventListener('click', function () { close('skip'); });
+    d.addEventListener('keydown', event => {
+      containTab(event);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close('skip');
+      }
+    });
     /* 点卡片外的空白处 = 跳过（弹着的时候整页不可点，得给一条随手退出的路） */
     d.addEventListener('click', function (ev) { if (ev.target === d) close('skip'); });
 
     window.__xlrGuideShow = show;
   }
 
-/* ===== ② guideImg：切片正文（零差异） ===== */
+/* ===== ② guideImg：点击或键盘展开，关闭时返回同一张配图 ===== */
 function guideImg(k) {
     var M = window.XLR_GUIDE_IMG || {};
     if (!M[k]) return null;
-    var f = document.createElement('figure');
+    var f = document.createElement('button');
+    f.type = 'button';
     f.className = 'gimg';
     var im = document.createElement('img');
     im.setAttribute('alt', '智谱开放平台截图');
@@ -145,24 +180,46 @@ function guideImg(k) {
     /* 配图在卡片里必然偏小 → 点一下放大看（点任意处关闭） */
     f.style.cursor = 'zoom-in';
     f.setAttribute('title', '点一下放大');
+    f.setAttribute('aria-label', '放大此步配图');
     f.addEventListener('click', function () {
       var box = document.createElement('div');
       box.className = 'gzoom';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-label', '放大配图');
+      box.setAttribute('aria-modal', 'true');
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.setAttribute('aria-label', '关闭配图');
+      close.textContent = '×';
+      box.appendChild(close);
       var big = document.createElement('img');
       big.setAttribute('alt', '智谱开放平台截图（放大）');
       big.setAttribute('src', M[k]);
       box.appendChild(big);
-      box.addEventListener('click', function () { if (box.parentNode) box.parentNode.removeChild(box); });
+      const dismiss = () => {
+        box.remove();
+        f.focus({ preventScroll: true });
+      };
+      box.addEventListener('click', dismiss);
+      box.addEventListener('keydown', event => {
+        if (event.key === 'Tab') event.preventDefault();
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          dismiss();
+        }
+      });
       document.body.appendChild(box);
+      close.focus({ preventScroll: true });
     });
     return f;
   }
 
-/* ===== ③ GUIDE_STEPS：切片正文（零差异） ===== */
+/* ===== ③ 配置引导 ===== */
 var GUIDE_STEPS = [
     {
       t: '先配一个模型',
-      h: '解卦<b>本身不联网</b>——起卦、排盘、本机速断都在你电脑上算完。配上模型，点「让模型解卦」，它才会按这套体系把这一卦解出来。'
+      h: '起卦、排盘和本机速断都在当前设备上完成，<b>无需联网</b>。配好模型后，点「让模型解卦」即可请它解读这一卦。'
     },
     {
       t: '先去注册智谱',

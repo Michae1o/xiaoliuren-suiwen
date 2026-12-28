@@ -17,13 +17,24 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.261226.2</string>
+	<string>1.261228.2</string>
 	<key>CFBundleVersion</key>
-	<string>12612262</string>
+	<string>12612282</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(SUIWEN_PRODUCT_BUNDLE_IDENTIFIER).reading</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(SUIWEN_PRODUCT_BUNDLE_IDENTIFIER)</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<!-- 让用户能在 iPhone 的「文件」App → 我的 iPhone → 卦台 里直接看到导出/备份的文件，
-	     不用每次走分享面板；也方便把备份挪到 iCloud Drive -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

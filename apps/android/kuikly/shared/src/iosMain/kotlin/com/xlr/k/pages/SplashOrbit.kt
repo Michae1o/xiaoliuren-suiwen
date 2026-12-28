@@ -67,8 +67,8 @@ private fun pad2(n: Int) = if (n < 10) "0$n" else "$n"
 
 /** 椭圆的弧长表：参数角 ↔ 弧长双向换算（等弧长匀速才不忽快忽慢） */
 private class OrbitPath(val s: OrbitSet) {
-    private val cs: Float
-    private val sn: Float
+    val cs: Float
+    val sn: Float
     private val ar = FloatArray(ORBIT_ARC_N + 1)
     val total: Float
 
@@ -121,79 +121,89 @@ private class OrbitPath(val s: OrbitSet) {
         val f = if (d > 0f) (v - ar[lo]) / d else 0f
         return (lo + f) * TWO_PI / ORBIT_ARC_N
     }
-
-    fun xOf(ang: Float) = s.cx + s.a * cos(ang) * cs - s.b * sin(ang) * sn
-    fun yOf(ang: Float) = s.cy + s.a * cos(ang) * sn + s.b * sin(ang) * cs
 }
 
-/**
- * 开屏的「画」：二十八宿沿倾斜椭圆环绕北斗。
- * alphaProvider 与旧星图一致 —— 跟着开屏文字一起淡出；点圆钮后整个组件被卸载。
- */
+private class OrbitTile(val placement: Modifier, val stars: String, val light: String)
+
+/** 在进入提示下方排布星图。进入动画开始时，调用方卸载星图并停止时钟。 */
 @Composable
-internal fun SplashOrbit(alphaProvider: () -> Float) {
-    /* 皮肤切换：下面的 remember(set.key) / LaunchedEffect(set.key) 会跟着换新，
-       这里不再套 key(skinKey) 包一层（没必要，也少一层组合）。 */
+internal fun SplashOrbit(sw: Float, sh: Float, artStartPx: Float) {
     val set = ORBIT_SETS[Skin.cur] ?: return
-    SplashOrbitContent(set, alphaProvider)
-}
-
-@Composable
-private fun SplashOrbitContent(set: OrbitSet, alphaProvider: () -> Float) {
     val dens = LocalDensity.current.density
-    val sw = (if (Platform.screenW > 0) Platform.screenW else 1080).toFloat()
-    val sh = (if (Platform.screenH > 0) Platform.screenH else 2400).toFloat()
-
     /* 1254 画布 → 屏幕像素的缩放：九套各自按自己的静止内容 bbox 归一化，视觉大小一致 */
     val contentW = set.bx1 - set.bx0
     val contentH = set.by1 - set.by0
-    val k = ORBIT_CONTENT_W * sw / maxOf(contentW, contentH)
+    val bottomLimit = sh - 42f * dens
+    val space = bottomLimit - artStartPx
+    if (space < 56f * dens) return
+    val k = minOf(ORBIT_CONTENT_W * sw / maxOf(contentW, contentH), space / contentH)
     val left = sw / 2f - (set.bx0 + set.bx1) / 2f * k
-    val top = sh * ORBIT_CONTENT_BOTTOM - set.by1 * k
+    val bottom = maxOf(sh * ORBIT_CONTENT_BOTTOM, artStartPx + contentH * k).coerceAtMost(bottomLimit)
+    val top = bottom - set.by1 * k
 
     val path = remember(set.key) { OrbitPath(set) }
 
     /* 一个时钟同时驱动等弧长环绕与各宿起伏，避免多套动画互相叠加。 */
     val turn = remember(set.key) { Animatable(0f) }
-    LaunchedEffect(set.key) {
+    val moving = UiMotion.active && !UiMotion.reduced
+    LaunchedEffect(set.key, moving) {
+        if (!moving) return@LaunchedEffect
         while (true) {
+            val remaining = ((1f - turn.value) * ORBIT_TURN_MS).toInt().coerceAtLeast(1)
+            turn.animateTo(1f, tween(remaining, easing = LinearEasing))
             turn.snapTo(0f)
-            turn.animateTo(1f, tween(ORBIT_TURN_MS, easing = LinearEasing))
         }
     }
 
     val g = set.g
     val gn = g.size / 7
 
+    // 轨道只改平移与亮度。位置、尺寸、资源名在换肤或视口改变时才需要重建。
+    val tiles = remember(set.key, dens, k, left, top) {
+        val root = "assets://splash-orbit/${set.key}/"
+        List(gn) { gi ->
+            val i = gi * 7
+            val placement = Modifier
+                .offset(x = ((left + g[i] * k) / dens).dp, y = ((top + g[i + 1] * k) / dens).dp)
+                .size((g[i + 2] * k / dens).dp, (g[i + 3] * k / dens).dp)
+            val id = pad2(gi + 1)
+            OrbitTile(placement, "${root}s$id.png", "${root}f$id.png")
+        }
+    }
+    val north = rememberAsyncImagePainter("assets://splash-orbit/${set.key}/north.png")
+    val northPlacement = remember(set.key, dens, k, left, top) {
+        Modifier
+            .offset(x = ((left + set.nx * k) / dens).dp, y = ((top + set.ny * k) / dens).dp)
+            .size((set.nw * k / dens).dp, (set.nh * k / dens).dp)
+    }
     /* ★ 必须在**组合作用域**里读一次 turn.value（不能只在 graphicsLayer 的 lambda 里读）：
        Kuikly 的 layer 更新不吃「lambda 依赖 state」这一套 —— 只在 lambda 里读，进度推进了也没人
        重新应用几何，画面就是钉死不动的（实测：logcat 里 progress 稳稳走到 0.29，
        屏幕上零位移）。读在这里 ⇒ 每帧重组本组件 ⇒ Modifier 重建 ⇒ 位移才真的落到 layer 上。 */
     val progress = turn.value
 
-    Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = alphaProvider() * 0.9f }) {
-        /* 28 个独立宿组：原生裁片框 + 唯一一份位移；size/offset 不逐帧变化。 */
+    Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.9f }) {
+        /* 每个独立宿组：原生裁片框 + 唯一一份位移；size/offset 不逐帧变化。 */
         for (gi in 0 until gn) {
             val i = gi * 7
-            val xPx = left + g[i] * k
-            val yPx = top + g[i + 1] * k
-            val wPx = g[i + 2] * k
-            val hPx = g[i + 3] * k
+            val tile = tiles[gi]
             val scx = g[i + 4]
             val scy = g[i + 5]
             val base = path.s0[gi]
             val id = set.ids[gi]
+            // 宿组和星芒共用同一次反查与三角函数计算，避免每帧重复两遍。
+            val ang = path.angleAt(base + path.total * progress)
+            val cx = set.a * cos(ang)
+            val cy = set.b * sin(ang)
+            val dx = (set.cx + cx * path.cs - cy * path.sn - scx) * k
+            val dy = (set.cy + cx * path.sn + cy * path.cs - scy + orbitBob(id, progress)) * k
             Image(
-                painter = rememberAsyncImagePainter("assets://splash-orbit/${set.key}/s${pad2(gi + 1)}.png"),
+                painter = rememberAsyncImagePainter(tile.stars),
                 contentDescription = null,
-                modifier = Modifier
-                    .offset(x = (xPx / dens).dp, y = (yPx / dens).dp)
-                    .size((wPx / dens).dp, (hPx / dens).dp)
-                    .graphicsLayer {
-                        val ang = path.angleAt(base + path.total * progress)
-                        translationX = (path.xOf(ang) - scx) * k
-                        translationY = (path.yOf(ang) - scy + orbitBob(id, progress)) * k
-                    },
+                modifier = tile.placement.graphicsLayer {
+                    translationX = dx
+                    translationY = dy
+                },
             )
             // Separate star-point light layer follows exactly the same orbit.
             // Slow, staggered pulses share the 24s clock and join without a jump.
@@ -204,30 +214,23 @@ private fun SplashOrbitContent(set: OrbitSet, alphaProvider: () -> Float) {
                 0.12f + 0.88f * lightWave * lightWave * lightWave
             }
             Image(
-                painter = rememberAsyncImagePainter("assets://splash-orbit/${set.key}/f${pad2(gi + 1)}.png"),
+                painter = rememberAsyncImagePainter(tile.light),
                 contentDescription = null,
-                modifier = Modifier
-                    .offset(x = (xPx / dens).dp, y = (yPx / dens).dp)
-                    .size((wPx / dens).dp, (hPx / dens).dp)
-                    .graphicsLayer {
-                        val ang = path.angleAt(base + path.total * progress)
-                        translationX = (path.xOf(ang) - scx) * k
-                        translationY = (path.yOf(ang) - scy + orbitBob(id, progress)) * k
-                        alpha = sparkle
-                    },
+                modifier = tile.placement.graphicsLayer {
+                    translationX = dx
+                    translationY = dy
+                    alpha = sparkle
+                },
             )
         }
 
         /* 北斗整体轻浮动：屏幕上下各 3dp，4 秒一轮，七颗星保持相对位置。 */
         Image(
-            painter = rememberAsyncImagePainter("assets://splash-orbit/${set.key}/north.png"),
+            painter = north,
             contentDescription = null,
-            modifier = Modifier
-                .offset(x = ((left + set.nx * k) / dens).dp, y = ((top + set.ny * k) / dens).dp)
-                .size(((set.nw * k) / dens).dp, ((set.nh * k) / dens).dp)
-                .graphicsLayer {
-                    translationY = 3f * dens * sin(progress * TWO_PI * 6f)
-                },
+            modifier = northPlacement.graphicsLayer {
+                translationY = 3f * dens * sin(progress * TWO_PI * 6f)
+            },
         )
     }
 }

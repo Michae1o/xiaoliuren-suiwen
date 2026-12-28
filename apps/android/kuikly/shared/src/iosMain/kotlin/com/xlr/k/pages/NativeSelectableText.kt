@@ -56,12 +56,15 @@ private fun NativeSelectableText(
     fun clear() { clearEpoch++; CardSelection.end(token) }
     LaunchedEffect(identity, active) { clear() }
     DisposableEffect(Unit) { onDispose { CardSelection.end(token) } }
-    val spec = JSONObject().put("paragraphs", paragraphs).put("identity", identity)
-        .put("active", active).put("clearEpoch", clearEpoch).put("busy", busy)
-        .put("scrollable", maxHeight != null)
-        .put("inset", JSONObject().put("left", inset).put("right", inset)
-            .put("top", if (maxHeight != null) 12 else 0)
-            .put("bottom", if (maxHeight != null) 12 else 0)).toString()
+    val scrollable = maxHeight != null
+    val spec = remember(paragraphs, identity, active, clearEpoch, busy, scrollable, inset) {
+        JSONObject().put("paragraphs", paragraphs).put("identity", identity)
+            .put("active", active).put("clearEpoch", clearEpoch).put("busy", busy)
+            .put("scrollable", scrollable)
+            .put("inset", JSONObject().put("left", inset).put("right", inset)
+            .put("top", if (scrollable) 12 else 0)
+            .put("bottom", if (scrollable) 12 else 0)).toString()
+    }
     val height = if (maxHeight == null) naturalHeight else naturalHeight.coerceAtMost(maxHeight)
     MakeKuiklyComposeNode(
         factory = { NativeTextNode() },
@@ -108,9 +111,16 @@ private val nativeVerdict = Regex("^(\\*\\*)?([^（）()]{1,16})（([^（）]{0,
 /** Same DocBlk parser as the existing card, now one attributed text for cross-paragraph selection. */
 @Composable
 internal fun NativeDuanciText(raw: String, bigFirst: Boolean, identity: String,
-                              active: Boolean, maxHeight: Float, busy: Boolean) {
+                              active: Boolean, maxHeight: Float, textWidth: Float, busy: Boolean) {
+    val parser = remember(identity, bigFirst) { ReadingDocument(bigFirst) }
+    val blocks = remember(raw, parser) { parser.render(raw) }
+    val paragraphs = remember(blocks, textWidth, Skin.cur) { buildNativeParagraphs(blocks, textWidth) }
+    NativeSelectableText(paragraphs, identity, active, maxHeight, inset = 18f, busy = busy)
+}
+
+private fun buildNativeParagraphs(blocks: List<DocBlk>, textWidth: Float): JSONArray {
     val paragraphs = JSONArray()
-    docBlocks(raw, bigFirst).forEach { block ->
+    blocks.forEach { block ->
         when (block) {
             DocBlk.Gap -> paragraphs.put(paragraph(JSONArray().put(run("", 1f, 7f, KY_DIM))))
             is DocBlk.H -> paragraphs.put(paragraph(JSONArray().put(
@@ -128,28 +138,34 @@ internal fun NativeDuanciText(raw: String, bigFirst: Boolean, identity: String,
                         if (tail.isNotBlank()) paragraphs.put(paragraph(richRuns(tail, 13.5f, 26f, KY_DIM)))
                     } else {
                         val text = stripBold(block.t)
-                        val size = if (block.kind == 1 || text.length <= 18) 30f else 22f
-                        val line = if (block.kind == 1) 42f else if (size == 30f) 37f else 33f
+                        val baseSize = if (block.kind == 1 || text.length <= 18) 30f else 22f
+                        val size = readingTitleSize(text, textWidth, baseSize)
+                        val line = if (block.kind == 1) 42f else if (baseSize == 30f) 37f else 33f
                         paragraphs.put(paragraph(JSONArray().put(run(text, size, line, KY_JYC, 500, true, letterSpacing = 1f))))
                     }
                 }
             }
         }
     }
-    NativeSelectableText(paragraphs, identity, active, maxHeight, inset = 18f, busy = busy)
+    return paragraphs
 }
 
 @Composable
 internal fun NativeFollowText(question: String, answer: String, identity: String, active: Boolean) {
-    val paragraphs = JSONArray().put(paragraph(JSONArray()
-        .put(run("问 · ", 13f, 21f, KY_DIM2))
-        .put(run(question, 13f, 21f, KY_INK, 600)), after = 4f))
-    if (answer.isNotEmpty()) paragraphs.put(paragraph(richRuns(answer, 13f, 22.75f, KY_INK)))
+    val paragraphs = remember(question, answer, Skin.cur) {
+        val rows = JSONArray().put(paragraph(JSONArray()
+            .put(run("问 · ", 13f, 21f, KY_DIM2))
+            .put(run(question, 13f, 21f, KY_INK, 600)), after = 4f))
+        if (answer.isNotEmpty()) rows.put(paragraph(richRuns(answer, 13f, 22.75f, KY_INK)))
+        rows
+    }
     NativeSelectableText(paragraphs, identity, active)
 }
 
 @Composable
 internal fun NativeFollowAnswer(answer: String, identity: String, active: Boolean) {
-    val paragraphs = JSONArray().put(paragraph(richRuns(answer, 13.5f, 23f, KY_INK)))
+    val paragraphs = remember(answer, Skin.cur) {
+        JSONArray().put(paragraph(richRuns(answer, 13.5f, 23f, KY_INK)))
+    }
     NativeSelectableText(paragraphs, identity, active)
 }

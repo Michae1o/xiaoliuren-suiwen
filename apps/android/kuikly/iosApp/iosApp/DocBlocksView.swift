@@ -14,6 +14,7 @@ import UIKit
 ///   判词写法 `**判词**（括注）余下` ⇒ 判词判定色、括注 17/28 降灰、余下照常。
 ///
 /// ⚠ 之前这里是 `Text(r.duanci)` 直接贴原串，所以 `**暴雨**` 这种 markdown 标记原样露出来
+///   。
 struct DocBlocksView: View {
     @ObservedObject var m: AskCardModel
     let raw: String

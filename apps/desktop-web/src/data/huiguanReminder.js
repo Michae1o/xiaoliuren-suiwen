@@ -29,6 +29,8 @@ export function pickHuiguanReminder(records, now, seen = {}) {
     const candidate = huiguanReminderWindow(now, range);
     if (!candidate) continue;
     if (String(seen?.[range] || '') >= candidate.key) continue;
+    // 绝大多数界面变动都不在提醒时间窗内，无需读取和解析记录。
+    if (typeof records === 'function') records = records();
     const { total } = summarizeHuiguan(records, candidate.anchor, range);
     if (total > 0) return { ...candidate, total };
   }

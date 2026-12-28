@@ -2,16 +2,15 @@ package com.xlr.k.pages
 
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.tencent.kuikly.compose.foundation.background
-import com.tencent.kuikly.compose.foundation.clickable
 import com.tencent.kuikly.compose.animation.core.Animatable
 import com.tencent.kuikly.compose.animation.core.LinearEasing
 import com.tencent.kuikly.compose.animation.core.tween
-import com.tencent.kuikly.compose.ui.draw.clipToBounds
 import com.tencent.kuikly.compose.ui.geometry.Offset
 import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
 import com.tencent.kuikly.compose.ui.layout.onGloballyPositioned
@@ -34,8 +33,8 @@ import com.tencent.kuikly.compose.foundation.layout.heightIn
 import com.tencent.kuikly.compose.foundation.layout.Spacer
 import com.tencent.kuikly.compose.foundation.layout.fillMaxWidth
 import com.xlr.k.judge.Block
-import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.layout.Box
+import com.tencent.kuikly.compose.foundation.layout.BoxWithConstraints
 import com.tencent.kuikly.compose.foundation.layout.Column
 import com.tencent.kuikly.compose.foundation.layout.fillMaxSize
 import com.tencent.kuikly.compose.foundation.layout.padding
@@ -49,8 +48,6 @@ import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
 import com.tencent.kuikly.compose.ui.draw.drawBehind
 import com.tencent.kuikly.compose.ui.graphics.Color
-import com.tencent.kuikly.compose.ui.graphics.Path
-import com.tencent.kuikly.compose.ui.graphics.StrokeCap
 import com.xlr.k.judge.Cast
 import com.xlr.k.judge.Context
 import kotlinx.datetime.toLocalDateTime
@@ -59,7 +56,7 @@ import com.tencent.kuikly.compose.ui.platform.LocalDensity
 import com.tencent.kuikly.compose.ui.unit.dp
 
 /* 判定词色 = 主题强调色的 180° 补色（明度按卡片底调到可读）。
- * 黑白皮肤没有色相⇒ 补色转回它自己 ⇒ 直接返回 accent 本身。 */
+ * 黑白皮肤没有色相（口径「一个色相都不要」）⇒ 补色转回它自己 ⇒ 直接返回 accent 本身。 */
 internal fun jycOf(accent: Color): Color {
     val r = accent.red
     val g = accent.green
@@ -109,15 +106,19 @@ private fun Conclusion(text: String, large: Boolean) {
     )
 }
 
-/* 叁页 · 断卦
- *
- * 结构照旧实现：断辞卡(305 宽) = 复盘栏（所问 / 三宫·时辰 / 分隔线 / 「结论」小标题）
- *   + 正文（结论大字 + 断语）+ 右侧操作（让模型解卦 / 新开一卦 / 本机速断提示）
- *   下面再挂一条「断卦依据」折叠条（9 组 · 每条带出处）。
- * ⚠ 现在是静态样张：判定词「能」、断语、9 组出处都是写死的，等判据移植后接真值。
- */
+/* 叁页与贰页共享卡片外沿。正文保留独立滚动，长问题和状态消息可把整张卡向下撑开。 */
 @Composable
 internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val layout = remember(maxWidth, maxHeight, SystemBarSpace.top, SystemBarSpace.bottom) {
+            GuaLayout(maxWidth.value, maxHeight.value)
+        }
+        JieReading(layout, active, onNewCast)
+    }
+}
+
+@Composable
+private fun JieReading(layout: GuaLayout, active: Boolean, onNewCast: () -> Unit) {
     val ctx = Session.ctx
     val cast = Session.cast
     /* 没起卦（新开一卦之后还能随便切页）⇒ 给一句人话 + 回壹页，⛔ 别留空白 */
@@ -125,7 +126,7 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
         NoGuaHint(onBack = onNewCast)
         return
     }
-    val blocks = com.xlr.k.judge.buildBlocks(ctx)
+    val blocks = remember(ctx) { com.xlr.k.judge.buildBlocks(ctx) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val recordId = Session.recId
     val quick = remember(recordId, ctx) {
@@ -134,7 +135,8 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
             kotlinx.datetime.Clock.System.now().toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()),
         )
     }
-    val answer = Session.askAnswer
+    // 正文每个分片只更新卡内列表。其余区域仅在开始、首次出字和结束时更新。
+    val hasAnswer by remember { derivedStateOf { Session.askAnswer.isNotEmpty() } }
 
     // 三页常驻；只在真正看到叁页时保存它实际显示的本机速断，不把速断标成模型结果。
     LaunchedEffect(active, recordId, quick) {
@@ -144,7 +146,7 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
     }
 
     /* ★★ 定稿，照手机端早期版本（apps/mobile-web/src/styles/legacy.css L4386 那套）：
-       ① 卡片＝**一屏高的卡**：上限 = 可用高 − 底部「断卦依据」条（实测高度），不再无限长；
+       ① 正常高度 = 可用高 − 底部「断卦依据」条。极长文本时，让整卡滚动，避免截掉按钮。
        ② 断辞**在卡片里自己滚**（早期版本 `.llm-main{flex:1 1 auto;min-height:0;overflow-y:auto}`）；
        ③ 所问/卦·时（Recap）钉卡顶、两个按钮钉卡底（早期版本 `flex:0 0 auto`）；
        ④ 「接着问」「断卦依据」在卡外，整页仍可往下滚着看。
@@ -153,11 +155,13 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
          所以这里用 onGloballyPositioned 量真实高度，不拿常数猜。 */
     var recapPx by remember { mutableStateOf(0) }
     var btnsPx by remember { mutableStateOf(0) }
-    var evidPx by remember { mutableStateOf(56) }
+    var evidPx by remember { mutableStateOf(0) }
     var bodyPx by remember { mutableStateOf(0) }
     val density = LocalDensity.current.density
-    val availDp = (if (Platform.screenH > 0) Platform.screenH else 2400).toFloat() / density - 115f - 71f
-    val cardMaxDp = (availDp - evidPx.toFloat() / density - 20f).coerceAtLeast(280f)
+    val availDp = layout.height - layout.top - maxOf(71f, layout.readingBottom + 16f)
+    // 有依据栏时按实测高度预留，隐藏该栏的版本可把空间还给正文。
+    val evidenceDp = 20f + (if (evidPx > 0) evidPx / density else 56f)
+    val cardMaxDp = (availDp - evidenceDp).coerceAtLeast(280f)
     val bodyCapDp = (cardMaxDp - (recapPx + btnsPx).toFloat() / density - 14f).coerceAtLeast(90f)
 
     /* 断辞的滚动条状态放在 ScrollHint 自己里面（只重组那一小块，不再每帧重组整个叁页 —— 上一版就是那样才卡） */
@@ -166,15 +170,14 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 44.dp, end = 44.dp, top = 115.dp)
-            .padding(bottom = 36.dp)
+            .padding(start = layout.side.dp, end = layout.side.dp, top = layout.top.dp)
+            .padding(bottom = layout.readingBottom.dp)
     ) {
         item {
             val shape = RoundedCornerShape(Skin.rCard)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = cardMaxDp.dp)
                     .clip(shape)
                     .glassMaterial(shape)
             ) {
@@ -188,7 +191,7 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
                         }
                 ) { Recap(ctx, cast, onCopy = {
                     /* 复制「这一卦」：口径照早期版本 resultCore.copyClean（问题／背景／卦·时／事类／断辞／落款） */
-                    val body = if (answer.isNotEmpty()) answer else quick
+                    val body = Session.askAnswer.ifEmpty { quick }
                     Platform.copy?.invoke(copyCleanText(ctx, cast, body))
                     Session.say("已复制")
                 }) }
@@ -204,25 +207,36 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
                             if (h > 0 && h != bodyPx) bodyPx = h
                         }
                 ) {
-                    if (Session.askBusy && answer.isEmpty()) {
-                        SolvingWaitBanner()
+                    val glow = Session.askGlow
+                    val visible = active && !Session.settingsOpen && !Session.recordsOpen
+                    if (glow != null && glow.golden) {
+                        ReadingMist(glow, visible, Modifier.matchParentSize()) { Platform.haptic?.invoke(1) }
+                    }
+                    if (glow != null && !hasAnswer) {
+                        SolvingWaitBanner(visible, glow)
                     } else {
-                        SelectableCardText(textKey = listOf(answer.ifEmpty { quick }, active, Session.recordsOpen, Session.settingsOpen)) {
-                        LazyColumn(
-                            state = lst,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp)
-                        ) {
-                            items(docBlocks(if (answer.isNotEmpty()) answer else quick, bigFirst = answer.isEmpty())) { b ->
-                                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) { DocBlockView(b) }
-                            }
-                            item {
-                                if (Session.askBusy) BlinkCursor()
-                                Spacer(modifier = Modifier.height(12.dp))
+                        val shown = Session.askAnswer.ifEmpty { quick }
+                        val parser = remember(recordId, hasAnswer) { ReadingDocument(bigFirst = !hasAnswer) }
+                        val document = remember(parser, shown) { parser.render(shown) }
+                        SelectableCardText(textKey = listOf(shown, active, Session.recordsOpen, Session.settingsOpen)) {
+                            LazyColumn(
+                                state = lst,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp)
+                            ) {
+                                items(document) { b ->
+                                    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+                                        DocBlockView(b, layout.readingWidth)
+                                    }
+                                }
+                                item {
+                                    if (Session.askBusy) BlinkCursor(active && !Session.settingsOpen && !Session.recordsOpen)
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                }
                             }
                         }
-                        }
+                        CardScrollEdges(lst)
                         /* 滚动条：跟手、停 1 秒淡出（独立小块，只它自己重组） */
                         ScrollHint(lst, bodyPx, density, Modifier.align(Alignment.TopEnd))
                     }
@@ -245,13 +259,16 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
                     } else {
                         Text_(
                             text = when {
-                                Session.askBusy && answer.isEmpty() -> "模型推演中 · 请稍候"
-                                answer.isEmpty() -> "本机速断 · 未用模型"
+                                Session.askBusy && !hasAnswer -> "模型推演中 · 请稍候"
+                                Session.askGlow?.golden == true -> "灵光一现 · 气机正合"
+                                !hasAnswer -> "本机速断 · 未用模型"
                                 else -> Session.askStat.ifEmpty { "模型 " + Session.askModelLabel }
                             },
                             fontSize = 11.5f,
                             lineHeight = 21f,
-                            color = KY_DIM2,
+                            color = if (hasAnswer && Session.askGlow?.golden == true) {
+                                if (Skin.dark) Color(0xFFE2BB64) else Color(0xFF8B601C)
+                            } else KY_DIM2,
                         )
                     }
                 }
@@ -264,7 +281,6 @@ internal fun JieContent(active: Boolean = true, onNewCast: () -> Unit = {}) {
                 FollowPane(ctx, blocks, active = active)
             }
         }
-        
         item {
             Spacer(modifier = Modifier.height(20.dp))
             /* 「断卦依据」在卡外，它的表头高度决定断辞卡的上限（早期版本是 JS 量完写 --xlr-jie-h）。
@@ -315,16 +331,32 @@ private fun lerpColor(a: Color, b: Color, t: Float): Color {
 @Composable
 internal fun ShimmerWaveText(
     text: String,
-    phase: Float,
-    baseColor: Color,
-    peakColor: Color,
+    moving: Boolean,
+    baseColor: Color = KY_INK.copy(alpha = 0.68f),
+    peakColor: Color = if (Skin.dark) Color.White else KY_INK,
+    sweepMs: Int = 1750,
     fontSize: Float = 15.5f,
     lineHeight: Float = 25f,
     weight: Int = 400,
     letterSpacing: Float = 0.8f,
 ) {
-    val n = text.length.coerceAtLeast(1)
-    val center = -2.2f + phase * (n + 4.4f)
+    if (text.isEmpty()) return
+    if (!moving) {
+        Text_(text = text, fontSize = fontSize, lineHeight = lineHeight, serif = true,
+            weight = weight, letterSpacing = letterSpacing, color = baseColor)
+        return
+    }
+    // 时钟局限在文字行内。更新字色时不用重新组合整张卡，首尾都让光带完全离开字面。
+    val shimmer = remember { Animatable(0f) }
+    LaunchedEffect(sweepMs) {
+        while (true) {
+            shimmer.snapTo(0f)
+            shimmer.animateTo(1f, tween(sweepMs, easing = LinearEasing))
+            kotlinx.coroutines.delay(160)
+        }
+    }
+    val n = text.length
+    val center = -2.6f + shimmer.value * (n + 4.2f)
     Row(verticalAlignment = Alignment.CenterVertically) {
         for (i in 0 until n) {
             val dist = kotlin.math.abs(i.toFloat() - center)
@@ -343,60 +375,40 @@ internal fun ShimmerWaveText(
     }
 }
 
-/* 叁页等待模型首字时的仪式感候语：
-   · 无前缀点、无省略号、无光标，纯文字浮光掠过；
-   · 15% 灵光率触发「灵光一现」：极淡一缕金雾在字后 0.95 秒轻掠即散（不阻塞候语显隐、绝无实心色块），
-     同时候语以金色流光快速扫过。 */
+/* 等待词可轮换，触发的金色持续到当前请求结束。 */
 @Composable
-private fun SolvingWaitBanner() {
-    var golden by remember { mutableStateOf(kotlin.random.Random.nextFloat() < 0.15f) }
+private fun SolvingWaitBanner(visible: Boolean, glow: ReadingGlow) {
+    val moving = visible && UiMotion.active && !UiMotion.reduced
+    val golden = glow.golden
     var phraseIdx by remember {
         mutableStateOf(
             if (golden) kotlin.random.Random.nextInt(WAIT_PHRASES_GOLD.size)
             else kotlin.random.Random.nextInt(WAIT_PHRASES_NORMAL.size)
         )
     }
-    val textAlpha = remember { Animatable(0f) }
-    val shimmer = remember { Animatable(0f) }
-    val mist = remember { Animatable(0f) }
-
-    /* 独立协程播金雾：绝不阻塞 textAlpha，字立刻现身；总时长收束到 950ms，一闪即收。 */
-    LaunchedEffect(golden) {
-        if (golden) {
-            Platform.haptic?.invoke(1)
-            mist.snapTo(0f)
-            mist.animateTo(1f, tween(950, easing = LinearEasing))
+    val textAlpha = remember { Animatable(if (moving) 0f else 1f) }
+    LaunchedEffect(glow, moving) {
+        if (!moving) {
+            textAlpha.snapTo(1f)
+            return@LaunchedEffect
         }
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            shimmer.snapTo(0f)
-            shimmer.animateTo(1f, tween(1250, easing = FastOutSlowInEasing))
-            kotlinx.coroutines.delay(140)
-        }
-    }
-
-    LaunchedEffect(Unit) {
         textAlpha.animateTo(1f, tween(200, easing = KY_EASE_OUT))
         while (true) {
             kotlinx.coroutines.delay(2400)
-            textAlpha.animateTo(0f, tween(180, easing = KY_EASE_IN))
-            if (!golden && kotlin.random.Random.nextFloat() < 0.06f) {
-                golden = true
+            if (!glow.golden) textAlpha.animateTo(0f, tween(180, easing = KY_EASE_IN))
+            if (glow.nextPhrase()) {
                 phraseIdx = kotlin.random.Random.nextInt(WAIT_PHRASES_GOLD.size)
             } else {
-                val poolSize = if (golden) WAIT_PHRASES_GOLD.size else WAIT_PHRASES_NORMAL.size
-                phraseIdx = (phraseIdx + 1 + kotlin.random.Random.nextInt(maxOf(1, poolSize - 1))) % poolSize
+                val count = if (glow.golden) WAIT_PHRASES_GOLD.size else WAIT_PHRASES_NORMAL.size
+                phraseIdx = (phraseIdx + 1 + kotlin.random.Random.nextInt(count - 1)) % count
             }
-            textAlpha.animateTo(1f, tween(220, easing = KY_EASE_OUT))
+            if (glow.golden) textAlpha.snapTo(1f)
+            else textAlpha.animateTo(1f, tween(220, easing = KY_EASE_OUT))
         }
     }
 
-    val baseNormal = KY_INK.copy(alpha = if (Skin.dark) 0.42f else 0.44f)
-    val peakNormal = if (Skin.dark) Color(0xFFFFFFFF) else Color(0xFFD8D2C6)
-    val baseGold = if (Skin.dark) Color(0xFFC8A04A) else Color(0xFF9F711E)
-    val peakGold = if (Skin.dark) Color(0xFFFFF8DC) else Color(0xFFF6D98B)
+    val baseGold = if (Skin.dark) Color(0xFFE2BB64) else Color(0xFF8B601C)
+    val peakGold = if (Skin.dark) Color(0xFFFFF8DC) else Color(0xFFC68A25)
     val text = if (golden) WAIT_PHRASES_GOLD[phraseIdx % WAIT_PHRASES_GOLD.size]
                else WAIT_PHRASES_NORMAL[phraseIdx % WAIT_PHRASES_NORMAL.size]
 
@@ -405,24 +417,6 @@ private fun SolvingWaitBanner() {
             .fillMaxWidth()
             .padding(horizontal = 18.dp, vertical = 28.dp)
     ) {
-        val mt = mist.value
-        val mistAlphaNow = if (golden && mt > 0f && mt < 0.999f) goldMistAlpha(mt) else 0f
-        if (mistAlphaNow > 0.005f) {
-            val mistScaleNow = goldMistScale(mt)
-            val mistDxNow = goldMistDx(mt)
-            com.tencent.kuikly.compose.foundation.Image(
-                painter = com.tencent.kuikly.compose.coil3.rememberAsyncImagePainter("assets://common/fog/xlr-gold-mist.png"),
-                contentDescription = null,
-                contentScale = com.tencent.kuikly.compose.ui.layout.ContentScale.FillBounds,
-                modifier = Modifier.matchParentSize().graphicsLayer {
-                    alpha = mistAlphaNow
-                    scaleX = mistScaleNow
-                    scaleY = mistScaleNow
-                    translationX = mistDxNow * density
-                },
-            )
-        }
-
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val ta = textAlpha.value
             Box(
@@ -433,9 +427,10 @@ private fun SolvingWaitBanner() {
             ) {
                 ShimmerWaveText(
                     text = text,
-                    phase = shimmer.value,
-                    baseColor = if (golden) baseGold else baseNormal,
-                    peakColor = if (golden) peakGold else peakNormal,
+                    moving = moving,
+                    baseColor = if (golden) baseGold else KY_INK.copy(alpha = 0.68f),
+                    peakColor = if (golden) peakGold else if (Skin.dark) Color.White else KY_INK,
+                    sweepMs = 1400,
                     fontSize = 15.5f,
                     lineHeight = 25f,
                     weight = if (golden) 500 else 400,
@@ -448,43 +443,39 @@ private fun SolvingWaitBanner() {
                     fontSize = 11f,
                     lineHeight = 18f,
                     letterSpacing = 0.8f,
-                    color = baseGold.copy(alpha = 0.82f),
+                    color = baseGold,
                 )
             }
         }
     }
 }
 
-/* 灵光一现 · 极淡金雾轻掠（0.95 秒，峰值仅 0.34，绝不成实心色块） */
-private fun goldMistAlpha(t: Float): Float = when {
-    t < 0.14f -> (t / 0.14f) * 0.34f
-    t < 0.55f -> 0.34f - (t - 0.14f) / 0.41f * 0.12f
-    else -> 0.22f * (1f - (t - 0.55f) / 0.45f).coerceIn(0f, 1f)
-}
-
-private fun goldMistScale(t: Float): Float = 0.92f + t * 0.14f
-
-private fun goldMistDx(t: Float): Float = -4f + t * 10f
 
 
 
 /* 解卦中的柔和呼吸光标：平滑明暗过渡替代生硬闪烁 */
 @Composable
-private fun BlinkCursor(color: Color = KY_INK, inline: Boolean = false) {
+private fun BlinkCursor(visible: Boolean, color: Color = KY_INK, inline: Boolean = false) {
     val a = remember { Animatable(0.92f) }
-    LaunchedEffect(Unit) {
+    val moving = visible && UiMotion.active && !UiMotion.reduced
+    LaunchedEffect(moving) {
+        if (!moving) {
+            a.snapTo(0.92f)
+            return@LaunchedEffect
+        }
         while (true) {
             a.animateTo(0.16f, tween(550, easing = FastOutSlowInEasing))
             a.animateTo(0.92f, tween(550, easing = FastOutSlowInEasing))
         }
     }
+    val opacity = a.value
     Box(
         modifier = Modifier
             .padding(start = if (inline) 0.dp else 18.dp, top = if (inline) 0.dp else 3.dp)
             .width(2.5f.dp)
             .height(16.dp)
             .clip(RoundedCornerShape(2.dp))
-            .graphicsLayer { alpha = a.value }
+            .graphicsLayer { alpha = opacity }
             .background(color)
     )
 }
@@ -503,7 +494,7 @@ internal suspend fun askNow(ctx: Context, blocks: List<Block>) {
     if (miss.isNotEmpty()) {
         Session.askErr = miss
         dismissIme()
-        Session.settingsOpen = true
+        Session.openModelSettings()
         return
     }
     Session.askBusy = true
@@ -610,7 +601,7 @@ private fun Recap(ctx: Context, cast: Cast, onCopy: (() -> Unit)? = null) {
         ) {
             /* 标签 → 值 的间距照早期版本 CSS：`.recap-q{gap:10px}`、`.recap-row{gap:6px 20px}`、
                `.rw{gap:6px}` —— 也就是**标签紧贴自己的值**（6dp），两个「卦 / 时」小段之间空 20dp，
-               而时字紧挨着当前时辰，布局都不统一」）。 */
+               不再用 42dp 的固定标签槽。 */
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text_(text = "所问", fontSize = 11f, lineHeight = 19f, letterSpacing = 1.54f, color = KY_DIM2)
                 Spacer(modifier = Modifier.width(10.dp))
@@ -680,7 +671,7 @@ private fun GhostSmall(label: String, onClick: () -> Unit = {}, modifier: Modifi
 }
 
 /* 断卦依据：**一张卡**，点表头 ⇒ 卡片整体拉长，里面的各组排下来（每组再单独展开）。
-   然后各种依据展开的动画也没跟上」⇒ 表头与内容放进同一个 Column 的同一张卡里，
+   ⇒ 表头与内容放进同一个 Column 的同一张卡里，
    高度变化走 AnimatedVisibility 的 expandVertically / shrinkVertically。 */
 @Composable
 private fun EvidenceCard(blocks: List<Block>, onHeaderH: (Int) -> Unit) {
@@ -708,7 +699,7 @@ private fun EvidenceCard(blocks: List<Block>, onHeaderH: (Int) -> Unit) {
                 fontSize = 11f,
                 lineHeight = 20f,
                 color = KY_DIM2,
-                modifier = Modifier.graphicsLayer { rotationZ = if (open) 90f else 0f },
+                modifier = Modifier.disclosureRotation(open),
             )
             Spacer(modifier = Modifier.width(14.dp))
             Text_(text = "断卦依据", fontSize = 14f, lineHeight = 26f, weight = 500)
@@ -722,19 +713,7 @@ private fun EvidenceCard(blocks: List<Block>, onHeaderH: (Int) -> Unit) {
             Spacer(modifier = Modifier.weight(1f))
             Text_(text = if (open) "收起" else "点开看", fontSize = 11.5f, lineHeight = 24f, color = KY_DIM2)
         }
-        /* 卡片拉长/收回：内容高度自带测量，expandVertically 会从 0 长到自然高。
-           ⚠ 必须再套一层 clipToBounds：Kuikly 的 expandVertically 是**整块内容先按自然高排好、
-              第一组「A」的半截露在「断卦依据」上方，看着像两层浮在一起）。 */
-        Box(modifier = Modifier.fillMaxWidth().clipToBounds()) {
-        com.tencent.kuikly.compose.animation.AnimatedVisibility(
-            visible = open,
-            enter = com.tencent.kuikly.compose.animation.expandVertically(
-                animationSpec = tween(280, easing = KY_EASE_OUT),
-            ) + com.tencent.kuikly.compose.animation.fadeIn(tween(200)),
-            exit = com.tencent.kuikly.compose.animation.shrinkVertically(
-                animationSpec = tween(220, easing = KY_EASE_IN),
-            ) + com.tencent.kuikly.compose.animation.fadeOut(tween(160)),
-        ) {
+        EvidenceSection(open) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -742,7 +721,6 @@ private fun EvidenceCard(blocks: List<Block>, onHeaderH: (Int) -> Unit) {
             ) {
                 blocks.filter { it.n != "I" }.forEach { b -> EvGroup(b) }
             }
-        }
         }
     }
 }
@@ -799,21 +777,11 @@ private fun EvGroup(b: com.xlr.k.judge.Block) {
                     color = KY_DIM2,
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text_(text = if (isOpen) "▾" else "▸", fontSize = 11f, lineHeight = 16f, color = KY_DIM2)
+                Text_(text = "▸", fontSize = 11f, lineHeight = 16f, color = KY_DIM2,
+                    modifier = Modifier.disclosureRotation(isOpen))
             }
         }
-        /* 每组展开同理要裁剪——
-           Kuikly 的 expandVertically 不裁子层绘制，不套这层，条目会画到组标题/上一组上面去。 */
-        Box(modifier = Modifier.fillMaxWidth().clipToBounds()) {
-        com.tencent.kuikly.compose.animation.AnimatedVisibility(
-            visible = isOpen,
-            enter = com.tencent.kuikly.compose.animation.expandVertically(
-                animationSpec = tween(220, easing = KY_EASE_OUT),
-            ) + com.tencent.kuikly.compose.animation.fadeIn(tween(160)),
-            exit = com.tencent.kuikly.compose.animation.shrinkVertically(
-                animationSpec = tween(180, easing = KY_EASE_IN),
-            ) + com.tencent.kuikly.compose.animation.fadeOut(tween(120)),
-        ) {
+        EvidenceSection(isOpen, nested = true) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -840,7 +808,6 @@ private fun EvGroup(b: com.xlr.k.judge.Block) {
                 }
             }
         }
-        }
         /* 组与组之间一条极淡的线（子项区里才有的分隔，比卡片边框轻得多） */
         Box(modifier = Modifier.fillMaxWidth().padding(start = 10.dp).height(1.dp).background(veil(0.16f)))
     }
@@ -848,7 +815,7 @@ private fun EvGroup(b: com.xlr.k.judge.Block) {
 
 
 /* ════════════════════════════════════════════════════════════════════════════════
-   滚动条你都不会了？那种非线性的，丝滑的。」）
+   断辞的滚动条
 
    早期版本真源：apps/mobile-web/src/data/phoneAnim.js → initScrollHint()
      · 3px 宽圆角墨条，颜色取 `--ink`（30%→19% 竖向渐变），跟九套皮肤走；
@@ -900,8 +867,9 @@ private fun ScrollHint(state: com.tencent.kuikly.compose.foundation.lazy.LazyLis
                 lit = false
             }
     }
-    val alpha by animateFloatAsState(if (lit) 1f else 0f, tween(260, easing = FastOutSlowInEasing))
-    val prog by animateFloatAsState(target, tween(220, easing = FastOutSlowInEasing))
+    val reduced = UiMotion.reduced
+    val alpha by animateFloatAsState(if (lit) 1f else 0f, tween(if (reduced) 0 else 260, easing = FastOutSlowInEasing))
+    val prog by animateFloatAsState(target, tween(if (reduced) 0 else 220, easing = FastOutSlowInEasing))
     if (alpha <= 0.01f) return
 
     val containerDp = containerPx / dens

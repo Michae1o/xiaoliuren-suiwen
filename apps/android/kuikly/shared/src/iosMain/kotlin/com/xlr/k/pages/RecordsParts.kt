@@ -191,8 +191,11 @@ internal fun RecordsOverlay() {
         }
     }
 
-    val all = remember(ver, Session.recordsOpen) { RecStore.load().reversed() }
-    val dead = remember(ver, Session.recordsOpen) { RecStore.loadDeleted() }
+    val (all, dead) = remember(ver, Session.recordsOpen) {
+        val (live, deleted) = RecStore.loadRaw().partition { it["deleted"].isNullOrEmpty() }
+        live.asReversed() to deleted
+    }
+    val rules = remember(ver, Session.recordsOpen) { RecStore.loadRules() }
     val rows = remember(all, q) {
         if (q.isBlank()) all else all.filter { r ->
             ((r["q"] ?: "") + (r["duanci"] ?: "")).lowercase().contains(q.lowercase())
@@ -373,14 +376,14 @@ internal fun RecordsOverlay() {
                     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
                         RecTab("卦例", tab == "cases") { tab = "cases"; detailId = ""; menuId = "" }
                         Spacer(modifier = Modifier.width(16.dp))
-                        RecTab("准则 " + RecStore.loadRules().size, tab == "rules") { tab = "rules"; detailId = ""; menuId = "" }
+                        RecTab("准则 " + rules.size, tab == "rules") { tab = "rules"; detailId = ""; menuId = "" }
                         Spacer(modifier = Modifier.weight(1f))
                     }
                     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
 
                     when {
                         tab == "rules" -> Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            val rs = RecStore.loadRules()
+                            val rs = rules
                             if (rs.isEmpty()) {
                                 Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
                                     Text_(

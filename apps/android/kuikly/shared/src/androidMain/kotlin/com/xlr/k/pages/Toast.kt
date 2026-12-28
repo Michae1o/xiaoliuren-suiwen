@@ -5,8 +5,6 @@ import androidx.compose.runtime.LaunchedEffect
 import com.tencent.kuikly.compose.animation.core.Animatable
 import com.tencent.kuikly.compose.animation.core.spring
 import com.tencent.kuikly.compose.animation.core.tween
-import com.tencent.kuikly.compose.foundation.background
-import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.layout.Box
 import com.tencent.kuikly.compose.foundation.layout.fillMaxSize
 import com.tencent.kuikly.compose.foundation.layout.padding
@@ -25,10 +23,11 @@ internal fun AppToast() {
     if (msg.isEmpty()) return
     val a = androidx.compose.runtime.remember { Animatable(0f) }
 
-    LaunchedEffect(msg) {
-        a.snapTo(0f)
-        a.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 420f))
-        kotlinx.coroutines.delay(1600)
+    val reduced = UiMotion.reduced
+    LaunchedEffect(msg, reduced) {
+        if (reduced) a.snapTo(1f)
+        else a.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 480f))
+        kotlinx.coroutines.delay(1800)
         a.animateTo(0f, tween(220, easing = KY_EASE_IN))
         if (Session.toast == msg) Session.toast = ""
     }
@@ -36,17 +35,17 @@ internal fun AppToast() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(bottom = 96.dp),
+            .padding(start = 28.dp, end = 28.dp, bottom = 96.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         val v = a.value
-        val sc = 0.94f + 0.06f * v
+        val sc = if (reduced) 1f else 0.94f + 0.06f * v
         val pill = RoundedCornerShape(999.dp)
         Box(
             modifier = Modifier
                 .graphicsLayer {
                     alpha = v.coerceIn(0f, 1f)
-                    translationY = (1f - v) * 14f * density
+                    translationY = if (reduced) 0f else (1f - v) * 12f * density
                     scaleX = sc
                     scaleY = sc
                 }
@@ -54,7 +53,7 @@ internal fun AppToast() {
                 .glassMaterial(pill, popup = true)
                 .padding(horizontal = 17.dp, vertical = 10.dp),
         ) {
-            Text_(text = msg, fontSize = 12f, lineHeight = 19f, color = KY_INK)
+            Text_(text = msg, fontSize = 12.5f, lineHeight = 19f, color = KY_INK, align = com.tencent.kuikly.compose.ui.text.style.TextAlign.Center)
         }
     }
 }

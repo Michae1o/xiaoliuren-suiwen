@@ -13,7 +13,6 @@ import com.tencent.kuikly.compose.animation.core.animateFloatAsState
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.animation.core.spring
 import com.tencent.kuikly.compose.foundation.background
-import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.clickable
 import com.tencent.kuikly.compose.foundation.gestures.detectTapGestures
 import com.tencent.kuikly.compose.foundation.gestures.detectHorizontalDragGestures
@@ -96,42 +95,19 @@ internal fun Modifier.tapSwallow(onTap: () -> Unit = {}): Modifier {
 
 @Composable
 internal fun Modifier.tapNoIndication(onTap: () -> Unit): Modifier {
-    /* ★
-       盘查：全仓 56 处按点击走的是这个 `tapNoIndication`（原本**一点按下反馈都没有**），
-       只有 2 处用了 tapPressable 自己演。与其一个个改，不如把反馈做进这里 ——
-       一处生效、56 个按钮跟着有反馈：
-         · 按下缩到 0.965、透明度压到 0.82（90ms 进，松手 130ms 回）
-         · 用 graphicsLayer 缩放，不参与布局 ⇒ 不会顶动周围元素
-         · tryAwaitRelease 兜住「按着拖出去」，不会卡在按下态 */
-    val cur = rememberUpdatedState(onTap)
     var pressed by remember { mutableStateOf(false) }
-    val s by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
-        animationSpec = tween(if (pressed) 90 else 130, easing = KY_EASE_OUT),
+    val reduced = UiMotion.reduced
+    val progress by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(if (reduced) 0 else if (pressed) 85 else 145, easing = KY_EASE_OUT),
     )
-    val al by animateFloatAsState(
-        targetValue = if (pressed) 0.82f else 1f,
-        animationSpec = tween(if (pressed) 90 else 130, easing = KY_EASE_OUT),
-    )
-    return this
-        .graphicsLayer {
-            scaleX = s
-            scaleY = s
-            alpha = al
-        }
-        .pointerInput(Unit) {
-            detectTapGestures(
-                onPress = {
-                    pressed = true
-                    try {
-                        tryAwaitRelease()
-                    } finally {
-                        pressed = false
-                    }
-                },
-                onTap = { cur.value() },
-            )
-        }
+    val scale = if (reduced) 1f else 1f - progress * 0.035f
+    val opacity = 1f - progress * 0.18f
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+        alpha = opacity
+    }.tapPressable(onPress = { pressed = it }, onTap = onTap)
 }
 
 /* 按下去有反馈的版本（缩放/底色由调用方按 onPress 自己演）：
@@ -164,14 +140,22 @@ internal fun Modifier.pressSpring(
     onTap: () -> Unit,
 ): Modifier {
     var pressed by remember { mutableStateOf(false) }
-    val sc by animateFloatAsState(
-        targetValue = if (pressed) scale else 1f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+    val reduced = UiMotion.reduced
+    val amount by animateFloatAsState(
+        targetValue = if (pressed && scale < 1f) 1f else 0f,
+        animationSpec = when {
+            reduced -> tween(0)
+            pressed -> tween(85, easing = KY_EASE_OUT)
+            else -> spring(dampingRatio = 0.86f, stiffness = 680f)
+        },
     )
+    val sc = if (reduced) 1f else 1f + (scale - 1f) * amount
+    val opacity = if (reduced) 1f - 0.18f * amount else 1f
     return this
         .graphicsLayer {
             scaleX = sc
             scaleY = sc
+            alpha = opacity
         }
         .tapPressable(
             onPress = { pressed = it },
@@ -212,16 +196,18 @@ private fun nowClock() = clockNums(
     Platform.hourCycle?.invoke(),
 )
 
-/** 当前应采用哪个时辰：自己点过就用点的，没点过就按此刻 */
-internal fun ziNow(mode: String): Int =
-    if (mode == "time") (if (Session.ziTouchH1) Session.ziH1 else nowClock().zi)
-    else (if (Session.ziTouchH2) Session.ziH2 else nowClock().zi)
+/** 提示、下拉和选中项读取同一个可观察的时辰。首帧尚未校准时才直接读钟。 */
+internal fun ziNow(mode: String): Int {
+    val zi = if (mode == "time") Session.ziH1 else Session.ziH2
+    return if (zi > 0) zi else nowClock().zi
+}
 
-/** 旧 refreshClock：没手改过就把三个数刷成当前时钟的展示数（只在「时间取数」下自动刷） */
+/** 时辰跟随当前时间，手选后分别保留。只有自动时间取数模式会同步三个数字。 */
 internal fun refreshClockNums() {
-    if (Session.mode != "clock" || Session.numManual) return
     val t = nowClock()
-    Session.setNums(t.raw.map { it.toString() })
+    if (!Session.ziTouchH1) Session.ziH1 = t.zi
+    if (!Session.ziTouchH2) Session.ziH2 = t.zi
+    if (Session.mode == "clock" && !Session.numManual) Session.setNums(t.raw.map { it.toString() })
 }
 
 /** 旧 setMode：状态 + 副作用（暂存/恢复九数、开合详情、清手改标记） */
@@ -246,7 +232,7 @@ internal fun setAskMode(m: String) {
         Session.detailOpen = true
         Session.detailManual = false
     }
-    if (m == "clock") refreshClockNums()
+    refreshClockNums()
     Session.errOn = false
 }
 
@@ -255,29 +241,25 @@ internal fun miniText(mode: String): String = when (mode) {
     "num" -> "报完不要改；报了 0 当 10 取，报了两位数也不重报。记得选起卦时辰。"
     "time" -> "测比赛、考试、事故等有明确官方时间的事，把日期填成事件发生的时间再起卦。"
     else -> {
-        val t = nowClock()
-        val p: (Int) -> String = { x -> if (x < 10) "0$x" else "$x" }
+        // 提示和三个控件订阅同一份显示值。跨分钟时不再保留展开面板那一刻的旧时间。
+        val shown = Session.nums()
+        val hour = ZHI[ziNow(mode) - 1]
         if (Session.numManual) {
-            "手动取数：按 " + Session.nums().joinToString(" / ") + " 起卦 · " + ZHI[t.zi - 1] + "时（收起九数就回到自动）"
+            "手动取数：按 " + shown.joinToString(" / ") + " 起卦 · " + hour + "时（收起九数就回到自动）"
         } else {
-            val tail = if (t.raw.any { it == 0 }) "（0 按 10 取）" else ""
-            "时间取数：现在是 " + t.hh + ":" + p(t.mm) + " ⇒ 按 " + t.raw.joinToString(" / ") +
-                " 起卦" + tail + " · " + ZHI[t.zi - 1] + "时（软件自动读取，起卦以当时为准）"
+            val digits = if (shown.all { it.isNotEmpty() }) shown else nowClock().raw.map { it.toString() }
+            val tail = if ("0" in digits) "（0 按 10 取）" else ""
+            "时间取数：现在是 ${digits[0]}:${digits[1]}${digits[2]} ⇒ 按 " + digits.joinToString(" / ") +
+                " 起卦" + tail + " · " + hour + "时（软件自动读取，起卦以当时为准）"
         }
     }
 }
 
-/* ---------- 起卦方式那一排（时间取数 / 月日时 / 报数） ----------
-   照旧实现的真身搬：**一颗白药丸在格子里滑**（`.seg .spill`），不是每格自己变色。
-   几何/曲线取自 legacy.css L2017–2020 与 38-script placeSpill：
-     left  .42s cubic-bezier(.3,.9,.25,1)
-     width .46s cubic-bezier(.2,1.28,.4,1)   ← 宽度带回弹
-   药丸挂在活动格子的 offsetLeft/offsetWidth 上（这里用 onGloballyPositioned 量）。 */
-private val EASE_PILL_L = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.3f, 0.9f, 0.25f, 1f)
-private val EASE_PILL_W = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.2f, 1.28f, 0.4f, 1f)
-
+/* 一枚活动胶囊跟随手势和选中项，按每个选项实际宽度定位。 */
 @Composable
-internal fun ModeSeg() {
+internal fun ModeSeg(availableWidth: Float) {
+    // 先给右侧两个圆钮留完整热区，再在剩余宽度里等量收窄三格的内边距。
+    val itemPadding = ((availableWidth - 9f * 13.5f - 10f) / 6f).coerceIn(3f, 10f)
     val idx = when (Session.mode) {
         "time" -> 1
         "num" -> 2
@@ -294,73 +276,30 @@ internal fun ModeSeg() {
     val targetL = if (ready) itemX[idx] - rowX else 0f
     val targetW = if (ready) itemW[idx] else 0f
 
-    LaunchedEffect(idx, ready, targetL, targetW) {
-        if (!ready || targetW <= 0f) return@LaunchedEffect
-        if (pillW.value <= 0f) {          /* 首次就位：不播动画 */
-            pillL.snapTo(targetL)
-            pillW.snapTo(targetW)
-            return@LaunchedEffect
-        }
-        /* spring 比 tween 更「丝滑」：起手不愣、末段自己收住，不靠固定时长曲线 */
-        launch {
-            pillL.animateTo(
-                targetL,
-                spring(dampingRatio = 0.90f, stiffness = 210f, visibilityThreshold = 0.5f),
-            )
-        }
-        launch {
-            pillW.animateTo(
-                targetW,
-                spring(dampingRatio = 0.72f, stiffness = 260f, visibilityThreshold = 0.5f),
-            )
-        }
-    }
-
-    /* 药丸可以**直接拿手拖着走**：
-       按下就抓住药丸，手指到哪它到哪；松手时按药丸中心落在哪一格就切到哪一格，
-       剩下的距离交回上面的 spring 收尾。
-         **前缘跟手、后缘拖半拍** ⇒ 药丸被拉长一截（最多 75% 宽），同时略扁一点（scaleY 0.9），
-         松手弹回原长/落格 —— 就是橡皮筋那种「被拉扯」的形变，不是一块硬牌子平移。 */
+    // 点击、松手和取消只走一次落位。重新按下时从当前可见的胶囊取值。
     var rowW by remember { mutableStateOf(0f) }
     var dragL by remember { mutableStateOf<Float?>(null) }
     var dragW by remember { mutableStateOf<Float?>(null) }
-    var dragD by remember { mutableStateOf(0f) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-
-    fun modeOf(i: Int): String = when (i) { 1 -> "time"; 2 -> "num"; else -> "clock" }
-
-    /* 松手收尾：从「拉长的这一刻」弹回目标格（spring 带回弹），落定后再把状态交给 pillL/pillW */
-    fun settlePill(toL: Float, toW: Float) {
-        settleJob?.cancel()
-        val fromL = dragL
-        val fromW = dragW
-        if (fromL == null || fromW == null) {
-            dragL = null
-            dragW = null
-            dragD = 0f
-            return
-        }
-        settleJob = scope.launch {
-            val aL = Animatable(fromL)
-            val aW = Animatable(fromW)
-            launch {
-                aW.animateTo(
-                    toW,
-                    spring(dampingRatio = 0.70f, stiffness = 260f, visibilityThreshold = 0.5f),
-                ) { dragW = value }
-            }
-            aL.animateTo(
-                toL,
-                spring(dampingRatio = 0.86f, stiffness = 220f, visibilityThreshold = 0.5f),
-            ) { dragL = value }
-            pillL.snapTo(toL)
-            pillW.snapTo(toW)
-            dragL = null
-            dragW = null
-            dragD = 0f
+    var dragging by remember { mutableStateOf(false) }
+    var release by remember { mutableStateOf(0) }
+    val reduced = UiMotion.reduced
+    val noStretch = rememberUpdatedState(reduced)
+    LaunchedEffect(idx, ready, targetL, targetW, dragging, release, reduced) {
+        if (dragging || !ready || targetW <= 0f) return@LaunchedEffect
+        dragL?.let { pillL.snapTo(it) }
+        dragW?.let { pillW.snapTo(it) }
+        dragL = null
+        dragW = null
+        if (reduced || pillW.value <= 0f) {
+            pillL.snapTo(targetL)
+            pillW.snapTo(targetW)
+        } else {
+            launch { pillL.animateTo(targetL, spring(dampingRatio = 0.91f, stiffness = 420f, visibilityThreshold = 0.5f)) }
+            pillW.animateTo(targetW, spring(dampingRatio = 0.86f, stiffness = 480f, visibilityThreshold = 0.5f))
         }
     }
+
+    fun modeOf(i: Int): String = when (i) { 1 -> "time"; 2 -> "num"; else -> "clock" }
 
     /* ★★ 口径：「取数方式的轨道高度太低了，手不好点击，要让它的高度
        和右侧圆形按钮的直径一样（36dp），并且和圆钮水平齐平」。
@@ -386,11 +325,12 @@ internal fun ModeSeg() {
                 if (!ready) return@pointerInput
                 var start = 0f
                 var startW = 0f
+                var dragD = 0f
                 detectHorizontalDragGestures(
                     onDragStart = {
-                        settleJob?.cancel()
-                        start = pillL.value
-                        startW = pillW.value
+                        dragging = true
+                        start = dragL ?: pillL.value
+                        startW = dragW ?: pillW.value
                         dragD = 0f
                         dragL = start
                         dragW = startW
@@ -411,22 +351,23 @@ internal fun ModeSeg() {
                             }
                         }
                         setAskMode(modeOf(best))
-                        settlePill(itemX[best] - rowX, itemW[best])
+                        dragging = false
+                        release++
                     },
                     onDragCancel = {
-                        val i = when (Session.mode) { "time" -> 1; "num" -> 2; else -> 0 }
-                        settlePill(itemX[i] - rowX, itemW[i])
+                        dragging = false
+                        release++
                     },
                     onHorizontalDrag = { _, amount ->
                         if (startW <= 0f) return@detectHorizontalDragGestures
                         dragD += amount
                         val d = dragD
                         /* 形变量：位移的 42% 变成宽度，最多长 62%（再多就像橡皮筋横跨两格了，收着点） */
-                        val stretch = kotlin.math.min(kotlin.math.abs(d) * 0.42f, startW * 0.62f)
+                        val stretch = if (noStretch.value) 0f else minOf(kotlin.math.abs(d) * 0.32f, startW * 0.40f)
                         val w = startW + stretch
                         /* 前缘跟手：往右拖 ⇒ 右缘在 start+startW+d；往左拖 ⇒ 左缘在 start+d */
                         val rawL = if (d >= 0f) (start + startW + d) - w else start + d
-                        val maxL = (rowW - w - 4f).coerceAtLeast(0f)
+                        val maxL = (rowW - w).coerceAtLeast(0f)
                         dragW = w
                         dragL = rawL.coerceIn(0f, maxL)
                     },
@@ -438,12 +379,13 @@ internal fun ModeSeg() {
             ((dragW!! - pillW.value) / pillW.value).coerceIn(0f, 0.8f)
         } else 0f
         val pillShape = RoundedCornerShape(999.dp)
+        val compression = 1f - 0.10f * stretchRatio
         Box(
             modifier = Modifier
                 .offset(x = with(dens) { (dragL ?: pillL.value).toDp() })
                 .width(with(dens) { (dragW ?: pillW.value).toDp() })
                 .height(32.dp)
-                .graphicsLayer { scaleY = 1f - 0.10f * stretchRatio }
+                .graphicsLayer { scaleY = compression }
                 .glassMaterial(pillShape, pill = true)
         )
         Row(
@@ -451,9 +393,9 @@ internal fun ModeSeg() {
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SegItem("时间取数", 0, idx == 0, itemX, itemW) { setAskMode("clock") }
-            SegItem("月日时", 1, idx == 1, itemX, itemW) { setAskMode("time") }
-            SegItem("报数", 2, idx == 2, itemX, itemW) { setAskMode("num") }
+            SegItem("时间取数", 0, idx == 0, itemX, itemW, itemPadding) { setAskMode("clock") }
+            SegItem("月日时", 1, idx == 1, itemX, itemW, itemPadding) { setAskMode("time") }
+            SegItem("报数", 2, idx == 2, itemX, itemW, itemPadding) { setAskMode("num") }
         }
     }
 }
@@ -465,6 +407,7 @@ private fun SegItem(
     active: Boolean,
     itemX: MutableList<Float>,
     itemW: MutableList<Float>,
+    itemPadding: Float,
     onClick: () -> Unit,
 ) {
     Box(
@@ -473,8 +416,8 @@ private fun SegItem(
                 itemX[i] = c.localToRoot(Offset.Zero).x
                 itemW[i] = c.size.width.toFloat()
             }
-            .padding(horizontal = 10.dp, vertical = 6.5.dp)
             .tapNoIndication { onClick() }
+            .padding(horizontal = itemPadding.dp, vertical = 6.5.dp)
     ) {
         Text_(
             text = label,
@@ -483,6 +426,7 @@ private fun SegItem(
             lineHeight = 19f,
             color = if (active) KY_INK else KY_DIM,
             weight = if (active) 600 else 400,
+            maxLines = 1,
         )
     }
 }
@@ -495,11 +439,11 @@ internal fun BgFold() {
     /* 早期版本 `transition:transform .22s var(--ease)` —— 箭头是转的，不是换字符 */
     val rot by animateFloatAsState(
         targetValue = if (Session.bgOpen) 90f else 0f,
-        animationSpec = tween(220, easing = KY_EASE_OUT),
+        animationSpec = tween(if (UiMotion.reduced) 0 else 220, easing = KY_EASE_OUT),
     )
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().tapNoIndication { Session.bgOpen = !Session.bgOpen },
+            modifier = Modifier.fillMaxWidth().height(44.dp).tapNoIndication { Session.bgOpen = !Session.bgOpen },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             /* 早期版本是原生 <details><summary> + `summary::before{content:"▸"}`：
@@ -513,14 +457,13 @@ internal fun BgFold() {
                 modifier = Modifier.graphicsLayer { rotationZ = rot },
             )
             Spacer(modifier = Modifier.width(7.dp))
-            Text_(text = "补充背景（选填，越具体越准）", fontSize = 14f, color = KY_DIM2)
+            Text_(text = "补充背景（选填，越具体越准）", fontSize = 14f, lineHeight = 24f, color = KY_DIM)
         }
         /* 展开/收起走缓动：外层高度做动画、内容按自然尺寸裁切（不重排） */
-        val h by animateFloatAsState(if (Session.bgOpen) BG_H else 0f, tween(260, easing = KY_EASE_OUT))
+        val h by animateFloatAsState(if (Session.bgOpen) BG_H else 0f, tween(if (UiMotion.reduced) 0 else 260, easing = KY_EASE_IO))
         if (h > 0.5f) {
             Box(modifier = Modifier.fillMaxWidth().height(h.dp).clipToBounds()) {
                 Column(modifier = Modifier.fillMaxWidth().requiredHeight(BG_H.dp)) {
-                    Spacer(modifier = Modifier.height(8.dp))
                     /* ：不要浅色文本框底、不要边——跟主问题输入区一样，纯文字 */
                     Box(modifier = Modifier.fillMaxWidth()) {
                         if (Session.bg.isEmpty()) {
@@ -550,12 +493,14 @@ internal fun BgFold() {
 }
 
 /* ---------- 详情面板：九数 / 日期 / 时辰 + 提示 ---------- */
-/* 面板总高（dp）：10 间距 + 1 分割线 + 12 上边距 + 17 标题 + 10 + 34 控件行 + 10 + 34 时辰行 + 10 + 54 提示(3 行) */
-internal const val DT_H = 192f
+/* 面板总高（dp）：10 间距 + 1 分割线 + 12 上边距 + 17 标题 + 10 + 40 控件行 + 10 + 40 时辰行 + 10 + 54 提示(3 行) */
+internal const val DT_H = 204f
+// 标题上下各 2dp，加上 44dp 热区。整张卡的高度和文字中心保持原位。
+internal fun expandedCardHeight() = 48f + (if (Session.bgOpen) BG_H else 0f) + DT_H + 10f + 40f
 
 @Composable
 internal fun DetailPanel() {
-    val h by animateFloatAsState(if (Session.detailOpen) DT_H else 0f, tween(280, easing = KY_EASE_OUT))
+    val h by animateFloatAsState(if (Session.detailOpen) DT_H else 0f, tween(if (UiMotion.reduced) 0 else 280, easing = KY_EASE_OUT))
     if (h <= 0.5f) return
     Box(modifier = Modifier.fillMaxWidth().height(h.dp).clipToBounds()) {
         Column(modifier = Modifier.fillMaxWidth().requiredHeight(DT_H.dp)) {
@@ -573,12 +518,12 @@ internal fun DetailPanel() {
                         PickerPill("${Session.dtDay} 日", 70f) { Session.picker = "day" }
                     }
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        NumStep(0)
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        NumStep(0, Modifier.weight(1f))
                         Spacer(modifier = Modifier.width(6.dp))
-                        NumStep(1)
+                        NumStep(1, Modifier.weight(1f))
                         Spacer(modifier = Modifier.width(6.dp))
-                        NumStep(2)
+                        NumStep(2, Modifier.weight(1f))
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -596,18 +541,18 @@ internal fun DetailPanel() {
 
 /* 一个数：− / 值 / +（旧 numStep.js 的玻璃步进；范围 0–99） */
 @Composable
-private fun NumStep(i: Int) {
+private fun NumStep(i: Int, modifier: Modifier) {
     val cur = Session.nums().getOrElse(i) { "" }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .glassMaterial(RoundedCornerShape(999.dp), control = true),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(modifier = Modifier.width(30.dp).height(34.dp).tapNoIndication {  stepNum(i, -1) }, contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.weight(1f).height(40.dp).tapNoIndication {  stepNum(i, -1) }, contentAlignment = Alignment.Center) {
             Text_(text = "−", fontSize = 15f, lineHeight = 20f, color = KY_DIM)
         }
-        Box(modifier = Modifier.width(46.dp).height(34.dp)) {
+        Box(modifier = Modifier.weight(1.18f).height(40.dp)) {
             if (cur.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text_(text = "—", fontSize = 15f, lineHeight = 20f, color = KY_DIM2)
@@ -633,7 +578,7 @@ private fun NumStep(i: Int) {
                 singleLine = true,
             )
         }
-        Box(modifier = Modifier.width(30.dp).height(34.dp).tapNoIndication {  stepNum(i, 1) }, contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.weight(1f).height(40.dp).tapNoIndication {  stepNum(i, 1) }, contentAlignment = Alignment.Center) {
             Text_(text = "+", fontSize = 15f, lineHeight = 20f, color = KY_DIM)
         }
     }
@@ -682,7 +627,7 @@ private fun NumCell(i: Int) {
         Session.numsStash?.getOrElse(i) { "" } ?: ""
     }
     /* ＋「123 也别写了，留空」⇒ 格子透明、不写占位。 */
-    Box(modifier = Modifier.width(40.dp).height(26.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.width(44.dp).height(32.dp), contentAlignment = Alignment.Center) {
         com.tencent.kuikly.compose.foundation.text.BasicTextField(
             value = cur,
             onValueChange = { raw ->
@@ -721,7 +666,7 @@ internal fun PickerPill(label: String, w: Float, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .width(w.dp)
-            .height(34.dp)
+            .height(40.dp)
             .clip(RoundedCornerShape(999.dp))
             .glassMaterial(RoundedCornerShape(999.dp), control = true)
             .tapNoIndication {  onClick() },
@@ -740,7 +685,7 @@ internal fun CatCapsule() {
     val label = CAT_OPTS.firstOrNull { it.first == Session.catSel }?.second ?: "事类·自动"
     Row(
         modifier = Modifier
-            .height(34.dp)
+            .height(40.dp)
             .clip(RoundedCornerShape(999.dp))
             .glassMaterial(RoundedCornerShape(999.dp), control = true)
             .padding(horizontal = 11.dp)
@@ -812,14 +757,15 @@ internal fun AskPicker() {
     var mounted by remember { mutableStateOf(false) }
     var shown by remember { mutableStateOf("cat") }
     val p = remember { Animatable(0f) }
-    LaunchedEffect(Session.picker) {
+    val reduced = UiMotion.reduced
+    LaunchedEffect(Session.picker, reduced) {
         val k = Session.picker
         if (k != null) {
             shown = k
             mounted = true
-            p.animateTo(1f, tween(280, easing = KY_EASE_OUT))
+            if (reduced) p.snapTo(1f) else p.animateTo(1f, tween(280, easing = KY_EASE_OUT))
         } else if (mounted) {
-            p.animateTo(0f, tween(200, easing = KY_EASE_IN))
+            if (reduced) p.snapTo(0f) else p.animateTo(0f, tween(200, easing = KY_EASE_IN))
             mounted = false
         }
     }
@@ -827,21 +773,22 @@ internal fun AskPicker() {
     val kind = shown
     val items = pickerItems(kind)
     val sel = pickerSelected(kind)
-    val sheetPx = with(LocalDensity.current) { 452.dp.toPx() }
+    val presence = p.value
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0f, 0f, 0f, 0.34f * p.value))
+                .background(Color(0f, 0f, 0f, 0.34f * presence))
                 .tapSwallow { Session.picker = null }
         )
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .graphicsLayer { translationY = sheetPx * (1f - p.value) }
+                .graphicsLayer { translationY = size.height * (1f - presence) }
                 .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                 .background(KY_BG)
+                .padding(bottom = if (Platform.imeVisible) 0.dp else SystemBarSpace.bottom.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 18.dp),
@@ -854,7 +801,7 @@ internal fun AskPicker() {
                     fontSize = 12.5f,
                     lineHeight = 20f,
                     color = KY_DIM2,
-                    modifier = Modifier.tapNoIndication { Session.picker = null },
+                    modifier = Modifier.tapNoIndication { Session.picker = null }.padding(vertical = 12.dp, horizontal = 6.dp),
                 )
             }
             Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))

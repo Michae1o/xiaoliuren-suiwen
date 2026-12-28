@@ -23,10 +23,16 @@ final class DrawerModel: ObservableObject {
             guard let self else { return }
             if !self.open && self.progress.prog <= 0.001 {
                 self.mounted = false
+                // 面板滑出视口以后再复位，防止收起详情或回收站时闪回列表。
+                self.detailId = ""
+                self.ruleId = ""
+                self.trashPage = false
+                self.exitSelect()
             }
         }
         unmountWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
+        let delay = UIAccessibility.isReduceMotionEnabled ? 0.0 : 0.36
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func ensureMounted() {
@@ -99,6 +105,7 @@ final class DrawerModel: ObservableObject {
         let id: String, q: String, bg: String, gua: String, cat: String
         let t: String, duanci: String, fb: String, note: String, ans: String
         let rv: String, rvErr: String
+        let draft: String, draftState: String, draftNote: String
         let thread: [[String]]
     }
     struct RuleItem: Identifiable, Equatable {
@@ -117,7 +124,7 @@ final class DrawerModel: ObservableObject {
         return recs.filter { ($0.q + $0.duanci).lowercased().contains(s.lowercased()) }
     }
 
-    var detail: RecItem? { filtered.first { $0.id == detailId } ?? recs.first { $0.id == detailId } }
+    var detail: RecItem? { detailId.isEmpty ? nil : recs.first { $0.id == detailId } }
 
     /// 准则详情页（和卦例一样：列表只出关键句，点进去看依据与来源）
     @Published var ruleId: String = ""
@@ -177,6 +184,7 @@ final class DrawerModel: ObservableObject {
             rs.append(RecItem(id: s("id"), q: s("q"), bg: s("bg"), gua: s("gua"), cat: s("cat"),
                               t: s("t"), duanci: s("duanci"), fb: s("fb"), note: s("note"),
                               ans: s("ans"), rv: s("rv"), rvErr: s("rvErr"),
+                              draft: s("draft"), draftState: s("draftState"), draftNote: s("draftNote"),
                               thread: (r["thread"] as? [[String]]) ?? []))
         }
         var ls: [RuleItem] = []
@@ -201,8 +209,8 @@ final class DrawerModel: ObservableObject {
                 if rs.isEmpty { self.selecting = false }
             }
         }
-        if open {
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { apply() }
+        if open && !UIAccessibility.isReduceMotionEnabled {
+            withAnimation(xlrSpringUI) { apply() }
         } else {
             apply()
         }
@@ -213,11 +221,29 @@ final class DrawerModel: ObservableObject {
                                         userInfo: ["k": k, "v": v])
     }
     func sync() { act("sync", "") }
+
+    func openReading(_ id: String) {
+        sync()
+        guard recs.contains(where: { $0.id == id }) else { return }
+        xlrEndEditing()
+        exitSelect()
+        trashPage = false
+        tab = "cases"
+        ruleId = ""
+        menuId = ""
+        swipeId = ""
+        swipeDx = 0
+        detailId = id
+        act("open", "")
+        open = true
+    }
 }
 
 struct NativeDrawer: View {
     @ObservedObject var m: AskCardModel          // 只借它的皮肤色
     @ObservedObject var s: DrawerModel
+    let topInset: CGFloat
+    let bottomInset: CGFloat
 
     @State private var closing = false
     @FocusState private var searchFocused: Bool
@@ -239,6 +265,13 @@ struct NativeDrawer: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
         }
+        .accessibilityAction(.escape) {
+            if !s.detailId.isEmpty { s.detailId = "" }
+            else if !s.ruleId.isEmpty { s.ruleId = "" }
+            else if s.selecting { s.exitSelect() }
+            else if s.trashPage { s.trashPage = false }
+            else if s.open { close() }
+        }
         .onChange(of: searchFocused) { f in
             if f { TapOutsideToDismiss.shared.install() } else { TapOutsideToDismiss.shared.remove() }
         }
@@ -251,7 +284,7 @@ struct NativeDrawer: View {
         }
         .onChange(of: s.open) { on in
             if on { s.ensureMounted() }
-            withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.86)) {
+            withAnimation(reduceTabMotion ? nil : .interactiveSpring(response: 0.34, dampingFraction: 0.86)) {
                 s.progress.prog = on ? 1 : 0
             }
             if on {
@@ -261,13 +294,9 @@ struct NativeDrawer: View {
                 searchFocused = false
                 xlrEndEditing()
                 TapOutsideToDismiss.shared.remove()
-                s.detailId = ""
                 s.menuId = ""
                 s.swipeId = ""
                 s.swipeDx = 0
-                s.exitSelect()
-                /* 抽屉收起 ⇒ 回收站页也退回去，下次打开还是记录页 */
-                s.trashPage = false
             }
         }
     }
@@ -318,6 +347,7 @@ struct NativeDrawer: View {
             ZStack(alignment: .top) {
                 if let d = s.detail {
                     RecDetailView(m: m, s: s, r: d)
+                        .id(d.id)
                         .transition(
                             reduceTabMotion
                                 ? .opacity
@@ -338,7 +368,7 @@ struct NativeDrawer: View {
                         )
                 } else if s.trashPage {
                     trashPage
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(reduceTabMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 } else {
                     casesPage
                         .transition(.opacity)
@@ -363,6 +393,9 @@ struct NativeDrawer: View {
                 }
             }
         }
+        // 详情页自己处理键盘和底部手势区。列表、回收站与批量操作栏统一避让。
+        .padding(.top, max(0, topInset - 46))
+        .padding(.bottom, inDetail ? 0 : bottomInset)
         .frame(width: panelW)
         .clipShape(RightRoundedRect(radius: 26))
     }
@@ -496,11 +529,7 @@ struct NativeDrawer: View {
             .padding(.bottom, 10)
 
             if s.dead.isEmpty {
-                Text("回收站是空的。")
-                    .font(.system(size: 13))
-                    .foregroundColor(m.dim2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(20)
+                emptyState("回收站是空的", detail: "删掉的卦例会先放在这里。")
                     .transition(.opacity)
                 Spacer(minLength: 0)
             } else {
@@ -605,8 +634,9 @@ struct NativeDrawer: View {
                     strokeWidth: 0.6
                 )
         }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.45)
+        .buttonStyle(GlassPressStyle(nativeGlass: true))
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.56)
     }
 
     private func miniCapsule(_ t: String, danger: Bool, tap: @escaping () -> Void) -> some View {
@@ -616,7 +646,7 @@ struct NativeDrawer: View {
                 .font(.system(size: 11))
                 .foregroundColor(danger ? dangerRed : m.ink)
                 .padding(.horizontal, 10)
-                .frame(height: 26)
+                .frame(height: 30)
                 .liquidGlass(
                     in: Capsule(),
                     tint: danger ? dangerRed.opacity(0.09) : nil,
@@ -625,8 +655,10 @@ struct NativeDrawer: View {
                     strokeColor: (danger ? dangerRed.opacity(0.36) : m.edge.opacity(0.5)),
                     strokeWidth: 0.6
                 )
+                .frame(height: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPressStyle(nativeGlass: true))
     }
 
     /* 设置入口在抽屉**底部**（Kuikly 那版就是这样：48 高一行，齿轮 + 设置 + 缺 Key 小圆点） */
@@ -668,9 +700,25 @@ struct NativeDrawer: View {
                         .foregroundColor(m.ink)
                         .accentColor(m.ink)
                         .focused($searchFocused)
+                        .accessibilityLabel("搜索卦例")
+                }
+                if !s.q.isEmpty {
+                    Button {
+                        s.q = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundColor(m.dim)
+                            .frame(width: 36, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除搜索")
+                    .transition(.opacity)
                 }
             }
-            .padding(.horizontal, 15)
+            .padding(.leading, 15)
+            .padding(.trailing, s.q.isEmpty ? 15 : 6)
             .frame(height: 44)
             /* 搜索栏也用系统液态玻璃 */
             .background { searchBg }
@@ -754,19 +802,63 @@ struct NativeDrawer: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    private func emptyState(_ title: String, detail: String, button: String? = nil,
+                            action: @escaping () -> Void = {}) -> some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                Path { path in
+                    path.move(to: CGPoint(x: 4, y: 27))
+                    path.addCurve(to: CGPoint(x: 34, y: 9), control1: CGPoint(x: 18, y: 27), control2: CGPoint(x: 21, y: 9))
+                    path.addCurve(to: CGPoint(x: 64, y: 19), control1: CGPoint(x: 47, y: 9), control2: CGPoint(x: 50, y: 19))
+                }
+                .stroke(m.accent.opacity(0.35), lineWidth: 1)
+                Circle().fill(m.accent.opacity(0.6)).frame(width: 3.4, height: 3.4).position(x: 12, y: 24)
+                Circle().fill(m.accent).frame(width: 5, height: 5).position(x: 34, y: 9)
+                Circle().fill(m.accent.opacity(0.63)).frame(width: 3.2, height: 3.2).position(x: 57, y: 18)
+            }
+            .frame(width: 68, height: 34)
+            .accessibilityHidden(true)
+            Text(title)
+                .font(.system(size: 18, weight: .semibold, design: .serif))
+                .kerning(1)
+                .foregroundColor(m.ink)
+                .padding(.top, 10)
+            Text(detail)
+                .font(.system(size: 12.5))
+                .lineSpacing(5)
+                .foregroundColor(m.dim)
+                .multilineTextAlignment(.center)
+                .padding(.top, 7)
+            if let button {
+                Button(action: action) {
+                    Text(button)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(m.accent)
+                        .padding(.horizontal, 12)
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 6)
+            }
+        }
+        .padding(.top, 42)
+        .padding(.horizontal, 18)
+        .frame(maxWidth: .infinity)
+    }
+
     @ViewBuilder
     private var body_list: some View {
         if s.tab == "rules" {
             rulesList
         } else if s.filtered.isEmpty {
-            Text(s.q.isEmpty
-                 ? "还没有记录。\n每起一卦都会自动记进这里。事后回来标一下准不准——错的卦才值钱。"
-                 : "没有匹配「\(s.q)」的记录。")
-                .font(.system(size: 13))
-                .lineSpacing(5)
-                .foregroundColor(m.dim2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
+            if s.q.trimmingCharacters(in: .whitespaces).isEmpty {
+                emptyState("还没有卦例", detail: "起卦后，卦例会自动记在这里。")
+            } else {
+                emptyState("没找到匹配的卦例", detail: "换个关键词，或查看全部卦例。", button: "清除搜索") {
+                    s.q = ""
+                }
+            }
             Spacer(minLength: 0)
         } else {
             let groups = s.grouped()
@@ -834,12 +926,9 @@ struct NativeDrawer: View {
     private var rulesList: some View {
         Group {
             if s.rules.isEmpty {
-                Text("还没有准则。\n准则只从【你确认过的复盘】里来——不自动写、不偷偷学。")
-                    .font(.system(size: 13))
-                    .lineSpacing(5)
-                    .foregroundColor(m.dim2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(20)
+                emptyState("还没有准则", detail: "只有你确认的复盘，才会写入准则。", button: "返回卦例") {
+                    s.tab = "cases"
+                }
                 Spacer(minLength: 0)
             } else {
                 ScrollView {
@@ -1254,12 +1343,13 @@ private struct RecMenu: View {
 }
 
 private struct DrawerPressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var ink: Color
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(ink.opacity(configuration.isPressed ? 0.06 : 0))
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
@@ -1376,6 +1466,7 @@ private struct DetailBottomKey: PreferenceKey {
 
 /// 「点抽屉任意地方收键盘」：挂一个 window 级的 tap。
 /// 为什么不用 SwiftUI 的 onTapGesture：这层是自绘界面，输入控件（UITextView）与面板上的
+/// 手势都会把它吃掉，实测点哪都收不回来。
 /// 落在输入框 / 按钮上的那一下直接放过 —— 否则点一下输入框自己就把键盘收了。
 final class TapOutsideToDismiss: NSObject, UIGestureRecognizerDelegate {
     static let shared = TapOutsideToDismiss()
@@ -1556,6 +1647,8 @@ private struct RecDetailView: View {
                     }
                     .padding(.top, 12)
 
+                    if !r.draftState.isEmpty { readingDraft }
+
                     /* 断辞阅读区 */
                     detailEyebrow("断辞")
                         .padding(.top, 20)
@@ -1597,7 +1690,7 @@ private struct RecDetailView: View {
                                     SelectableBodyText(pendingQ, size: 12.5, color: m.ink, spacing: 4, weight: .medium)
                                 }
                                 if s.live.isEmpty {
-                                    ThreeDots(color: m.dim2).padding(.top, 4)
+                                    WaitingPhrase(color: m.ink).padding(.top, 4)
                                 } else {
                                     SelectableBodyText(s.live, size: 12.5, color: m.dim, spacing: 5)
                                 }
@@ -1893,32 +1986,22 @@ private struct RecDetailView: View {
 
                     LiquidGlassContainer(spacing: 8) {
                         HStack(spacing: 8) {
-                            ZStack(alignment: .leading) {
-                                if followQ.isEmpty {
-                                    Text("接着问一句…")
-                                        .font(.system(size: 13.5))
-                                        .foregroundColor(m.dim2)
-                                }
-                                TextField("", text: $followQ)
-                                    .font(.system(size: 13.5))
-                                    .foregroundColor(m.ink)
-                                    .submitLabel(.send)
-                                    .onSubmit { sendFollow() }
-                            }
-                            .padding(.horizontal, 15)
-                            .frame(height: 40)
-                            .liquidGlass(
-                                in: Capsule(),
+                            LiquidGlassSurface(
+                                shape: Capsule(),
+                                tint: m.surface.opacity(m.dark ? 0.22 : 0.14),
                                 interactive: true,
                                 fallbackFill: m.ctl,
                                 strokeColor: m.edge.opacity(0.55),
                                 strokeWidth: 0.6
                             )
+                            .frame(maxWidth: .infinity).frame(height: 40)
 
                             /* 问着时只转三点，不写「问着呢」 */
                             if followBusy {
-                                ThreeDots(color: m.accent)
+                                ProgressView()
+                                    .tint(m.accent)
                                     .frame(width: 36, height: 36)
+                                    .accessibilityLabel("追问中")
                             } else {
                                 Button {
                                     guard followReady else { return }
@@ -1939,10 +2022,36 @@ private struct RecDetailView: View {
                                         .opacity(followReady ? 1 : 0.35)
                                         .animation(.easeOut(duration: 0.16), value: followReady)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle(nativeGlass: true))
+                                .disabled(!followReady)
+                                .accessibilityLabel("发送追问")
                             }
                         }
                     }
+                    .overlay(alignment: .leading) {
+                        ZStack(alignment: .leading) {
+                            TextField("", text: $followQ)
+                                .textFieldStyle(.plain)
+                                .foregroundStyle(m.ink)
+                                .tint(m.accent)
+                                .submitLabel(.send)
+                                .onSubmit { sendFollow() }
+                                .accessibilityLabel("接着问")
+                                .accessibilityIdentifier("record.follow.input")
+                            if followQ.isEmpty {
+                                Text("接着问一句…")
+                                    .foregroundStyle(m.dim)
+                                    .lineLimit(1)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .font(.system(size: 13.5))
+                        .padding(.horizontal, 15)
+                        .frame(height: 40)
+                        .padding(.trailing, 36 + 8)
+                    }
+                    .environment(\.colorScheme, m.dark ? .dark : .light)
                     .padding(.horizontal, 18)
                     .padding(.bottom, kbH > 0 ? (detailBottom > 0 ? kbOverlap + 8 : kbH + 8) : max(12, safeBottom))
                 }
@@ -1998,6 +2107,23 @@ private struct RecDetailView: View {
         }
     }
 
+    // 草稿和本机速断分开展示，不把中断的回答标成正式断辞。
+    private var readingDraft: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            detailEyebrow(r.draftState == "busy" ? "模型推演" : "未完成的解卦")
+            if !r.draft.isEmpty {
+                DocBlocksView(m: m, raw: r.draft, bigFirst: false, selectable: true, compact: true)
+            }
+            Text(r.draftNote).font(.system(size: 12)).foregroundColor(m.dim)
+            if r.draftState == "pending" {
+                setBtn("查询结果", primary: true) { s.act("readingQuery", r.id) }
+            } else if r.draftState == "interrupted" {
+                setBtn("重新解卦", primary: false) { s.act("readingRetry", r.id) }
+            }
+        }
+        .padding(.top, 20)
+    }
+
     private func setBtn(_ t: String, primary: Bool, danger: Bool = false, tap: @escaping () -> Void) -> some View {
         let dangerRed = Color(.sRGB, red: 0.72, green: 0.20, blue: 0.16)
         return Button(action: {
@@ -2051,10 +2177,10 @@ private struct DrawerBackdrop: View {
 }
 
 /// 等待态：清雅候语 + ChatGPT 式流光掠过字面（详情页复盘 / 追问共用）
-struct ThreeDots: View {
+struct WaitingPhrase: View {
     var color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var sweep: CGFloat = -0.6
+    @Environment(\.scenePhase) private var scenePhase
     @State private var idx: Int = Int.random(in: 0..<Self.phrases.count)
 
     private static let phrases = [
@@ -2065,47 +2191,34 @@ struct ThreeDots: View {
     ]
 
     var body: some View {
-        let text = Self.phrases[idx % Self.phrases.count]
-        Text(text)
+        let moving = !reduceMotion && scenePhase == .active
+        let label = Text(Self.phrases[idx])
             .font(.system(size: 12.5, design: .serif))
             .kerning(0.6)
-            .foregroundColor(reduceMotion ? color : color.opacity(0.42))
-            .overlay(
-                Group {
-                    if !reduceMotion {
+        label
+            .foregroundColor(color.opacity(moving ? 0.68 : 1))
+            .overlay {
+                if moving {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { clock in
+                        let elapsed = clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.91)
+                        let phase = CGFloat(min(elapsed / 1.75, 1))
                         GeometryReader { g in
-                            let w = g.size.width
-                            LinearGradient(
-                                colors: [.clear, color, Color.white.opacity(0.95), color, .clear],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                            .frame(width: max(36, w * 0.48))
-                            .offset(x: sweep * w)
+                            LinearGradient(colors: [.clear, color, .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: g.size.width * 0.55)
+                                .offset(x: (1.55 * phase - 0.55) * g.size.width)
                         }
-                        .mask(
-                            Text(text)
-                                .font(.system(size: 12.5, design: .serif))
-                                .kerning(0.6)
-                        )
-                        .allowsHitTesting(false)
                     }
-                }
-            )
-            .onAppear {
-                guard !reduceMotion else { return }
-                sweep = -0.6
-                withAnimation(.linear(duration: 1.65).repeatForever(autoreverses: false)) {
-                    sweep = 1.45
+                    .mask(label)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
-            .task {
+            .task(id: moving) {
+                guard moving else { return }
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 2_600_000_000)
-                    if Task.isCancelled { break }
-                    withAnimation(.easeInOut(duration: 0.24)) {
-                        idx = (idx + 1) % Self.phrases.count
-                    }
+                    do { try await Task.sleep(nanoseconds: 2_600_000_000) }
+                    catch { return }
+                    idx = (idx + 1) % Self.phrases.count
                 }
             }
     }

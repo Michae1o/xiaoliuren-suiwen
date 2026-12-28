@@ -3,25 +3,27 @@ import UIKit
 
 /// 原生「起卦卡」（壹页底部那张输入卡 + 详情）。
 ///
-/// 详情按钮 36 / 起卦圆 42 命中 48 / 事类 52 / 详情面板 204 / 输入 16·27.2），
+/// 详情按钮 36 / 起卦圆 36 命中 44 / 事类 52 / 详情面板 204 / 输入 16·27.2），
 /// 玻璃材质照 `Skin.glassMaterial` 那三层（面色 + 竖向 rim 渐变 + 横向边光 + 1px 描边）复刻。
 /// 颜色不写死：Kotlin 换肤时把当前皮肤那组色值推过来（xlrAskSkin）。
 struct NativeAskCard: View {
 
     @ObservedObject var m: AskCardModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 卡当前在不在屏幕上（Kuikly 的 xlrAskVis）。不在就不许有任何输入框留着焦点。
     var active: Bool = true
+    let available: CGSize
 
     @State private var fieldH: CGFloat = 60
-    @State private var detailH: CGFloat = 0
+    @State private var panelH: CGFloat = 178
     @State private var cellFrames: [Int: CGRect] = [:]
     @State private var displayMode: Int = 0
     @State private var dragRect: CGRect? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            greeting
-            card
+            fittingGreeting
+            card.layoutPriority(1)
             if !m.err.isEmpty {
                 Text(m.err)
                     .font(.system(size: 11.5))
@@ -39,7 +41,25 @@ struct NativeAskCard: View {
         .onAppear { displayMode = m.mode }
         .onChange(of: m.mode) { v in
             if #available(iOS 26.0, *) { return }
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { displayMode = v }
+            withAnimation(reduceMotion ? nil : xlrSpringUI) { displayMode = v }
+        }
+    }
+
+    // 只在顶栏与卡片之间排版。先收留白，再让整段问候语让位，不裁半行字。
+    @ViewBuilder
+    private var fittingGreeting: some View {
+        if #available(iOS 16.0, *) {
+            ViewThatFits(in: .vertical) {
+                greeting.padding(.bottom, 36)
+                greeting.padding(.bottom, 12)
+                Color.clear.frame(height: 0)
+            }
+        } else {
+            let extra: CGFloat = m.moreOpen ? detailHeight : (m.mode == 2 ? 50 : 0)
+            let room = available.height - fieldH - 60 - extra - (m.err.isEmpty ? 0 : 46)
+            if room >= 132 {
+                greeting.padding(.bottom, min(36, room - 120))
+            }
         }
     }
 
@@ -60,7 +80,7 @@ struct NativeAskCard: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 36)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var card: some View {
@@ -68,12 +88,14 @@ struct NativeAskCard: View {
             field
             Spacer().frame(height: 6)
             mainRow
-            if m.mode == 2 && !m.moreOpen { numCompact }
+            if m.mode == 2 && !m.moreOpen {
+                numCompact.transition(.opacity)
+            }
             /* 用条件插入 + 外层 .animation：插入那一帧整张卡就跟着长，和键盘收起是同一时刻起步
                （之前用固定高度容器 + 事后量高度，量到之前高度一直是 0 ⇒ 键盘先收完、卡才长，
                看着就是「先合起来再展开」）。裁切在外层，收起时内容不会露到卡外。 */
             if m.moreOpen {
-                detail
+                fittingDetail
                     .clipped()
                     .transition(.opacity)
             }
@@ -81,7 +103,8 @@ struct NativeAskCard: View {
         .padding(.horizontal, 14)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: m.moreOpen)
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: m.moreOpen)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: m.mode == 2 && !m.moreOpen)
         .background(cardGlass)
         /* 把卡片的屏幕矩形报给 Kotlin：开屏那颗球要落在它上面（以前是 Kuikly 自己量，
            卡改成原生之后没人报了 ⇒ 小球没有落点，整段动画错乱）。 */
@@ -89,20 +112,6 @@ struct NativeAskCard: View {
             Color.clear.preference(key: AskRectKey.self, value: g.frame(in: .global))
         })
         .onPreferenceChange(AskRectKey.self) { r in m.reportRect(r) }
-    }
-
-    /* 详情：高度做缓动 + 内容裁切（照 Kuikly 的 expH/clipToBounds）。
-       直接 if moreOpen { detail } 的话，收起那 260ms 里内容还是原高度，
-       先在卡片下沿露出来，才被卡片裁掉 —— 用户看到的就是「字残留」。 */
-    private var detailBlock: some View {
-        detail
-            .background(GeometryReader { g in
-                Color.clear.preference(key: DetailHKey.self, value: g.size.height)
-            })
-            .frame(height: m.moreOpen ? detailH : 0, alignment: .top)
-            .clipped()
-            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: m.moreOpen)
-            .onPreferenceChange(DetailHKey.self) { h in if h > 1 { detailH = h } }
     }
 
     // MARK: - 卡面玻璃（iOS 26+ 走系统原生液态玻璃，低版本照 Skin.glassMaterial 三层）
@@ -157,7 +166,7 @@ struct NativeAskCard: View {
                 Text("问具体的事。例如「我这次面试能过吗」")
                     .font(.system(size: 16))
                     .foregroundColor(m.dim2)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .allowsHitTesting(false)
             }
             GrowingTextView(
@@ -171,13 +180,14 @@ struct NativeAskCard: View {
                     let rows = min(4, max(1, Int((h / 27.2).rounded())))
                     let box = 30 + CGFloat(rows - 1) * 27.2 + 30
                     if abs(box - fieldH) > 0.5 {
-                        withAnimation(.easeOut(duration: 0.14)) { fieldH = box }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { fieldH = box }
                     }
                 },
                 onSubmit: { castNow() },
                 editable: active
             )
             .frame(height: fieldH - 30)
+            .accessibilityLabel("所问之事")
         }
         .frame(height: fieldH, alignment: .topLeading)
         .onChange(of: m.q) { _ in m.push("q", m.q) }
@@ -190,10 +200,11 @@ struct NativeAskCard: View {
             modeTrack
             Spacer(minLength: 0)
             LiquidGlassContainer(spacing: 8) {
-                HStack(spacing: 8) {
+                HStack(spacing: 0) {
                     detailButton
                     goButton
                 }
+                .padding(.horizontal, -4)
             }
         }
         .frame(height: 36)
@@ -222,7 +233,7 @@ struct NativeAskCard: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .controlSize(.regular)
-            .fixedSize(horizontal: true, vertical: false)
+            .fixedSize(horizontal: available.width >= 316, vertical: false)
         } else {
             legacyModeTrack
         }
@@ -234,7 +245,9 @@ struct NativeAskCard: View {
                 Text(m.modeTitles[i])
                     .font(.system(size: 13.5, weight: m.mode == i ? .semibold : .regular))
                     .foregroundColor(m.mode == i ? m.ink : m.dim)
-                    .padding(.horizontal, 10)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+                    .padding(.horizontal, available.width < 304 ? 6 : 10)
                     .frame(height: 32)
                     .background(GeometryReader { g in
                         Color.clear.preference(
@@ -245,7 +258,7 @@ struct NativeAskCard: View {
                     .contentShape(Rectangle())
                     .onTapGesture {
                         xlrHaptic(.light)
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        withAnimation(reduceMotion ? nil : xlrSpringUI) {
                             m.mode = i
                         }
                         m.push("mode", "\(i)")
@@ -281,7 +294,7 @@ struct NativeAskCard: View {
                     dragRect = CGRect(x: l, y: 0, width: w, height: 32)
                 }
                 .onEnded { _ in
-                    defer { withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { dragRect = nil } }
+                    defer { withAnimation(reduceMotion ? nil : xlrSpringUI) { dragRect = nil } }
                     guard !cellFrames.isEmpty else { return }
                     let probe = (dragRect?.midX) ?? 0
                     var best = m.mode, bestD = CGFloat.greatestFiniteMagnitude
@@ -299,20 +312,25 @@ struct NativeAskCard: View {
     }
 
     private var detailButton: some View {
-        Pressable(action: { m.toggleDetail() }, nativeGlassInteractive: true) {
+        Pressable(action: {
+            xlrHaptic(.light)
+            m.toggleDetail()
+        }, nativeGlassInteractive: true) {
             PlusGlyph(color: m.ink, open: m.moreOpen)
                 .frame(width: 14, height: 14)
                 .frame(width: 36, height: 36)
                 .modifier(GlassCircle(fallback: m.ctl, interactive: true))
+                .frame(width: 44, height: 44)
         }
+        .accessibilityLabel(m.moreOpen ? "收起详情" : "展开详情")
     }
 
     private func castNow() {
         guard !m.q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        xlrHaptic(.medium)
         /* 先把问句同步给 Kotlin，再触发起卦（否则它可能还拿着上一个字） */
         m.push("q", m.q)
-        m.push("cast", "1")
+        // 同步按钮实际位置。校验成功后的触觉由 Kotlin 侧统一触发。
+        m.castFromButton()
     }
 
     private var goButton: some View {
@@ -330,7 +348,13 @@ struct NativeAskCard: View {
                 )
                 .opacity(ready ? 1 : 0.35)
                 .animation(.easeOut(duration: 0.16), value: ready)
+                .frame(width: 44, height: 44)
         }
+        .accessibilityLabel("起卦")
+        .background(GeometryReader { geometry in
+            Color.clear.preference(key: CastButtonRectKey.self, value: geometry.frame(in: .global))
+        })
+        .onPreferenceChange(CastButtonRectKey.self) { m.castButtonRect = $0 }
     }
 
     // MARK: - 报数便捷栏
@@ -364,17 +388,39 @@ struct NativeAskCard: View {
         .multilineTextAlignment(.center)
         .font(.system(size: 14))
         .foregroundColor(m.ink)
-        .frame(width: 40, height: 26)
+        .frame(width: 44, height: 32)
+        .accessibilityLabel("第\(i + 1)数")
     }
 
     // MARK: - 详情
 
+    // 固定间距与控件共 100pt，长短不一的时辰提示按实际高度计算。
+    private var detailHeight: CGFloat { 100 + panelH + (m.bgOpen ? 92 : 0) }
+
+    // 始终保留同一个编辑器。键盘改变可用高度时只改变滚动视口，不切换输入框的身份。
+    @ViewBuilder
+    private var fittingDetail: some View {
+        let scroller = ScrollView(.vertical) {
+            detail.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(idealHeight: detailHeight, maxHeight: detailHeight, alignment: .top)
+        if #available(iOS 16.4, *) {
+            scroller.scrollBounceBehavior(.basedOnSize)
+        } else {
+            scroller
+        }
+    }
+
     private var detail: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Spacer().frame(height: 10)
             bgFold
-            Spacer().frame(height: 10)
             detailPanel
+                .background(GeometryReader { g in
+                    Color.clear.preference(key: DetailPanelHeightKey.self, value: g.size.height)
+                })
+                .onPreferenceChange(DetailPanelHeightKey.self) { h in
+                    if h > 0, abs(h - panelH) > 0.5 { panelH = h }
+                }
             Spacer().frame(height: 12)
             catCapsule
             Spacer().frame(height: 4)
@@ -393,10 +439,14 @@ struct NativeAskCard: View {
                     .foregroundColor(m.dim2)
                 Spacer(minLength: 0)
             }
-            .frame(height: 24)
+            .frame(height: 44)
             .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("补充背景，选填")
+            .accessibilityValue(m.bgOpen ? "已展开" : "已收起")
+            .accessibilityAddTraits(.isButton)
             .onTapGesture {
-                withAnimation(.easeOut(duration: 0.22)) { m.bgOpen.toggle() }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { m.bgOpen.toggle() }
                 m.push("bgOpen", m.bgOpen ? "1" : "0")
             }
 
@@ -417,7 +467,6 @@ struct NativeAskCard: View {
                     )
                     .frame(height: 84)
                 }
-                .padding(.top, 8)
                 .frame(height: 92, alignment: .topLeading)
                 .onChange(of: m.bg) { _ in m.push("bg", m.bg) }
             }
@@ -460,7 +509,7 @@ struct NativeAskCard: View {
     }
 
     private func pill(_ label: String, _ w: CGFloat, tap: @escaping () -> Void) -> some View {
-        Pressable(action: tap) {
+        Pressable(action: tap, nativeGlassInteractive: true) {
             HStack(spacing: 5) {
                 Text(label).font(.system(size: 13.5)).foregroundColor(m.ink)
                 CaretGlyph(color: m.dim).frame(width: 8, height: 8)
@@ -482,10 +531,11 @@ struct NativeAskCard: View {
             .multilineTextAlignment(.center)
             .font(.system(size: 15))
             .foregroundColor(m.ink)
-            .frame(width: 46, height: 34)
+            .frame(minWidth: 22, maxWidth: 46, minHeight: 38, maxHeight: 38)
+            .accessibilityLabel("第\(i + 1)数")
             tapBox("+") { m.stepNum(i, 1) }
         }
-        .frame(height: 34)
+        .frame(maxWidth: .infinity, minHeight: 40)
         .modifier(GlassCapsule(fallback: m.ctl, interactive: true))
     }
 
@@ -494,12 +544,13 @@ struct NativeAskCard: View {
             Text(s)
                 .font(.system(size: 15))
                 .foregroundColor(m.dim)
-                .frame(width: 30, height: 34)
+                .frame(minWidth: 24, maxWidth: 30, minHeight: 40, maxHeight: 40)
+                .accessibilityLabel(s == "−" ? "减一" : "加一")
         }
     }
 
     private var catCapsule: some View {
-        Pressable(action: { m.openPicker("cat") }) {
+        Pressable(action: { m.openPicker("cat") }, nativeGlassInteractive: true) {
             HStack(spacing: 6) {
                 Text(m.catName).font(.system(size: 13.5)).foregroundColor(m.dim)
                 CaretGlyph(color: m.dim).frame(width: 8, height: 8)
@@ -540,37 +591,23 @@ private struct Pressable<Content: View>: View {
     var active: Bool = true
     var nativeGlassInteractive: Bool = false
     @ViewBuilder var content: () -> Content
-    @GestureState private var down = false
-
-    private var applyCustomScale: Bool {
-        if !active { return false }
-        if nativeGlassInteractive {
-            if #available(iOS 26.0, *) { return false }
-        }
-        return true
-    }
-
     var body: some View {
-        content()
-            .scaleEffect(down && applyCustomScale ? 0.95 : 1)
-            .brightness(down && applyCustomScale ? 0.05 : 0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.84), value: down)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .updating($down) { _, s, _ in s = true }
-                    .onEnded { _ in
-                        guard active else { return }
-                        if nativeGlassInteractive { xlrHaptic(.light) }
-                        action()
-                    }
-            )
+        Button(action: action) {
+            content().contentShape(Rectangle())
+        }
+        .buttonStyle(GlassPressStyle(nativeGlass: nativeGlassInteractive))
+        .disabled(!active)
     }
 }
 
 // MARK: - 几何回收
 
 private struct AskHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct DetailPanelHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
@@ -582,9 +619,9 @@ private struct CellFrameKey: PreferenceKey {
     }
 }
 
-private struct DetailHKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+private struct CastButtonRectKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
 
 private struct AskRectKey: PreferenceKey {
@@ -621,7 +658,7 @@ private struct ArrowGlyph: View {
             Path { p in
                 p.move(to: CGPoint(x: 3.9 * k, y: 9.5 * k)); p.addLine(to: CGPoint(x: 14.2 * k, y: 9.5 * k))
                 p.move(to: CGPoint(x: 9.8 * k, y: 4.9 * k)); p.addLine(to: CGPoint(x: 14.4 * k, y: 9.5 * k))
-                p.move(to: CGPoint(x: 9.8 * k, y: 14.1 * k)); p.addLine(to: CGPoint(x: 14.4 * k, y: 9.5 * k))
+                p.addLine(to: CGPoint(x: 9.8 * k, y: 14.1 * k))
             }
             .stroke(color, style: StrokeStyle(lineWidth: 1.5 * k, lineCap: .round, lineJoin: .round))
         }

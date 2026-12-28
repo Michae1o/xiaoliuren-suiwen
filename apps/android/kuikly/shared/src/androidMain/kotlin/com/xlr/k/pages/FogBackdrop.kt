@@ -1,6 +1,7 @@
 package com.xlr.k.pages
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import com.tencent.kuikly.compose.animation.core.Animatable
-import com.tencent.kuikly.compose.animation.core.LinearEasing
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.foundation.Image
 import com.tencent.kuikly.compose.foundation.background
@@ -42,7 +42,13 @@ internal fun SkinFogBackdrop(skin: String) {
     val level = Skin.fogLevel
     var shownLevel by remember { mutableStateOf(level) }
     val fade = remember { Animatable(1f) }
-    LaunchedEffect(level) {
+    val reduced = UiMotion.reduced
+    LaunchedEffect(level, reduced) {
+        if (reduced) {
+            shownLevel = level
+            fade.snapTo(1f)
+            return@LaunchedEffect
+        }
         if (shownLevel != level) {
             fade.animateTo(0f, tween(160, easing = KY_EASE_OUT))
             shownLevel = level
@@ -52,8 +58,10 @@ internal fun SkinFogBackdrop(skin: String) {
     // User-selected historical folded PNGs belong to Dunhuang tier 2 only.
     val foldedDunhuang = skin == "dh" && shownLevel == 1
     val originalPeriod = (skin == "dh" || skin == "mg") && !foldedDunhuang
-    val moving = shownLevel > 0 && !Skin.isFogFrozen(shownLevel) && !Session.recordsOpen && !Session.settingsOpen
-    val clock = remember(skin, shownLevel) { Animatable(if (shownLevel > 0) Skin.fogPngPhase(skin) else 0f) }
+    val moving = shownLevel > 0 && UiMotion.active && !reduced && !Skin.isFogFrozen(shownLevel) &&
+        !Session.recordsOpen && !Session.settingsOpen && !Session.splashOn && !Session.guideOn &&
+        !RecallScreen.open
+    val clock = remember(skin, shownLevel) { mutableStateOf(if (shownLevel > 0) Skin.fogPngPhase(skin) else 0f) }
     val realtime = shownLevel == 2 && realtimeFogAvailable() && skin in REALTIME_FOG_SKINS
     LaunchedEffect(skin, shownLevel, moving) {
         if (shownLevel == 0 || realtime) return@LaunchedEffect
@@ -75,7 +83,7 @@ internal fun SkinFogBackdrop(skin: String) {
             kotlinx.coroutines.delay(33L)
             t += 33f
             if (t >= dur) t -= dur
-            clock.snapTo(t / dur)
+            clock.value = t / dur
         }
     }
     DisposableEffect(skin, shownLevel) {
@@ -84,55 +92,13 @@ internal fun SkinFogBackdrop(skin: String) {
             if (persistPhase) Skin.saveFogPngPhase(skin, clock.value)
         }
     }
-    val seconds = clock.value * if (originalPeriod) 90f else CLOCK_S
     val opacity = fade.value // Read during composition so Kuikly updates each transition frame.
     Box(Modifier.fillMaxSize().clipToBounds().background(d.bg)) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = opacity }) {
-        /* 设置页拖动期间不挂雾层：设置页是不透明整屏，雾被完全盖住，
-           而滑动时每一帧要合成 1~3 云 × 1~3 层的全屏大图 —— 白白吃掉帧率。
-           相位时钟（上面的 LaunchedEffect）照常跑，松手立刻回到当前相位，不会跳。 */
-        if (!Session.settingsSwiping) key(shownLevel) {
-            if (realtime) {
-                RealtimeFog(skin, moving)
-            } else when (skin) {
-                "glass" -> {
-                    FogCloud("pink", 0.0f, 74f, -54f, 0.15f, sec = seconds)
-                    FogCloud("blue", 1.9f, -80f, 69f, 0.17f, sec = seconds)
-                    FogCloud("violet", 3.7f, 59f, -74f, 0.13f, sec = seconds)
-                }
-                "bw" -> {
-                    FogCloud("bw-ink", 0.6f, 54f, -45f, 0.11f, sec = seconds)
-                    FogCloud("bw-light", 2.6f, -59f, 50f, 0.11f, sec = seconds)
-                }
-                "hei" -> {
-                    FogCloud("hei-light", 1.2f, 54f, -50f, 0.11f, sec = seconds)
-                    FogCloud("hei-ink", 3.2f, -59f, 45f, 0.12f, sec = seconds)
-                }
-                "xuan" -> {
-                    FogCloud("xuan-warm", 1.5f, 40f, -35f, 0.08f, sec = seconds)
-
-                }
-                "qing" -> {
-                    FogCloud("qing-jade", 0.3f, 64f, -54f, 0.13f, sec = seconds)
-                    FogCloud("qing-blue", 2.1f, -59f, 64f, 0.12f, sec = seconds)
-                }
-                "dou" -> {
-                    FogCloud("dou-rose", 0.9f, 59f, -50f, 0.12f, sec = seconds)
-                    FogCloud("dou-mauve", 2.9f, -54f, 59f, 0.13f, sec = seconds)
-                }
-                "dh" -> {
-                    FogCloud("dh-ochre", 0.4f, 54f, -45f, 0.12f, original = !foldedDunhuang, historical = foldedDunhuang, sec = seconds)
-                    FogCloud("dh-mineral", 2.4f, -59f, 50f, 0.13f, original = !foldedDunhuang, historical = foldedDunhuang, sec = seconds)
-                    FogCloud("dh-azurite", 4.2f, 45f, -54f, 0.11f, original = !foldedDunhuang, historical = foldedDunhuang, sec = seconds)
-                }
-                "mg" -> {
-                    FogCloud("mg-gold", 1.1f, 50f, -40f, 0.12f, original = true, sec = seconds)
-                    FogCloud("mg-blue", 3.4f, -59f, 50f, 0.13f, original = true, sec = seconds)
-                    FogCloud("mg-ember", 5.1f, 45f, -50f, 0.11f, original = true, sec = seconds)
-                }
-                // Cartoon stays flat and clean; no animated clouds.
+            if (!Session.settingsSwiping) key(shownLevel) {
+                if (realtime) RealtimeFog(skin, moving)
+                else TextureClouds(skin, clock, originalPeriod, foldedDunhuang)
             }
-        }
         }
         if (skin == "xuan") {
             Image(
@@ -145,6 +111,49 @@ internal fun SkinFogBackdrop(skin: String) {
                 paperGrain(d.ink, com.tencent.kuikly.compose.ui.graphics.Color.White, size.width, size.height)
             }
         }
+    }
+}
+
+/** 仅活动的云层读相位。宣纸底纹、晶面和全屏背景不跟随每个时钟步重组。 */
+@Composable
+private fun TextureClouds(skin: String, clock: State<Float>, originalPeriod: Boolean, foldedDunhuang: Boolean) {
+    val seconds = clock.value * if (originalPeriod) 90f else CLOCK_S
+    when (skin) {
+        "glass" -> {
+            FogCloud("pink", 0.0f, 74f, -54f, 0.15f, sec = seconds)
+            FogCloud("blue", 1.9f, -80f, 69f, 0.17f, sec = seconds)
+            FogCloud("violet", 3.7f, 59f, -74f, 0.13f, sec = seconds)
+        }
+        "bw" -> {
+            FogCloud("bw-ink", 0.6f, 54f, -45f, 0.11f, sec = seconds)
+            FogCloud("bw-light", 2.6f, -59f, 50f, 0.11f, sec = seconds)
+        }
+        "hei" -> {
+            FogCloud("hei-light", 1.2f, 54f, -50f, 0.11f, sec = seconds)
+            FogCloud("hei-ink", 3.2f, -59f, 45f, 0.12f, sec = seconds)
+        }
+        "xuan" -> {
+            FogCloud("xuan-warm", 1.5f, 40f, -35f, 0.08f, sec = seconds)
+        }
+        "qing" -> {
+            FogCloud("qing-jade", 0.3f, 64f, -54f, 0.13f, sec = seconds)
+            FogCloud("qing-blue", 2.1f, -59f, 64f, 0.12f, sec = seconds)
+        }
+        "dou" -> {
+            FogCloud("dou-rose", 0.9f, 59f, -50f, 0.12f, sec = seconds)
+            FogCloud("dou-mauve", 2.9f, -54f, 59f, 0.13f, sec = seconds)
+        }
+        "dh" -> {
+            FogCloud("dh-ochre", 0.4f, 54f, -45f, 0.12f, original = !foldedDunhuang, historical = foldedDunhuang, sec = seconds)
+            FogCloud("dh-mineral", 2.4f, -59f, 50f, 0.13f, original = !foldedDunhuang, historical = foldedDunhuang, sec = seconds)
+            FogCloud("dh-azurite", 4.2f, 45f, -54f, 0.11f, original = !foldedDunhuang, historical = foldedDunhuang, sec = seconds)
+        }
+        "mg" -> {
+            FogCloud("mg-gold", 1.1f, 50f, -40f, 0.12f, original = true, sec = seconds)
+            FogCloud("mg-blue", 3.4f, -59f, 50f, 0.13f, original = true, sec = seconds)
+            FogCloud("mg-ember", 5.1f, 45f, -50f, 0.11f, original = true, sec = seconds)
+        }
+        // Cartoon stays flat and clean; no animated clouds.
     }
 }
 
@@ -163,8 +172,12 @@ private fun FogCloud(name: String, seed: Float, dx: Float, dy: Float, spread: Fl
            素材边缘透明，小角度旋转改变流向。 */
         val sx = 1.02f + spread * 2.6f * (0.5f + 0.5f * wave(sec, 10f / fast, ph + 6.1f))
         val sy = 1.00f + spread * 1.6f * (0.5f + 0.5f * wave(sec, 18f / fast, ph + 8.4f))
+        val resource = remember(name, original, li) {
+            val suffix = if (original) "" else if (li == 1) "-wisp" else "-flow"
+            "assets://common/fog/$name$suffix.png"
+        }
         Image(
-            painter = com.tencent.kuikly.compose.coil3.rememberAsyncImagePainter(if (original) "assets://common/fog/$name.png" else "assets://common/fog/$name-${if (li == 1) "wisp" else "flow"}.png"),
+            painter = com.tencent.kuikly.compose.coil3.rememberAsyncImagePainter(resource),
             contentDescription = null,
             contentScale = ContentScale.FillBounds,
             modifier = Modifier.fillMaxSize().graphicsLayer {

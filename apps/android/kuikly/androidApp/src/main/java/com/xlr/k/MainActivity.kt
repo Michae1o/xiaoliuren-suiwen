@@ -5,9 +5,12 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsetsController
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.WindowCompat
+import androidx.core.view.doOnPreDraw
 import com.tencent.kuikly.core.render.android.adapter.KuiklyRenderAdapterManager
 import com.tencent.kuikly.core.render.android.expand.KuiklyRenderViewBaseDelegator
 import com.tencent.kuikly.core.render.android.expand.KuiklyRenderViewBaseDelegatorDelegate
@@ -16,19 +19,31 @@ import com.xlr.k.adapter.KRLogAdapter
 import com.xlr.k.adapter.KRRouterAdapter
 import com.xlr.k.adapter.KRThreadAdapter
 import com.xlr.k.adapter.KRUncaughtExceptionHandlerAdapter
+import com.xlr.k.pages.SystemBarSpace
+import com.xlr.k.pages.UiMotion
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var delegator: KuiklyRenderViewBaseDelegator
+    private val motionSetting = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+    private val motionObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) syncMotion(active = true)
+        }
+    }
+
+    private fun syncMotion(active: Boolean) {
+        val scale = android.provider.Settings.Global.getFloat(contentResolver, motionSetting, 1f)
+        val disabled = android.os.Build.VERSION.SDK_INT >= 26 && !android.animation.ValueAnimator.areAnimatorsEnabled()
+        UiMotion.update(reduced = scale == 0f || disabled, active = active)
+    }
     private val recallStatusBar: (Boolean) -> Unit = { darkBackdrop ->
         runOnUiThread { if (!isDestroyed) setRecallStatusBar(darkBackdrop) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        android.util.Log.i("XLRCHECK", com.xlr.k.judge.selfCheck())
-        android.util.Log.i("XLRCHECK", com.xlr.k.judge.quickSelfCheck())
-        android.util.Log.i("XLRCHECK", com.xlr.k.judge.extrasSelfCheck())
+        syncMotion(active = true)
         setContentView(R.layout.activity_hr)
         setupAdapters()
         com.xlr.k.LlmHost.install(applicationContext)
@@ -40,6 +55,22 @@ class MainActivity : AppCompatActivity() {
         handleRecallNotificationIntent(intent)
         com.xlr.k.pages.Platform.hourCycle = { detectAndroidHourCycle(applicationContext) }
         com.xlr.k.UpdHost.install(applicationContext)
+        val container = findViewById<ViewGroup>(R.id.hr_container)
+        /* 页面底色同步：底部内边距让出来的那块用页面色，别露窗口白（） */
+        com.xlr.k.pages.Platform.setPageBg = { r, g, b ->
+            runOnUiThread {
+                val c = android.graphics.Color.rgb(
+                    (r * 255f).toInt().coerceIn(0, 255),
+                    (g * 255f).toInt().coerceIn(0, 255),
+                    (b * 255f).toInt().coerceIn(0, 255),
+                )
+                if (c != pageBgInt) {
+                    pageBgInt = c
+                    container.setBackgroundColor(c)
+                    syncSystemBars()
+                }
+            }
+        }
         /* ★
            皮肤原先在 RootPage 组合里才 Skin.load()，第一帧已经用默认的 bw 画完了，
            读到 K_SKIN 再切 ⇒ 冷启动闪一帧黑白。这里在 Kuikly 视图创建前先读回来。 */
@@ -47,7 +78,6 @@ class MainActivity : AppCompatActivity() {
         setupImmersiveMode()
         com.xlr.k.pages.Platform.setRecallStatusBackdrop = recallStatusBar
 
-        val container = findViewById<ViewGroup>(R.id.hr_container)
         applyImeInset(container)
         /* 起卦完成后收起输入法（shared 侧调 Platform.hideIme）。
            ⚠ 这个回调是从 Kuikly 的 HRContextQueueHandlerThread 进来的，碰 View 必须回主线程，
@@ -73,20 +103,6 @@ class MainActivity : AppCompatActivity() {
                 imeAnim?.cancel()
                 imePadTarget = px
                 container.setPadding(0, 0, 0, px)
-            }
-        }
-        /* 页面底色同步：底部内边距让出来的那块用页面色，别露窗口白（） */
-        com.xlr.k.pages.Platform.setPageBg = { r, g, b ->
-            runOnUiThread {
-                val c = android.graphics.Color.rgb(
-                    (r * 255f).toInt().coerceIn(0, 255),
-                    (g * 255f).toInt().coerceIn(0, 255),
-                    (b * 255f).toInt().coerceIn(0, 255),
-                )
-                if (c != pageBgInt) {
-                    pageBgInt = c
-                    container.setBackgroundColor(c)
-                }
             }
         }
         /* 原生震动（shared 侧调 Platform.haptic(level)）：
@@ -533,6 +549,15 @@ class MainActivity : AppCompatActivity() {
         delegator = KuiklyRenderViewBaseDelegator(delegate)
         // contextCode 传 ""，即 JVM 模式：共享模块的 Kotlin 代码直接编进 APK
         delegator.onAttach(container, "", PAGE_NAME, mapOf<String, Any>("appId" to 1))
+        // 这三组自检仅输出诊断信息，使用固定样本。让首帧先排版，检查在后台按原顺序执行。
+        container.doOnPreDraw {
+            kotlin.concurrent.thread(name = "xlr-check", isDaemon = true) {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                android.util.Log.i("XLRCHECK", com.xlr.k.judge.selfCheck())
+                android.util.Log.i("XLRCHECK", com.xlr.k.judge.quickSelfCheck())
+                android.util.Log.i("XLRCHECK", com.xlr.k.judge.extrasSelfCheck())
+            }
+        }
         /* 全新安装（本地没数据）但「下载/道家小六壬/」里还留着上次卸载前的备份 ⇒ 问一句要不要恢复。
            延后一点，别把开屏动画盖住。 */
         com.xlr.k.BackupHost.scheduleRestoreCheck(this)
@@ -549,6 +574,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        contentResolver.registerContentObserver(android.provider.Settings.Global.getUriFor(motionSetting), false, motionObserver)
+        syncMotion(active = true)
         com.xlr.k.pages.setRecallReminderForeground(true)
         RecallSystemReminder.refresh(this)
         syncRecallNotificationSwitch()
@@ -556,6 +583,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        contentResolver.unregisterContentObserver(motionObserver)
+        syncMotion(active = false)
         com.xlr.k.pages.setRecallReminderForeground(false)
         super.onPause()
         if (::delegator.isInitialized) delegator.onPause()
@@ -632,6 +661,14 @@ class MainActivity : AppCompatActivity() {
        ime inset 一直是 0（实测打点 ime=0），改成老办法——量「窗口可见区」和根视图的高度差。 */
     private fun applyImeInset(v: View) {
         if (Build.VERSION.SDK_INT < 30) return   /* 30 以下 adjustResize 会自己缩窗口 */
+        // 仅 API 30+ 的全屏窗口需要底部避让。返回原始 insets，键盘仍由下方的可见区实测驱动。
+        v.setOnApplyWindowInsetsListener { view, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val density = view.resources.displayMetrics.density
+            SystemBarSpace.update(bars.top / density + 4f, bars.bottom / density)
+            insets
+        }
+        v.requestApplyInsets()
         val r = android.graphics.Rect()
         v.viewTreeObserver.addOnGlobalLayoutListener {
             v.getWindowVisibleDisplayFrame(r)
@@ -668,17 +705,24 @@ class MainActivity : AppCompatActivity() {
     private var imePadTarget = -1
     private var pageBgInt = 0
 
-    @Suppress("DEPRECATION")
+    private var recallBackdrop = false
+
     private fun setRecallStatusBar(darkBackdrop: Boolean) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            val lightStatus = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-            window.insetsController?.setSystemBarsAppearance(if (darkBackdrop) 0 else lightStatus, lightStatus)
-        } else {
-            val decor = window.decorView
-            val lightStatus = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-            decor.systemUiVisibility = if (darkBackdrop) decor.systemUiVisibility and lightStatus.inv()
-                else decor.systemUiVisibility or lightStatus
-        }
+        recallBackdrop = darkBackdrop
+        syncSystemBars()
+    }
+
+    // 从回观看完返回时，图标恢复到当前皮肤。系统栏在深色页面也保持足够的对比度。
+    private fun syncSystemBars() {
+        val lightSurface = !recallBackdrop && pageBgInt != 0 && ColorUtils.calculateLuminance(pageBgInt) > 0.4
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        bars.isAppearanceLightStatusBars = lightSurface
+        bars.isAppearanceLightNavigationBars = lightSurface
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) syncSystemBars()
     }
 
     private fun setupImmersiveMode() {
@@ -686,17 +730,12 @@ class MainActivity : AppCompatActivity() {
         window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
-            window.insetsController?.setSystemBarsAppearance(
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-            )
         } else {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility =
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
         }
+        syncSystemBars()
         if (Build.VERSION.SDK_INT >= 28) {
             val attrs: WindowManager.LayoutParams = window.attributes
             attrs.layoutInDisplayCutoutMode =

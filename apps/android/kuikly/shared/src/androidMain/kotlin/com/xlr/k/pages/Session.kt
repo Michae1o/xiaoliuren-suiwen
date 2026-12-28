@@ -98,12 +98,26 @@ internal object Session {
     var recDragging by mutableStateOf(false)
     /* 当前这一卦在卦例本里的 id（'' = 还没记） */
     var recId by mutableStateOf("")
-    /* 设置里的子页："" = 设置总览（六栏列表）；否则是某一栏的 k */
-    var settingsPage by mutableStateOf("")
+    // 从解卦、引导跳转时由目标页消费一次。正常打开设置只沿用 settingsTab。
+    var modelEditorRequested by mutableStateOf(false)
+
+    fun openModelSettings() {
+        settingsTab = "llm"
+        modelEditorRequested = true
+        settingsOpen = true
+    }
     /* 设置顶栏 tab 选中项（llm/skin/data/about/faq/note）
        ⚠ 别改成 SettingsOverlay 里的局部 remember：这个壳里局部 state 写完不触发重组（实测 2026-10-28） */
     var settingsTab by mutableStateOf("llm")
-    var askBusy by mutableStateOf(false)
+    // 等待和流式正文共用本次解卦的金光。切页、打开抽屉、重建列表都不重新抽取。
+    var askGlow by mutableStateOf<ReadingGlow?>(null)
+        private set
+    var askBusy: Boolean
+        get() = askGlow != null
+        set(value) {
+            if (!value) askGlow = null
+            else if (askGlow == null) askGlow = ReadingGlow()
+        }
     var askErr by mutableStateOf("")
     var askAnswer by mutableStateOf("")
     var askModelLabel by mutableStateOf("")

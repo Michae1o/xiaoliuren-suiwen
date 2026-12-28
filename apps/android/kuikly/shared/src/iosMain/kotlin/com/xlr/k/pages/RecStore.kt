@@ -2,10 +2,10 @@ package com.xlr.k.pages
 
 import com.xlr.k.judge.Rec
 import com.xlr.k.judge.dumpRows
-import com.xlr.k.judge.parseRows
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import platform.Foundation.NSRecursiveLock
 
 /* 卦例本（旧 apps/mobile-web/src/data/recordsStore.js 的存储层，键名沿用 `xlr-cases`）
    一条记录＝一次起卦；模型解完把断辞写回同一条（早期版本 `__recId` 那套）。
@@ -13,6 +13,15 @@ import kotlinx.datetime.toLocalDateTime
 
 internal object RecStore {
     private const val KEY = "xlr-cases"
+    private val caseRows = RecordRows()
+    private val ruleRows = RecordRows()
+
+    // Kuikly 在渲染线程起卦，后台任务在主线程写回。整表的读改写必须不可分割。
+    private val lock = NSRecursiveLock()
+    internal inline fun <T> edit(change: () -> T): T {
+        lock.lock()
+        try { return change() } finally { lock.unlock() }
+    }
 
     private fun stamp(): String {
         val d = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
@@ -20,17 +29,20 @@ internal object RecStore {
         return "${d.year}-${p(d.monthNumber)}-${p(d.dayOfMonth)} ${p(d.hour)}:${p(d.minute)}"
     }
 
-    fun loadRaw(): MutableList<Rec> = parseRows(Platform.get?.invoke(KEY))
+    fun loadRaw(): MutableList<Rec> = caseRows.read(Platform.get?.invoke(KEY))
 
     /** 未删除的（界面用） */
     fun load(): List<Rec> = loadRaw().filter { (it["deleted"] ?: "").isEmpty() }
 
     fun save(a: List<Rec>) {
-        Platform.put?.invoke(KEY, dumpRows(a))
+        val write = Platform.put ?: return
+        val encoded = dumpRows(a)
+        write(KEY, encoded)
+        caseRows.written(encoded, a)
     }
 
     /** 起一卦就记一条（同一卦不重复记：调用方传已有 id 就跳过） */
-    fun add(q: String, bg: String, gua: String, cat: String, catKey: String, src: String, zi: Int): String {
+    fun add(q: String, bg: String, gua: String, cat: String, catKey: String, src: String, zi: Int): String = edit {
         val id = "c" + Clock.System.now().toEpochMilliseconds()
         val a = loadRaw()
         a.add(
@@ -54,18 +66,19 @@ internal object RecStore {
             )
         )
         save(a)
-        return id
+        id
     }
 
-    fun updateDuanci(id: String, text: String, model: Boolean) {
-        if (id.isEmpty()) return
-        val a = loadRaw()
-        for (r in a) if (r["id"] == id) {
-            r["duanci"] = text
-            if (model) r["ans"] = "model"
-            save(a)
-            return
-        }
+    fun updateDuanci(id: String, text: String, model: Boolean): Boolean = edit {
+        if (id.isEmpty() || text.isBlank()) return@edit false
+        val rows = loadRaw()
+        val row = rows.firstOrNull { it["id"] == id } ?: return@edit false
+        if (!row["deleted"].isNullOrEmpty() || row["ans"] == "model") return@edit false
+        if (!model && !row["duanci"].isNullOrBlank()) return@edit false
+        row["duanci"] = text
+        if (model) row["ans"] = "model"
+        save(rows)
+        true
     }
 
     /** 这一条现在存着的断辞（没存过就是空串） */
@@ -77,7 +90,7 @@ internal object RecStore {
         id.isNotEmpty() && loadRaw().firstOrNull { it["id"] == id }?.get("ans") == "model"
 
     /** 应验标记：再点一次取消（早期版本 setFb 的取反语义） */
-    fun setFb(id: String, fb: String) {
+    fun setFb(id: String, fb: String) = edit {
         val a = loadRaw()
         for (r in a) if (r["id"] == id) {
             r["fb"] = if (r["fb"] == fb) "" else fb
@@ -89,21 +102,22 @@ internal object RecStore {
         save(a)
     }
 
-    fun setNote(id: String, note: String) {
+    fun setNote(id: String, note: String) = edit {
         val a = loadRaw()
         for (r in a) if (r["id"] == id) r["note"] = note
         save(a)
     }
 
-    fun del(id: String) {
+    fun del(id: String) = edit {
         val a = loadRaw()
         for (r in a) if (r["id"] == id) r["deleted"] = Clock.System.now().toEpochMilliseconds().toString()
         save(a)
+        ReadingJobs.forget(setOf(id))
     }
 
     /** 批量软删除进回收站（一次落盘） */
-    fun delMany(ids: Set<String>) {
-        if (ids.isEmpty()) return
+    fun delMany(ids: Set<String>) = edit {
+        if (ids.isEmpty()) return@edit
         val a = loadRaw()
         val now = Clock.System.now().toEpochMilliseconds().toString()
         var changed = false
@@ -113,38 +127,64 @@ internal object RecStore {
                 changed = true
             }
         }
-        if (changed) save(a)
+        if (changed) {
+            save(a)
+            ReadingJobs.forget(ids)
+        }
     }
 
     /** 回收站里的（已标记删除） */
     fun loadDeleted(): List<Rec> = loadRaw().filter { (it["deleted"] ?: "").isNotEmpty() }
 
-    fun restore(id: String) {
-        val a = loadRaw()
-        for (r in a) if (r["id"] == id) r.remove("deleted")
-        save(a)
+    fun restore(id: String) = restoreMany(setOf(id))
+
+    /** 只修改当前仍在回收站的目标行，保持原顺序，整批只读写一次。 */
+    fun restoreMany(ids: Set<String>? = null) = edit {
+        if (ids != null && ids.isEmpty()) return@edit
+        val rows = loadRaw()
+        var changed = false
+        for (row in rows) {
+            val id = row["id"] ?: continue
+            if ((ids == null || id in ids) && !row["deleted"].isNullOrEmpty()) {
+                row.remove("deleted")
+                changed = true
+            }
+        }
+        if (changed) save(rows)
     }
 
-    /** 彻底删掉（出回收站） */
-    fun purge(id: String) {
-        save(loadRaw().filter { it["id"] != id })
+    fun purge(id: String) = purgeMany(setOf(id))
+
+    fun purgeMany(ids: Set<String>? = null) = edit {
+        if (ids != null && ids.isEmpty()) return@edit
+        val rows = loadRaw()
+        val removed = rows.mapNotNullTo(mutableSetOf()) { row ->
+            row["id"]?.takeIf { id -> (ids == null || id in ids) && !row["deleted"].isNullOrEmpty() }
+        }
+        if (removed.isNotEmpty()) {
+            save(rows.filterNot { it["id"] in removed })
+            ReadingJobs.forget(removed, purge = true)
+        }
     }
 
-    fun clearAll() {
+    fun clearAll() = edit {
         val a = loadRaw()
         val now = Clock.System.now().toEpochMilliseconds().toString()
         for (r in a) if ((r["deleted"] ?: "").isEmpty()) r["deleted"] = now
         save(a)
+        ReadingJobs.forget(a.mapNotNull { it["id"] }.toSet())
     }
 
     /** 全部重置用：卦例本**真删干净**（不进回收站）——早期版本那句 removeItem('xlr-cases') */
-    fun wipeCases() {
-        Platform.put?.invoke(KEY, "[]")
+    fun wipeCases() = edit {
+        val ids = loadRaw().mapNotNull { it["id"] }.toSet()
+        save(emptyList())
+        ReadingJobs.forget(ids, purge = true)
     }
 
     /* ---------- 复盘结果（写在同一条记录上，字段名照早期版本 rv/rvWhy/rvRule） ---------- */
 
-    fun setRv(id: String, html: String, why: String, rule: String) {
+    fun setRv(id: String, html: String, why: String, rule: String) = edit {
         val a = loadRaw()
         for (r in a) if (r["id"] == id) {
             r["rv"] = html
@@ -158,10 +198,13 @@ internal object RecStore {
 
     private const val RKEY = "xlr-rules"
 
-    fun loadRules(): MutableList<Rec> = parseRows(Platform.get?.invoke(RKEY))
+    fun loadRules(): MutableList<Rec> = ruleRows.read(Platform.get?.invoke(RKEY))
 
     fun saveRules(a: List<Rec>) {
-        Platform.put?.invoke(RKEY, dumpRows(a))
+        val write = Platform.put ?: return
+        val encoded = dumpRows(a)
+        write(RKEY, encoded)
+        ruleRows.written(encoded, a)
     }
 
     fun addRule(from: Rec, rule: String, why: String): Int {
@@ -192,7 +235,7 @@ internal object RecStore {
     fun exportRulesText(): String = dumpRows(loadRules())
 
     /** 早期版本「只加不覆盖」：按 id 去重，本地已有的不动；没有 id 的现补一个；落盘前按时间排序 */
-    fun mergeCases(incoming: List<Rec>): Int {
+    fun mergeCases(incoming: List<Rec>): Int = edit {
         val cur = loadRaw()
         val seen = cur.map { it["id"] ?: "" }.toMutableSet()
         var added = 0
@@ -208,7 +251,7 @@ internal object RecStore {
             val sorted = cur.sortedBy { it["t"] ?: "" }
             save(sorted)
         }
-        return added
+        added
     }
 
     fun mergeRules(incoming: List<Rec>): Int {

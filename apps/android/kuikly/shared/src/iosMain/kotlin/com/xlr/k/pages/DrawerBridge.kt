@@ -16,14 +16,6 @@ import kotlinx.coroutines.launch
  * ⚠ 只有 Platform.nativeDrawer 为 true（iOS 且桥装好）时 Kuikly 才不画自己的抽屉；
  *   否则照旧，天然回退。
  */
-internal object DrawerFeed {
-    /** Kotlin → Swift：整份抽屉数据（JSON 字符串） */
-    var push: ((String) -> Unit)? = null
-    /** Swift → Kuikly 的其它动作（打开设置页等） */
-    var action: ((String) -> Unit)? = null
-}
-
-/** 复盘/追问的工作线程（都是 IO 等待，不占主线程） */
 private val drawerScope = CoroutineScope(Dispatchers.Main)
 
 /** 复盘失败的原因（按记录 id），下次成功就清掉 */
@@ -32,7 +24,8 @@ private val reviewErrs = HashMap<String, String>()
 /** 把当前记录/准则打成 JSON。字段跟 Kuikly 那张抽屉一一对应。 */
 internal fun drawerJson(): String {
     val sb = StringBuilder(4096)
-    val recs = RecStore.load().reversed()
+    val (live, deleted) = RecStore.loadRaw().partition { it["deleted"].isNullOrEmpty() }
+    val recs = live.asReversed()
     val rules = RecStore.loadRules()
     sb.append("{\"noModel\":\"").append(if (LlmStore.missing(LlmStore.load()).isEmpty()) "" else "1")
     sb.append("\",\"recs\":[")
@@ -52,6 +45,22 @@ internal fun drawerJson(): String {
         f("cat", r["cat"] ?: "")
         f("t", r["t"] ?: "")
         f("duanci", r["duanci"] ?: "")
+        val id = r["id"].orEmpty()
+        val draft = if (r["ans"] == "model") null else ReadingDraft.load(id)
+        if (draft != null) {
+            val busy = ReadingJobs.busy(id)
+            f("draft", draft.text)
+            f("draftState", when {
+                busy -> "busy"
+                draft.ticket.isNotEmpty() -> "pending"
+                else -> "interrupted"
+            })
+            f("draftNote", when {
+                busy -> "解卦中"
+                draft.ticket.isNotEmpty() -> draft.note.ifBlank { "任务已提交，可查询结果" }
+                else -> draft.note.ifBlank { "上次解卦中断" }
+            })
+        }
         f("fb", r["fb"] ?: "")
         f("note", r["note"] ?: "")
         f("ans", r["ans"] ?: "")
@@ -81,7 +90,7 @@ internal fun drawerJson(): String {
     }
     /* 回收站：删掉的记录（deleted 非空）。Swift 底部那条「回收站 · N 则」+ 展开列表就吃这份。 */
     sb.append("],\"dead\":[")
-    RecStore.loadDeleted().reversed().forEachIndexed { i, r ->
+    deleted.asReversed().forEachIndexed { i, r ->
         if (i > 0) sb.append(',')
         sb.append("{\"id\":\"").append(esc(r["id"] ?: "")).append("\",")
         sb.append("\"q\":\"").append(esc(r["q"] ?: "")).append("\",")
@@ -92,12 +101,12 @@ internal fun drawerJson(): String {
 }
 
 private fun pushData() {
-    DrawerFeed.push?.invoke(drawerJson())
+    if (Session.recordsOpen) Platform.drawerPush?.invoke(drawerJson())
 }
 
 /** 让 Swift 那边重拿一份（解卦写完断辞之后要它立刻刷新） */
 internal fun drawerPush() {
-    pushData()
+    drawerScope.launch { pushData() }
 }
 
 private fun findRec(id: String): MutableMap<String, String>? =
@@ -106,6 +115,10 @@ private fun findRec(id: String): MutableMap<String, String>? =
 /** Swift 发回来的动作。 */
 internal fun applyDrawerAct(k: String, v: String) {
     when (k) {
+        "readingQuery" -> ReadingJobs.query(v)
+        "readingRetry" -> findRec(v)?.let { rec ->
+            if (!ReadingJobs.busy(v) && ReadingDraft.load(v) != null) requestReading(v) { judgeTextOf(rec) }
+        }
         "del" -> RecStore.del(v)
         "delMany" -> {
             val ids = v.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
@@ -115,11 +128,11 @@ internal fun applyDrawerAct(k: String, v: String) {
         "restore" -> RecStore.restore(v)
         "purge" -> RecStore.purge(v)
         "restoreAll" -> {
-            RecStore.loadDeleted().forEach { RecStore.restore(it["id"] ?: "") }
+            RecStore.restoreMany()
             Session.say("已全部还原")
         }
         "purgeAll" -> {
-            RecStore.loadDeleted().forEach { RecStore.purge(it["id"] ?: "") }
+            RecStore.purgeMany()
             Session.say("回收站已清空")
         }
         "ruleDel" -> RecStore.delRule(v)
@@ -223,4 +236,23 @@ private fun esc(s: String): String {
         }
     }
     return b.toString()
+}
+
+/** 只有手动重试才允许重新计费。已受理的异步任务只走 GET。 */
+internal fun requestReading(id: String, material: () -> String) {
+    drawerScope.launch {
+        if (ReadingJobs.busy(id)) return@launch
+        val old = ReadingDraft.load(id)
+        if (old != null && old.ticket.isNotEmpty()) {
+            ReadingJobs.query(id)
+            return@launch
+        }
+        fun submit() {
+            val text = material()
+            if (text.isBlank()) Session.say("缺少这条卦例的排盘信息")
+            else ReadingJobs.start(id, sysBase(), "请按格式解这一卦：\n\n" + text)
+        }
+        if (old == null) submit()
+        else Platform.showActionSheet?.invoke(listOf("重新解卦（可能再次计费）"), -1) { if (it == 0) submit() }
+    }
 }

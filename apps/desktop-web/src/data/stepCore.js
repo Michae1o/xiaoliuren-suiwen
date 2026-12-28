@@ -1,4 +1,7 @@
-/*
+/* stepCore.js —— 初版由工具提取，以下包含接管后的步进条交互维护（步进条一族 `.vstep` + `html[data-step]`）
+   来源：apps/desktop-web/src/legacy/parts/38-script.txt
+   生成：node tools/extract-step.mjs
+   规矩：**原样搬运** —— 下面九块正文逐字节来自 legacy 源；工具每次运行都做三条核对
         （源里逐字有 / 声明差异逆回去 == 源切片 / 自由变量审计）。
    —— 各块来源（源文件行号）——
    · ① 状态：行 304–308
@@ -43,6 +46,7 @@ import { IS_PHONE } from '../platform.js';
 import { quickRead } from './quickReadCore.js';
 import { renderDoc } from './docRender.js';
 import { RecordsStore } from './recordsStore.js';
+import { isReading } from './readingWait.js';
 
 /* ===== 自由变量绑定 ===== */
 /* syncPhoneStep / phoneStepSettle：源里两支桌面首行即早退（见文件头）⇒ 桌面等价空实现 */
@@ -97,21 +101,11 @@ function buildStepper() {
     });
     wrap.insertBefore(bar, wrap.firstChild);
     requestAnimationFrame(function () { placePill(false); });
-    /*
-       药丸的伸缩不再「每帧量宽」（那套既会冻住——早前的版本的铁 bug——逐帧写宽度也会让边缘发丝级抖），
-       然后用纯几何公式算出目标位置：
-         静止时按钮 i 的左沿 = (行宽 - 总宽)/2 + i*(收起宽+间距)      ← 行是 justify-content:center
-         悬停某个按钮（它变宽 δ）⇒ 起点整体左移 δ/2，它右边的按钮各自再 +δ
-       全程只读一次 DOM，剩下交给 CSS 过渡；药丸与标签用**同曲线同时长**（.44s / --m-damp），
-       所以两者天然贴合、边缘不错位。
-       ⚠ 两个已踩的坑：① 别在建的时候量（中文字体度量还没稳，展开宽会小 10px）；
-                      */
-    var hoverIdx = -1, SIZES = null;
-    function probeSizes(probeIdx) {
-      var bs = bar.querySelectorAll('button');
-      if (!bs.length || probeIdx < 0) return null;
-      var b = bs[probeIdx] || bs[0];
-      /*
+    // 只量一次收起/展开宽度，滑块与文字按同一条 CSS 曲线移动。
+    // 区分 :focus-visible 与鼠标点击产生的 focus，悬停和键盘焦点可以同时展开两枚标签。
+    var sizes = null;
+    function probeSizes(b) {
+      /* ★
          原来在**真按钮**上量：先加 .vopen 量展开宽 w1，再摘掉量收起宽 w0。
          可只要鼠标正悬停在这个按钮上，`.vstep button:hover .vsl` 那条规则照样生效 ——
          摘掉 .vopen 之后标签仍然是展开的 ⇒ w0 量成了**展开宽**（88 而不是 34）、d=0。
@@ -129,59 +123,44 @@ function buildStepper() {
       if (psl) psl.style.transition = 'none';
       bar.appendChild(probe);
       void probe.offsetWidth;
-      var w0 = probe.offsetWidth;
+      var w0 = probe.getBoundingClientRect().width;
       probe.classList.add('vopen');
       void probe.offsetWidth;
-      var w1 = probe.offsetWidth;
+      var w1 = probe.getBoundingClientRect().width;
       if (probe.parentNode) probe.parentNode.removeChild(probe);
       var cs = window.getComputedStyle(bar);
       var gap = parseFloat(cs.columnGap || cs.gap) || 0;
       return { w0: w0, d: w1 - w0, gap: gap };
     }
-    function pickProbe(a) {
-      var bs = bar.querySelectorAll('button'), n = bs.length, p = -1;
-      /* */
-      for (var i = 0; i < n; i++) if (i !== a && i !== hoverIdx && bs[i].offsetWidth > 0) { p = i; break; }
-      if (p < 0) p = a;
-      return p;
+    function syncPill() {
+      if (pillBusy(bar)) return;
+      const buttons = [...bar.querySelectorAll('button[data-k]')].filter(el => el.offsetWidth);
+      const active = buttons.find(el => el.dataset.st === 'on');
+      const pill = bar.querySelector('.vpill');
+      if (!active || !pill || !pill.getClientRects().length) return;
+      if (!sizes) sizes = probeSizes(active);
+      const touch = window.matchMedia('(hover: none)').matches;
+      const widths = buttons.map(el => el.matches(':hover, :focus-visible, .vopen') || (touch && el === active)
+        ? sizes.w0 + sizes.d : sizes.w0);
+      const index = buttons.indexOf(active);
+      const total = widths.reduce((a, b) => a + b, 0) + (buttons.length - 1) * sizes.gap;
+      const before = widths.slice(0, index).reduce((a, b) => a + b, 0) + index * sizes.gap;
+      pill.style.left = ((bar.clientWidth - total) / 2 + before) + 'px';
+      pill.style.width = widths[index] + 'px';
     }
-    function syncPill(hi, open) {
-      if (pillBusy(bar)) return;        /* 药丸正在拉长/分离，悬停先别抢 */
-      var all = bar.querySelectorAll('button'), vs = [], v = 0;
-      for (v = 0; v < all.length; v++) if (all[v].offsetWidth > 0) vs.push(all[v]);
-      var on = bar.querySelector('button[data-st="on"]'), pill = bar.querySelector('.vpill');
-      if (!on || !pill || !vs.length) return;
-      var n = vs.length, a = 0, hiV = -1;
-      for (v = 0; v < n; v++) {
-        if (vs[v] === on) a = v;
-        if (hi >= 0 && all[hi] === vs[v]) hiV = v;
-      }
-      if (!SIZES) SIZES = probeSizes(pickProbe(a));
-      if (!SIZES) return;
-      var total = n * SIZES.w0 + (n - 1) * SIZES.gap;
-      var left = (bar.clientWidth - total) / 2 + a * (SIZES.w0 + SIZES.gap);
-      var width = SIZES.w0;
-      if (open && hiV >= 0) {
-        left += (a > hiV ? SIZES.d : 0) - SIZES.d / 2;
-        if (a === hiV) width = SIZES.w0 + SIZES.d;
-      }
-      pill.style.left = left + 'px';
-      pill.style.width = width + 'px';
+    for (const b of bar.querySelectorAll('button')) {
+      for (const event of ['mouseenter', 'mouseleave', 'focus', 'blur']) b.addEventListener(event, syncPill);
     }
-    var hoverBtn = bar.querySelectorAll('button');
-    for (var bi = 0; bi < hoverBtn.length; bi++) {
-      (function (b, idx) {
-        b.addEventListener('mouseenter', function () { hoverIdx = idx; syncPill(idx, true); });
-        b.addEventListener('mouseleave', function () { if (hoverIdx === idx) hoverIdx = -1; syncPill(hoverIdx, hoverIdx >= 0); });
-        b.addEventListener('focus', function () { hoverIdx = idx; syncPill(idx, true); });
-        b.addEventListener('blur', function () { if (hoverIdx === idx) hoverIdx = -1; syncPill(hoverIdx, hoverIdx >= 0); });
-      })(hoverBtn[bi], bi);
-    }
-    bar.addEventListener('mouseleave', function () { hoverIdx = -1; syncPill(-1, false); });
     bar.__syncPill = syncPill;
-    bar.__hoverIdx = function () { return hoverIdx; };
-    bar.__resetSizes = function () { SIZES = null; };
-    window.addEventListener('resize', function () { SIZES = null; syncPill(hoverIdx, hoverIdx >= 0); });
+    bar.__resetSizes = function () { sizes = null; };
+    const reset = () => {
+      stopSplit(bar);
+      sizes = null;
+      placePill(false);
+    };
+    window.addEventListener('resize', reset);
+    window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', reset);
+    document.fonts?.ready.then(reset);
   }
 
 /* ===== ④a 药丸摆位 ===== */
@@ -194,9 +173,8 @@ function placePill(animate) {
     if (!on || !pill) return;
     var instant = !animate || !pill.__placed;
     if (instant) pill.style.transition = 'none';
-    pill.style.left = on.offsetLeft + 'px';
-    /* 药丸的常态宽＝「圆」的宽；悬停展开那一下由 syncPill 接管 */
-    pill.style.width = on.offsetWidth + 'px';
+    bar.__syncPill();
+    bar.__pillBarWidth = bar.clientWidth;
     if (instant) {
       void pill.offsetWidth;
       pill.style.transition = '';
@@ -207,7 +185,6 @@ function placePill(animate) {
 /* ===== ④b IIFE 顶层 resize 监听（源里是顶层裸语句 ⇒ 这里包一层 wireResize()，一键回退才不装） ===== */
 function wireResize() {
 window.addEventListener('resize', function () {
-    placePill(false);
     var segs = document.querySelectorAll('.seg');
     for (var i = 0; i < segs.length; i++) placeSpill(segs[i], false);
   });
@@ -232,7 +209,7 @@ function syncStep() {
     var cur = currentStep(), ctx = hasCtx();
     var order = { q: 0, gua: 1, jie: 2 };
     var ci = order[cur] === undefined ? 0 : order[cur];
-    var instant = revealMax < 0;                 /* 首次挂载：直接到位 */
+    var instant = revealMax < 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (ci > revealMax) revealMax = ci;
     var bar = document.querySelector('.vstep');
     var prevOn = bar ? bar.querySelector('button[data-st="on"]') : null;   /* 换步前的当前步 */
@@ -251,12 +228,19 @@ function syncStep() {
       else if (ki < ci) st = 'done';          /* 走过的步 = 已完成 */
       else if (!ctx) st = 'lock';             /* 没起卦前，后面的步不可点 */
       bs[i].setAttribute('data-st', st);
+      if (st === 'lock') bs[i].setAttribute('aria-disabled', 'true');
+      else bs[i].removeAttribute('aria-disabled');
+      if (st === 'on') bs[i].setAttribute('aria-current', 'step');
+      else bs[i].removeAttribute('aria-current');
       if (revealBtn(bs[i], ki <= revealMax, instant)) grew = true;
     }
     var leftAfter = anchor && anchor.offsetWidth > 0 ? anchor.offsetLeft : leftBefore;
     var shift = leftAfter - leftBefore;
     var nowOn = bar ? bar.querySelector('button[data-st="on"]') : null;
-    if (grew && bar && !instant && nowOn) {
+    if (!bar || !nowOn) return;
+    if (instant || nowOn !== prevOn) stopSplit(bar);
+    if (instant) { placePill(false); return; }
+    if (grew) {
       if (shift) {
         /* 反向抵消：整行因多一个圆而重新居中 ⇒ 最左那个圆的 offsetLeft 变了 shift，
            此刻先把它**抵回去**（-shift），下一帧再放掉 ⇒ 视觉上零位移起步、丝滑滑到新位置。
@@ -270,22 +254,18 @@ function syncStep() {
       pillSplit(bar, prevOn, nowOn);
       return;
     }
-    /* 治「点一步会跳一下」：换页面时 .wrap 的内距不同（问卦页比其他页窄 14px），
-       工具条的坐标系会整体平移几像素 —— 按钮因为居中看不出来，但药丸的 left 是相对工具条的绝对值，
-       不补偿就会先"跳"那几像素再开始滑。做法＝FLIP：先按**上一个当前步**在新坐标系里的位置
-       静默放一次（此时屏幕位置不变 ⇒ 看不出任何动静），再交给 placePill 过渡到新目标。 */
-    requestAnimationFrame(function () {
-      var p = bar ? bar.querySelector('.vpill') : null;
-      var pb = (prevOn && prevOn.offsetWidth > 0) ? prevOn : null;
-      if (p && pb) {
-        p.style.transition = 'none';
-        p.style.left = pb.offsetLeft + 'px';
-        p.style.width = pb.offsetWidth + 'px';
-        void p.offsetWidth;                 /* 强制提交，别让两步被合并成一帧 */
-        p.style.transition = '';
-      }
-      placePill(true);
-    });
+    // 页面内距变化时只补偿坐标系的平移，保留途中位置。连按不会从上次的终点重播。
+    const pill = bar.querySelector('.vpill');
+    const shiftX = (bar.clientWidth - (bar.__pillBarWidth || bar.clientWidth)) / 2;
+    if (pill && shiftX && !pillBusy(bar)) {
+      const { left, width } = getComputedStyle(pill);
+      pill.style.transition = 'none';
+      pill.style.left = (parseFloat(left) + shiftX) + 'px';
+      pill.style.width = width;
+      void pill.offsetWidth;
+      pill.style.transition = '';
+    }
+    placePill(true);
   }
 
 function pillSplit(bar, prevOn, on) {
@@ -296,7 +276,8 @@ function pillSplit(bar, prevOn, on) {
     var S = prevOn.offsetLeft, SW = prevOn.offsetWidth;         /* 源：旧圆 */
     var T = on.offsetLeft, TW = on.offsetWidth;                 /* 目标：新圆 */
     var sc = S + SW / 2, tc = T + TW / 2;                       /* 各自的圆心 */
-    bar.__pillBusy = Date.now() + 1350;
+    bar.__pillBarWidth = bar.clientWidth;
+    const split = bar.__split = {};
     /* 0) 起步：头与源都叠在旧圆上，颈隐藏（宽度 0） */
     pill.style.transition = 'none';
     pill.style.left = S + 'px'; pill.style.width = SW + 'px';
@@ -314,7 +295,7 @@ function pillSplit(bar, prevOn, on) {
     pill.style.transition = '';
     if (src) src.style.transition = '';
     if (neck) neck.style.transition = '';
-    requestAnimationFrame(function () {
+    split.frame = requestAnimationFrame(function () {
       /* ① 头往新圆去；颈同时「成形＋变细」：宽度 0→跨度、高度 34→5（一条连续的收细，
          不再分成 34→17→5 两段 —— 反馈那样不够丝滑）。这就是两滴粘液被慢慢拉开的样子。 */
       pill.style.left = T + 'px'; pill.style.width = TW + 'px';
@@ -327,7 +308,7 @@ function pillSplit(bar, prevOn, on) {
     });
     /* ② 断：只剩最后一丝时（此时颈高已经收到 5px），让它快速抽回新圆的圆心、源缩没。
        这一段刻意用**更快的**曲线 —— 分离本身就该是「啪」的一下，慢吞吞反而不像液体。 */
-    setTimeout(function () {
+    split.shrink = setTimeout(function () {
       var quick = 'left .2s var(--m-damp2),width .2s var(--m-damp2),height .2s var(--m-damp2),opacity .2s linear';
       if (neck) {
         neck.style.transition = quick;
@@ -339,15 +320,25 @@ function pillSplit(bar, prevOn, on) {
         src.style.opacity = '0';
       }
     }, 560);
-    setTimeout(function () {
-      bar.__pillBusy = 0;
-      if (bar.__resetSizes) bar.__resetSizes();
-      try { placePill(true); } catch (eP) { }
-    }, 1150);
+    split.end = setTimeout(function () {
+      stopSplit(bar);
+      placePill(true);
+    }, 790);   // 560ms 拉开 + 200ms 回收，随后交还悬停和焦点定位。
   }
-
+function stopSplit(bar) {
+    const split = bar.__split;
+    if (!split) return;
+    cancelAnimationFrame(split.frame);
+    clearTimeout(split.shrink);
+    clearTimeout(split.end);
+    bar.__split = null;
+    for (const drop of bar.querySelectorAll('.vsrc, .vneck')) {
+      drop.style.transition = 'none';
+      drop.style.opacity = '0';
+    }
+  }
 function pillBusy(bar) {
-    return !!(bar && bar.__pillBusy && Date.now() < bar.__pillBusy);
+    return !!bar?.__split;
   }
 
 function revealBtn(b, show, instant) {
@@ -373,13 +364,11 @@ function animateIn() {
     var els = cur === 'q' ? [document.querySelector('.left')]
       : cur === 'gua' ? [document.querySelector('.pane.gua')]
         : [document.querySelector('.pane.llm'), document.querySelector('.right > .pane:not(.gua):not(.llm)')];
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      if (!el) continue;
-      el.classList.remove('v-in');
-      void el.offsetWidth;              /* 强制重排，动画才能重放 */
-      el.classList.add('v-in');
-    }
+    const entering = els.filter(Boolean);
+    if (!entering.length) return;
+    entering.forEach(el => el.classList.remove('v-in'));
+    void entering[0].offsetWidth; // 一次布局，所有入场层同时重播
+    entering.forEach(el => el.classList.add('v-in'));
   }
 
 function narrowPhone() { return IS_PHONE; }   /* 平台只看产物（构建期常量），不看屏幕宽度 */
@@ -415,14 +404,6 @@ function setStep(k) {
        手机上的换页动效交给"滑动切页"那套（拖动跟手 + 方向滑入），不再叠一层整页淡入。 */
     if (!sameStep && !narrowPhone()) { try { animateIn(); } catch (eA) { } }
     syncStep();
-    /* 换步后指针若正好停在按钮上，药丸要跟着摆到位（否则标签会露在圆外面） */
-    try {
-      var sb = document.querySelector('.vstep');
-      if (sb && sb.__hoverIdx && sb.__syncPill) {
-        var hx = sb.__hoverIdx();
-        if (hx >= 0) sb.__syncPill(hx, true);
-      }
-    } catch (eH) { }
     /* 当前步的圆圈换位时「长」出来（只有放大，没有回弹）。挂类 → 强制重排 → 才能重放。 */
     try {
       var pb = document.querySelector('.vstep button[data-st="on"] i');
@@ -430,10 +411,12 @@ function setStep(k) {
         pb.classList.remove('vpop');
         void pb.offsetWidth;
         pb.classList.add('vpop');
-        setTimeout(function () { pb.classList.remove('vpop'); }, 560);
+        clearTimeout(pb.__popTimer);
+        pb.__popTimer = setTimeout(function () { pb.classList.remove('vpop'); }, 560);
       }
     } catch (eP) { }
-    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try { window.scrollTo({ top: 0, behavior: reduced ? 'instant' : 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
     if (k === 'q') {
       var q = document.getElementById('q');
       if (q && !q.value) { try { q.focus({ preventScroll: true }); } catch (e2) { } }
@@ -441,7 +424,7 @@ function setStep(k) {
     if (k === 'jie' && autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
     /*
        已经解过/速断过（__md 有内容）就不覆盖。 */
-    if (k === 'jie' && !window.__md && typeof quickReadRun === 'function') {
+    if (k === 'jie' && !window.__md && !isReading() && typeof quickReadRun === 'function') {
       try { quickReadRun(); } catch (e10) { }
     }
   }

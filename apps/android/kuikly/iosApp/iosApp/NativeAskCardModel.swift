@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 原生起卦卡的状态 + 桥。
 ///
@@ -141,9 +142,16 @@ final class AskCardModel: ObservableObject {
         push("num\(i)", digits)
     }
 
+    // 几何变化只记录在本地，按下时才随 cast 一次性跨桥发送，避免跟随键盘逐帧回传。
+    var castButtonRect: CGRect = .zero
+    func castFromButton() {
+        let scale = UIScreen.main.scale
+        push("cast", "\(castButtonRect.midX * scale),\(castButtonRect.midY * scale)")
+    }
+
     func toggleDetail() {
         let next = !moreOpen
-        withAnimation(.easeInOut(duration: 0.26)) {
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.26)) {
             moreOpen = next
         }
         push("moreOpen", next ? "1" : "0")

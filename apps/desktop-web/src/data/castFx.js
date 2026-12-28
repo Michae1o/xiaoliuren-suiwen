@@ -52,12 +52,22 @@ export function installCastFx(opts) {
   const hooks = opts || {};
   if (window.__xlrFxInstalled) return false;
   window.__xlrFxInstalled = 1;
+  let submitting = false;
   document.addEventListener('click', function (e) {
     const t = e.target;
     if (!t || !t.closest) return;
     const go = t.closest('#btnGo');
     if (!go) return;
-    if (window.__xlrFxBusy) return;            /* 2400ms 后补发的那一次：放行给应用（= React 的 goCast） */
+    if (submitting) return;
+    // 减弱动效会同步进入贰页，仍可能收到已排队的回车或连按。仅壹页可以发起新的一卦。
+    const step = document.documentElement.dataset.step;
+    if (window.__xlrFxBusy || (step && step !== 'q')) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    // 不播四拍时让这一次点击直接交给 goCast 做校验及提交，不留空白等待。
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     e.preventDefault();
     e.stopPropagation();
     if (go.disabled) return;                    /* 空框：不给动效也不给提交（与 legacy 同） */
@@ -75,8 +85,11 @@ export function installCastFx(opts) {
     if (hooks.onPlay) { try { hooks.onPlay(); } catch (eP) { } }
     window.__xlrFxBusy = 1;
     setTimeout(function () {
-      try { go.click(); } catch (e2) { }
-      setTimeout(function () { window.__xlrFxBusy = 0; }, 0);
+      submitting = true;
+      try { go.click(); } finally {
+        submitting = false;
+        window.__xlrFxBusy = 0;
+      }
     }, 2400);
   }, true);
   return true;

@@ -23,23 +23,85 @@
   backdrop-filter: none !important;
 }
 
-
-.cbar .gobar { position: relative !important; }
-.cbar .gobar .err {
-  position: absolute !important;
-  right: 0;
-  bottom: calc(100% + 6px);
-  margin: 0;
-  width: min(320px, 52vw);
-  max-width: min(320px, 52vw) !important;
-  text-align: right !important;
+/* ============ 2026-10-14（现象：）· 起卦栏的校验提示行（`#err`）位置 ============
+     因为不足三个数。但是现在需要三个数的提示文字，位置不对劲」。
+     · `#err` 是**整条起卦栏共用**的校验行（`showErr()` 的 5 条文案都写它），源里住在 `.gobar` 里，
+       而 `.gobar` 现在是「提交箭头 ＋ 提示」的**竖排 flex**（`28-style.txt` L791-794）⇒
+       提示一出现就把箭头顶上去 **35px**（实测 454→419），
+       提示自身挤在卡片最下面（底边距卡片下沿只剩 **14px**），
+       并且与「报数 / 事类 / 详情」那排小片**几何重叠 620px²**（err 右边那一截压在小片行的带里）。
+     · 而它指的那三个数框在**下面那张卡**里（1280×900 实测 y 572–610）⇒ 提示与所指的东西脱节。
+   改法（**只改「提示行画在哪」，DOM 一个节点不动 ⇒ 结构签名 906 不变**）：
+     让提示行**脱离布局流**，钉在提交箭头**正上方**（右对齐、与箭头右缘对齐、留 6px）。
+     读数（同一工具，改前 → 改后）：箭头位置 454→419 **变成 454→454（不再动）**；
+     提示 85×20@[995,480] → **320×20@[760,428]**；与小片行重叠 620 → **0**。
+   ⚠ 别去掉 `!important`：legacy 侧 `.cbar .gobar .err{max-width:min(320px,52vw);text-align:right;
+     font-size:12px}` 是**未分层**同特异性规则、且在文档里**排在本文件之后** ——
+     实测不加 `!important` 时只有 `position` 生效，`max-width`/`text-align` 全被旧规则压回去
+     （现象：盒子被挤成 46px 宽、文字折成 3 行）。
+   ⚠ 只给 `.gobar` 加 `position:relative`（它里面只有箭头和这行提示）；
+     **不要**改成给 `.cbar` 加定位 —— 那会把整条栏的 `offsetParent` 换掉，
+     牵连 `.spill` 药丸（`offsetLeft`）与日期弹层 `.dppop` 的参照。 */
+@media (min-width:821px) {
+  .cbar .gobar { position: relative !important; }
+  .cbar .gobar .err {
+    position: absolute !important;
+    right: 0;
+    bottom: calc(100% + 6px);
+    margin: 0;
+    width: min(320px, 52vw);
+    max-width: min(320px, 52vw) !important;
+    text-align: right !important;
+  }
 }
 
 
 label.chk[for="optXiang"] { display: none !important; }
 
+/* 旧样式在 900px 取消框内栅格，窄屏重排只到 820px。补齐中间这段。 */
+@media (min-width:821px) and (max-width:900px) {
+  html[data-step] .cbar { gap: 0; padding: 0; }
+  html[data-step] .cbar > :is(.cmain, .cside, .gobar) { grid-area: box; }
+}
+/* 日期弹层和面板在同一个层叠上下文，面板要能盖住后面的方式轨道和发送键。 */
+.cbar #castPanel:has(.dppop:not([hidden])) { z-index: 8; }
+html[data-step] #castPanel .dppop { background-color: var(--surface); }
+html[data-step][data-theme="dark"] #castPanel .row select { border-color: var(--line2); }
+html[data-step] .cbar #err.on { color: color-mix(in srgb, var(--ink) 52%, var(--bad)); }
+html:not([data-skin="tonggu"]) #btnSet .dot { border-radius: 50%; }
+#evi .evi-h {
+  width: 100%;
+  text-align: start;
+  font: inherit;
+  color: var(--ink);
+  border: none;
+}
+#evi :is(.evi-h, .blk-h2):focus-visible { outline-offset: -3px; }
+#evi :is(.evi-h, .blk-h2):hover { background-color: var(--accent-bg); }
+#evi .it .tx, #right :is(.recap-q b, .recap-bg, .ask-q, .ask-a, .doc) { overflow-wrap: anywhere; }
+#llmPane #doc > div:first-child:not(.xlr-wait), #llmPane #doc > div.jy { text-wrap: balance; }
+/* 模型长结论保留衬线与判定色，括注单列，正文只在句末增加段距。 */
+#llmPane #doc>div.jy.reading-long:first-child{
+  font-size:clamp(22px,2.1vw,30px);line-height:1.5;text-wrap:balance}
+.cd-d .reading-long{color:var(--jyc);font-weight:600}
+#llmPane #doc>div.reading-long .jx,.cd-d .reading-long .jx{
+  display:block;font:400 14px/1.65 var(--m-sans, sans-serif);letter-spacing:.025em;margin:3px 0}
+#doc .reading-gap,.cd-d .reading-gap{height:10px}
 
 
+/* ============ 「接着问」(#askBox) 的样式补齐（★ ，两个问题）============
+   背景（实测）：那套 `.askbox/.ask-h/.ask-line/.ask-note` 样式**早期版本是靠 JS 注入**的
+   （上游 `现代版-预览.html` L2413–2441，`<style id="askStyle">`），变更记录 砍「早期实现内联脚本」时
+   它跟着没了 ⇒ 产物里 `.askbox` 一条规则都没有（`grep '\.askbox' 新版-现代.html` = 0 命中）。
+   两个后果，都是用户看见的那个：
+     ① `#askBox` 的 class 是 `askbox off`，但 `.askbox.off{display:none!important}` 不存在
+        ⇒ **隐藏失效** ⇒ 断辞还没出来，「接着问」就已经露在页面上；
+     把它做成**单独一个模块**：自己的边框/圆角/内距/浅底，而不是靠一条虚线贴在上一块下面。
+      取的变量与既有「模块」写法一致（同文件 `.xb` 那块用的 `--line2 / --accent-bg`）。
+   ⛔ 不写 legacy.css（manifest 记整份 sha16 ⇒ 链会拒装）；本文件就是「仓内自己的样式」的落点。 */
+/* 断辞后有「接着问」或依据栏时统一使用结果列的 26px 间距。
+   去掉叠加的 72px 外距，追问区出现时后面的卡片不再先向上跳一截。 */
+#right:has(#evi) > #llmPane,
 #llmPane:has(+ .askbox:not(.off)) { margin-bottom: 0; }
 
 .askbox { margin: 0; width: 100%; }
@@ -122,19 +184,8 @@ label.chk[for="optXiang"] { display: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
   html #xlrSplash { display: flex !important; }
-  /* 续（与手机端同一段）：开屏自己的入场/退场是一次性动画，不归 reduce 管 ——
-     逐条还原 legacy 原文，别处一概不动。特异性 1,0,1 + !important 压过
-     `@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}`。 */
-  html #xlrSplash { transition: opacity .5s var(--m-glide), visibility .5s var(--m-glide) !important; }
-  html #xlrSplash .sl-orb { animation: slOrb .95s var(--m-glide) both !important; }
-  html #xlrSplash .sl-title { animation: slUp .72s var(--m-glide) .12s both !important; }
-  html #xlrSplash .sl-sub { animation: slUp .7s var(--m-glide) .2s both !important; }
-  html #xlrSplash .sl-sep { animation: slUp .7s var(--m-glide) .26s both !important; }
-  html #xlrSplash .sl-motto { animation: slUp .7s var(--m-glide) .32s both !important; }
-  html #xlrSplash .sl-notes { animation: slUp .7s var(--m-glide) .44s both !important; }
-  html #xlrSplash .sl-go { animation: slUp .7s var(--m-glide) .5s both, slBreath 4.2s ease-in-out 1.6s infinite !important; }
-  html #xlrSplash .sl-hint { animation: slUp .7s var(--m-glide) .54s both !important; }
-  html.slgo .wrap { animation: slWrap .86s var(--m-glide) .6s both !important; }
+  html #xlrSplash { transition: opacity 140ms ease-out, visibility 140ms !important; }
+  html #xlrSplash .sl-o { will-change: auto; }
 }
 
 
@@ -241,10 +292,24 @@ html body #q:focus, html body #bg:focus {
   transform-origin: top right;
 }
 
-.gpop,
-.dp {
+html[data-step] .dppop, html[data-step] .glsel {
   transform-origin: top left;
-  animation: xlrPopIn var(--dur-ui) var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+  animation: xlrPopIn var(--dur-ui) var(--m-glide) backwards;
+  overscroll-behavior: contain;
+}
+html[data-step] .dppop.up, html[data-step] .glsel.up {
+  transform-origin: bottom left;
+  animation-name: xlrPopUp;
+}
+html[data-step] .glsel { max-height: min(52vh, 420px, var(--available, 100vh)); }
+html[data-step] .dppop { max-width: 100%; max-height: var(--available, 100vh); overflow: auto; }
+html[data-step] :is(.glsel, .dppop) button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@keyframes xlrPopUp {
+  from { opacity: 0; transform: translateY(5px) scale(.985); }
+  to { opacity: 1; transform: none; }
 }
 
 /* 4. 判据折叠正文柔和淡入，配合 grid-template-rows 展开 */
@@ -284,20 +349,45 @@ html body #q:focus, html body #bg:focus {
   to { opacity: 1; transform: none; }
 }
 @keyframes xlrWaitShimmer {
-  0% { background-position: 140% 0; }
-  100% { background-position: -140% 0; }
+  0% { background-position: 100% 0; }
+  100% { background-position: 0% 0; }
 }
 @keyframes xlrGoldMist {
   0% { opacity: 0; transform: translateX(-4px) scale(0.92); }
-  14% { opacity: 0.42; }
-  55% { opacity: 0.28; transform: translateX(2px) scale(1.02); }
-  100% { opacity: 0; transform: translateX(6px) scale(1.06); }
+  14% { opacity: 0.34; }
+  55% { opacity: 0.22; transform: translateX(2px) scale(1.02); }
+  100% { opacity: 0.22; transform: translateX(6px) scale(1.06); }
 }
 @keyframes xlrGoldCore {
   0% { opacity: 0; transform: scale(0.84); }
-  12% { opacity: 0.55; }
+  12% { opacity: 0.28; }
   100% { opacity: 0; transform: scale(1.26); }
 }
+#llmPane #doc > .xlr-wait:first-child {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.65;
+}
+#llmPane #llmWho {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#llmPane #btnCopyIco {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-block: -6px;
+  border-radius: 50%;
+  opacity: .84;
+}
+#llmPane #btnCopyIco:is(:hover,:focus-visible,.ok) { opacity: 1; }
+#llmPane #btnCopyIco svg { width: 16px; height: 16px; }
 .xlr-wait {
   position: relative;
   padding: 18px 2px 14px;
@@ -312,103 +402,80 @@ html body #q:focus, html body #bg:focus {
   color: var(--accent);
   font-size: 14px;
 }
-.xlr-wait-text {
-  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+/* 浅底向墨色扫，深底向亮色扫。整段字始终可读，起点和终点是同一底色。 */
+.xlr-wait-text, .xlr-wait-mini {
+  --wait-ink: color-mix(in srgb, var(--ink) 68%, var(--bg));
+  --wait-light: var(--ink);
+  display: inline-block;
+  font-family: var(--m-serif, "Songti SC", "Noto Serif CJK SC", serif);
   font-size: 15px;
-  letter-spacing: 0.06em;
-  background-image: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--ink) 42%, transparent) 0%,
-    color-mix(in srgb, var(--ink) 42%, transparent) 34%,
-    color-mix(in srgb, var(--ink) 96%, #fff) 48%,
-    #fff 50%,
-    color-mix(in srgb, var(--ink) 96%, #fff) 52%,
-    color-mix(in srgb, var(--ink) 42%, transparent) 66%,
-    color-mix(in srgb, var(--ink) 42%, transparent) 100%
-  );
-  background-size: 260% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: xlrWaitShimmer 1.75s linear infinite;
+  letter-spacing: .06em;
+  color: var(--wait-ink);
 }
-html[data-skin="hei"] .xlr-wait-text,
-html[data-skin="mg"] .xlr-wait-text {
-  background-image: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--ink) 40%, transparent) 0%,
-    color-mix(in srgb, var(--ink) 40%, transparent) 34%,
-    #ffffff 50%,
-    color-mix(in srgb, var(--ink) 40%, transparent) 66%,
-    color-mix(in srgb, var(--ink) 40%, transparent) 100%
-  );
+.xlr-wait-mini {
+  font-size: 12.5px;
+  letter-spacing: .05em;
+}
+.xlr-wait.gold {
+  --gold-ink: #8b601c;
 }
 .xlr-wait.gold .xlr-wait-text {
+  --wait-ink: var(--gold-ink);
+  --wait-light: #c68a25;
   font-weight: 500;
-  background-image: linear-gradient(
-    90deg,
-    rgba(182, 134, 44, 0.50) 0%,
-    rgba(182, 134, 44, 0.50) 34%,
-    #E6BC5A 46%,
-    #FFF8D6 50%,
-    #E6BC5A 54%,
-    rgba(182, 134, 44, 0.50) 66%,
-    rgba(182, 134, 44, 0.50) 100%
-  );
 }
-html[data-skin="hei"] .xlr-wait.gold .xlr-wait-text,
-html[data-skin="mg"] .xlr-wait.gold .xlr-wait-text {
-  background-image: linear-gradient(
-    90deg,
-    rgba(217, 179, 95, 0.48) 0%,
-    rgba(217, 179, 95, 0.48) 34%,
-    #FFF8DC 50%,
-    rgba(217, 179, 95, 0.48) 66%,
-    rgba(217, 179, 95, 0.48) 100%
-  );
+html[data-theme="dark"] .xlr-wait.gold { --gold-ink: #e2bb64; }
+html[data-theme="dark"] :is(.xlr-wait-text, .xlr-wait-mini) { --wait-light: #fff; }
+html[data-theme="dark"] .xlr-wait.gold .xlr-wait-text { --wait-light: #fff8dc; }
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .xlr-wait-text, .xlr-wait-mini {
+      background-image: linear-gradient(90deg,
+        var(--wait-ink) 36%, var(--wait-light) 50%, var(--wait-ink) 64%);
+      background-size: 300% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: xlrWaitShimmer 1.75s linear infinite;
+    }
+  }
 }
-.xlr-wait.gold .cur {
+.llm-main.xlr-reading-gold .cur {
   background: #C59534;
 }
 .xlr-wait-sub {
   margin-top: 6px;
   font-size: 11px;
   letter-spacing: 0.08em;
-  color: #B6862C;
-  opacity: 0.82;
+  color: var(--gold-ink);
 }
-html[data-skin="hei"] .xlr-wait-sub,
-html[data-skin="mg"] .xlr-wait-sub {
-  color: #E8C572;
+/* 等待词与流式正文共用外层。金雾轻掠后保持，换词不重新播放入场。 */
+.llm-main.xlr-reading-gold {
+  position: relative;
+  isolation: isolate;
 }
-/* 灵光一现：触发时漫起「一股横向的淡金雾气」——
-   用一张域扭曲分形噪声雾纹理（xlr-gold-mist.webp，横向絮状、四边 alpha=0，⛔ 不是圆斑也不是任何几何形），
-   纹理铺满放大的雾层（left/right -70px、top/bottom -44px），按关键帧淡入 → 轻漂 → 散尽（2.2 秒）；
-   期间字面维持原来的金色流光扫过。 */
-.xlr-wait.gold.burst::before {
+.llm-main.xlr-reading-gold::before {
   content: "";
   position: absolute;
-  left: -70px;
-  right: -70px;
-  top: -44px;
-  bottom: -44px;
-  z-index: 0;
+  inset: -18px auto auto -24px;
+  height: clamp(110px, 100%, 200px);
+  width: min(340px, calc(100% + 32px));
+  z-index: -1;
   pointer-events: none;
-  background-image: url("../assets/fog/xlr-gold-mist.webp");
+  background-image: url("./assets/fog/xlr-gold-mist.webp");
   background-size: 100% 100%;
   background-position: center;
   background-repeat: no-repeat;
-  animation: xlrGoldMist 1000ms linear both;
+  animation: xlrGoldMist 950ms linear both;
 }
 /* 乍现芯闪：柔和淡金光斑，0.38s 内从中心胀散 */
-.xlr-wait.gold.burst::after {
+.llm-main.xlr-reading-gold::after {
   content: "";
   position: absolute;
-  left: -70px;
-  right: -70px;
-  top: -44px;
-  bottom: -44px;
-  z-index: 0;
+  inset: -18px auto auto -24px;
+  height: clamp(110px, 100%, 200px);
+  width: min(340px, calc(100% + 32px));
+  z-index: -1;
   pointer-events: none;
   background-repeat: no-repeat;
   background-image:
@@ -420,8 +487,8 @@ html[data-skin="mg"] .xlr-wait-sub {
     radial-gradient(52px 44px at 286px 54%, rgba(243, 190, 86, 0.62), rgba(243, 190, 86, 0) 70%);
   animation: xlrGoldCore 380ms linear both;
 }
-html[data-skin="hei"] .xlr-wait.gold.burst::after,
-html[data-skin="mg"] .xlr-wait.gold.burst::after {
+html[data-skin="hei"] .llm-main.xlr-reading-gold::after,
+html[data-skin="mg"] .llm-main.xlr-reading-gold::after {
   background-image:
     radial-gradient(52px 46px at 116px 54%, rgba(255, 246, 214, 0.54), rgba(255, 246, 214, 0) 70%),
     radial-gradient(64px 56px at 148px 51%, rgba(255, 246, 214, 0.78), rgba(255, 246, 214, 0) 70%),
@@ -430,62 +497,208 @@ html[data-skin="mg"] .xlr-wait.gold.burst::after {
     radial-gradient(68px 58px at 246px 51%, rgba(255, 246, 214, 0.80), rgba(255, 246, 214, 0) 70%),
     radial-gradient(52px 44px at 286px 54%, rgba(255, 246, 214, 0.56), rgba(255, 246, 214, 0) 70%);
 }
-/* 雾气垫在字下面（before 是定位层，不压回 z-index 会把字冲白） */
-.xlr-wait.gold.burst .xlr-wait-row,
-.xlr-wait.gold.burst .xlr-wait-sub { position: relative; z-index: 1; }
 @media (prefers-reduced-motion: reduce) {
-  .xlr-wait.gold.burst::before,
-  .xlr-wait.gold.burst::after { animation: none; opacity: 0; }
+  .llm-main.xlr-reading-gold::before { animation: none; opacity: 0.22; }
+  .llm-main.xlr-reading-gold::after { content: none; }
+}
+@media (forced-colors: active) {
+  .llm-main.xlr-reading-gold::before,
+  .llm-main.xlr-reading-gold::after { content: none; }
 }
 
-/* 7. 皮肤菜单双层圆色珠（与手机端一脉相承，悬停轻缩放） */
-.skinmenu .sw {
-  position: relative;
-  width: 15px !important;
-  height: 15px !important;
-  flex: 0 0 15px !important;
-  border-radius: 999px !important;
-  border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent) !important;
+/* 详情和断辞两处追问框都跟随主题正文色，抵消浏览器对占位文字的二次弱化。 */
+html .cr-askbox .ask-line input[data-askq]::placeholder,
+#askBox .ask-line #askQ::placeholder {
+  color: var(--dim);
+  color: color-mix(in srgb, var(--ink) 78%, var(--bg));
+  opacity: 1;
+}
+
+/* 7. 主题面板沿换肤按钮对齐，选中状态也能靠勾号识别。 */
+html .skinmenu[role="group"] {
+  position: fixed;
+  z-index: 680;
+  inset: var(--menu-top, 56px) var(--menu-right, 12px) auto auto;
+  width: min(244px, 100vw - 24px);
+  min-width: 0;
+  max-height: calc(100vh - var(--menu-top, 56px) - 12px);
+  max-height: calc(100dvh - var(--menu-top, 56px) - 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width:820px) {
+  html .skinmenu[role="group"] { width: min(300px, 100vw - 24px); }
+}
+.skinmenu .sh { font: 500 13px/1.6 var(--m-serif, serif); color: var(--dim); }
+.skinmenu button[data-k] {
+  min-height: 38px;
+  gap: 9px;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+@media (pointer:coarse) {
+  .skinmenu button[data-k] { min-height: 44px; }
+}
+.skinmenu button[data-k] .tg { color: var(--dim); font-size: 11px; letter-spacing: .04em; }
+html:not([data-skin="tonggu"]) .skinmenu button[data-k]:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--ink) 6%, transparent) !important;
+}
+html:not([data-skin="tonggu"]) .skinmenu button[data-k][aria-current="true"] {
+  background: var(--accent-bg) !important;
+}
+:is(.skinmenu, #stThemes) button[data-k]::after {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 5px;
+  border-left: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: translateY(-1px) rotate(-45deg) scale(.72);
+  opacity: 0;
+  transition: opacity 140ms ease, transform var(--dur-ui) var(--ease-spring);
+}
+#stThemes button[data-k]::after { margin-left: auto; color: var(--accent); }
+:is(.skinmenu, #stThemes) button[data-k][aria-current="true"]::after {
+  opacity: 1;
+  transform: translateY(-1px) rotate(-45deg);
+}
+:is(.skinmenu, #stThemes) button[data-k] .sw {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   transition: transform var(--dur-ui) var(--ease-spring);
 }
-.skinmenu .sw::after {
+:is(.skinmenu, #stThemes) .sw::after {
   content: "";
   width: 5.5px;
   height: 5.5px;
   border-radius: 999px;
-  background: var(--sw-ac, var(--accent));
+  background: var(--sw-ac);
 }
-.skinmenu button:hover .sw {
-  transform: scale(1.12);
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  :is(.skinmenu, #stThemes) button:hover .sw { transform: scale(1.12); }
 }
+html[data-step] :is(#top button, .seg button, #castToggle, #btnGo, #stThemes .theme,
+  .setnav button, #btnAskMore, .vnext button, .vstep button, .doc-copy, .blk-h2, .evi-h):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px;
+}
+.skinmenu button[data-k]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html[data-step] .cside .seg button {
+  transition: color 150ms var(--m-ease, ease);
+}
+html[data-step] .cside .seg .spill {
+  transition: left 270ms var(--m-glide), width 270ms var(--m-glide), background-color var(--dur-ui) ease;
+}
+html[data-step] #castToggle { min-height: 34px; }
+#s-skin > .lead, .setscreen .setsec > .lead, .setscreen .fog-hint { color: var(--dim); }
+@media (max-width:820px) {
+  #setScreen .setsec { scroll-margin-top: 72px; }
+  #setScreen .setnav {
+    scroll-padding-inline: 14px;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  }
+}
+html[data-step] .cmain textarea::placeholder { color: color-mix(in srgb, var(--ink) 62%, var(--bg)); }
+html[data-step] #castPanel .nwrap:focus-within { box-shadow: 0 0 0 2px var(--accent-line); }
+html[data-theme="dark"] #castPanel :is(.nwrap, .row select) { border-color: var(--line2); }
 
-/* 8. 追问与复盘等待态：清雅小候语 + 流光扫过 */
-.xlr-wait-mini {
-  display: inline-block;
-  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
-  font-size: 12.5px;
-  letter-spacing: 0.05em;
-  background-image: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--dim) 46%, transparent) 0%,
-    color-mix(in srgb, var(--dim) 46%, transparent) 34%,
-    color-mix(in srgb, var(--ink) 92%, #fff) 48%,
-    #fff 50%,
-    color-mix(in srgb, var(--ink) 92%, #fff) 52%,
-    color-mix(in srgb, var(--dim) 46%, transparent) 66%,
-    color-mix(in srgb, var(--dim) 46%, transparent) 100%
-  );
-  background-size: 260% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: xlrWaitShimmer 1.75s linear infinite;
+/* 首次引导和从设置页重看使用相同的层级。配图在正文内滚动，标题和翻页键保持可见。 */
+#onbLayer.guide {
+  z-index: 640;
+  padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom));
+  --guide-shift: 10px;
+}
+#onbLayer[data-direction="prev"] { --guide-shift: -10px; }
+#onbLayer .card {
+  display: flex;
+  flex-direction: column;
+  max-height: min(100%, calc(100vh - 28px));
+  padding: clamp(14px, 3vw, 24px) clamp(16px, 4vw, 30px);
+}
+#onbLayer :is(.gtop, .gttl, .gnav) { flex: none; }
+#onbLayer .gtop { margin-bottom: 6px; }
+#onbLayer .gx { min-height: 40px; min-width: 52px; color: var(--dim); }
+#onbLayer .gbody {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  animation: guideBodyIn 220ms var(--m-glide) both;
+}
+#onbLayer .gimg { display: block; width: 100%; padding: 0; }
+#onbLayer .gnav {
+  position: static;
+  margin-top: 20px;
+  padding: 0;
+  gap: 10px;
+  flex-wrap: nowrap;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+#onbLayer .gnav .sbtn { min-width: 0; min-height: 44px; padding-inline: 8px; }
+#onbLayer :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#onbLayer .pri:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }
+body > .gzoom { z-index: 660; animation: xlrFadeIn 150ms ease-out both; }
+.gzoom button {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 22px;
+  cursor: pointer;
+}
+.gzoom button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+@keyframes guideBodyIn {
+  from { opacity: 0; transform: translateX(var(--guide-shift)); }
+  to { opacity: 1; transform: none; }
+}
+@media (max-height: 460px) {
+  #onbLayer .card { padding-block: 10px 12px; }
+  #onbLayer .gtop { margin-bottom: 2px; }
+  #onbLayer .gnav, #onbLayer .gbody { margin-top: 8px; }
+}
+@media (min-width: 520px) and (max-height: 460px) {
+  /* 矮横屏把配图放在文字右侧，翻页和看图可以同时操作。 */
+  #onbLayer .gbody:has(.gimg) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    gap: 6px 16px;
+    align-items: start;
+  }
+  #onbLayer .gbody .lead { font-size: 13px; line-height: 1.65; }
+  #onbLayer .glink { margin-top: 0; }
+  #onbLayer .gimg { grid-area: 1 / 2 / 3; margin: 0; }
+  #onbLayer .gimg img { max-height: clamp(92px, calc(100vh - 204px), 200px); }
 }
 
 /* 9. 排盘页「看断辞 · 结果 →」柔和上浮渐显 */
+/* 圆盘沿用原有宫位。给每格的字和落宫圆留空，去掉横排时代留下的第二道分隔线。 */
+#guaCard #walk.ring { border: 0; }
+#guaCard #walk.ring .wring {
+  --arc-gap: 20deg;
+  --links: repeating-conic-gradient(transparent 0 var(--arc-gap),
+    #000 var(--arc-gap) calc(60deg - var(--arc-gap)), transparent calc(60deg - var(--arc-gap)) 60deg);
+  -webkit-mask-image: var(--links);
+  mask-image: var(--links);
+}
+@media (max-width:414px) {
+  #guaCard #walk.ring .wring { --arc-gap: 24deg; }
+}
 @keyframes xlrRiseIn {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: none; }
@@ -495,6 +708,9 @@ html[data-skin="mg"] .xlr-wait.gold.burst::after {
 }
 
 /* 10. 桌面专属悬停微光 + 轻压微缩（设置主题卡、记录行、危险操作） */
+#stThemes .theme {
+  transition: transform var(--dur-ui) var(--m-glide), border-color 180ms ease, background-color 180ms ease;
+}
 #stThemes .theme:hover,
 .case-row:hover {
   transform: translateY(-1px);
@@ -544,8 +760,8 @@ html[data-skin="mg"] .xlr-wait.gold.burst::after {
   .hg-foot button:active {
     transform: none;
   }
-  .gpop,
-  .dp,
+  html[data-step] .glsel,
+  html[data-step] .dppop,
   .cur,
   .vnext,
   .doc-copy.ok .ico-check,
@@ -555,16 +771,13 @@ html[data-skin="mg"] .xlr-wait.gold.burst::after {
   .xlr-wait.gold.burst::before {
     animation: none !important;
   }
-  .xlr-wait-text {
-    color: var(--ink);
-    background-image: none;
-  }
-  .xlr-wait-mini {
-    color: var(--dim);
-    background-image: none;
-  }
-  .xlr-wait.gold .xlr-wait-text {
-    color: #B6862C;
+  html[data-step] .setscreen,
+  html[data-step] .cside .seg .spill,
+  html[data-step] .cside .seg button,
+  :is(.skinmenu, #stThemes) button[data-k]::after,
+  html[data-step] #castToggle::after { transition: none; }
+  html[data-step] :is(.skinmenu, #castPanel, .setscreen, .vstep button, .vstep button i) {
+    animation: none !important;
   }
   .blkw > *,
   .evi-b > .evi-bi {
@@ -646,7 +859,7 @@ html[data-skin="mg"] .xlr-wait.gold.burst::after {
   font-size: 12.5px;
   line-height: 1.4;
   cursor: pointer;
-  animation: xlrRiseIn 260ms var(--m-ease, cubic-bezier(.22, 1, .36, 1)) both;
+  animation: xlrRiseIn 240ms var(--m-ease, cubic-bezier(.22, 1, .36, 1)) backwards;
   transition: transform var(--dur-press, 140ms) var(--ease-spring, ease),
               border-color var(--dur-ui, 180ms) ease,
               background-color var(--dur-ui, 180ms) ease;
@@ -666,6 +879,7 @@ html[data-skin="mg"] .xlr-wait.gold.burst::after {
 }
 #right > #askBox .ask-line {
   flex-wrap: nowrap;
+  min-height: 48px;
   gap: 8px;
   padding: 2px 0;
   border-radius: 0;
@@ -702,6 +916,11 @@ html[data-skin="mg"] .xlr-wait.gold.burst::after {
   display: none;
   min-height: 0;
   margin-top: 0;
+}
+@media (pointer: coarse) {
+  #llmPane #btnCopyIco { width: 40px; height: 40px; margin-block: -9px; }
+  #right > #askBox .ask-chip { min-height: 40px; }
+  #right > #askBox .ask-line input { font-size: 16px; }
 }
 
 

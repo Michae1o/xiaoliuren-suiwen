@@ -891,14 +891,13 @@ html[data-skin="bru"] .ibt:hover{background:var(--accent)!important;color:#fff!i
    颜色全部取自主题变量，所以 8 套皮肤自动适配。
    ============================================================ */
 
-/* ★ （N 块②·用户「从设置返回主页面也要过渡」）：display 不能过渡 ⇒ 改 **visibility 切换**
-   （元素常驻 grid、`visibility:hidden` 时不接收点击）＋ opacity/transform 过渡 ⇒ 打开/关闭都平滑。
-   `transition:visibility .26s` 会让它在过渡末才变 hidden（此时 opacity 已到 0）。 */
-.setscreen{position:fixed;top:0;right:0;bottom:0;left:0;inset:0;z-index:80;background:var(--bg);color:var(--ink);
+/* 设置页从下方进出，层级高于顶栏和抽屉。位移完成后再隐藏，避免退出时文字叠印。 */
+.setscreen{position:fixed;inset:0;z-index:600;background:var(--bg);color:var(--ink);
   display:grid;grid-template-rows:auto minmax(0,1fr);
-  visibility:hidden;opacity:0;transform:translateY(8px) scale(.995);
-  transition:opacity .26s var(--m-ease),transform .26s var(--m-ease),visibility .26s var(--m-ease)}
-.setscreen.on{visibility:visible;opacity:1;transform:none}
+  visibility:hidden;transform:translateY(100%);pointer-events:none;
+  transition:transform .23s cubic-bezier(.4,0,.6,1),visibility 0s .23s}
+.setscreen.on{visibility:visible;transform:none;pointer-events:auto;
+  transition:transform .30s cubic-bezier(.22,1,.36,1)}
 
 /* 顶栏 */
 .sethead{display:flex;align-items:center;gap:14px;padding:13px 22px;
@@ -3099,15 +3098,6 @@ html[data-swipedir="r"] .v-in{animation:vSlideInR .46s cubic-bezier(.22,1,.36,1)
   #sdb .sdb-set{display:none !important}     /* 抽屉底部的「设置」入口：窄屏专用（宽屏顶栏就有） */
 }
 
-/* ★★ 三改
-   真凶不是设置页的 JS（实测 #setBack 的 .click() 能关掉，Escape 也能关），
-   而是**顶栏压在它上面**：`#top` 是 z-index:120，设置页 `.setscreen` 只有 80
-   ⇒ 返回键（实测 rect 22,13,75,40）落在顶栏那条带子里，`elementFromPoint` 命中的是
-   `div.top` 而不是 #setBack ⇒ 鼠标根本点不到返回键，只能按 Esc。
-   窄屏块里早就有人为同一个问题写过 `z-index:600`（注释：「设置页必须盖住侧边栏」），
-   只是没写成宽屏也生效。这里无条件提上去：设置页要盖住顶栏（120）和抽屉（420）。
-   ⛔ 别降回 80。 */
-.setscreen{z-index:600 !important}
 /* ============================================================================
    精确扫描（runtime getComputedStyle）后，真正「有状态变化但一条 transition 都没给」的公共件。
    只补状态过渡，.16s / --m-ease（legacy 指针态口径）。

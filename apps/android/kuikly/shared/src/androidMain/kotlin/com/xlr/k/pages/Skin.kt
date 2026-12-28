@@ -65,6 +65,7 @@ private fun c(hex: Long): Color = Color(0xFF000000L or hex)
 private fun rgba(r: Int, g: Int, b: Int, a: Float): Color = Color(r / 255f, g / 255f, b / 255f, a)
 
 /** 八套皮肤（顺序照早期版本菜单：黑白 / 黑夜 / 梦幻 / 宣纸 / 青瓷 / 豆沙 / 敦煌 / 莫高窟）
+ *  ★ `bru` 整条下架（桌面端 11-06 已删，两端重新对齐）。
  *    存量用户存的是 `bru` 也不要紧：load()/apply() 都按 SKINS 白名单校验，认不出就回落黑白。 */
 internal val SKINS: List<SkinDef> = listOf(
     /* 黑白 —— 只有黑白灰，一个色相都不要（默认皮肤） */
@@ -168,7 +169,12 @@ private const val KEY_FOG_FROZEN = "K_FOG_FROZEN"
 
 /** 宿主在创建 Kuikly 视图前调一次：把皮肤与雾开关从本地读回来。
  *  冷启动会闪一帧黑白。 */
-fun preloadSkinForHost() { Skin.load() }
+fun preloadSkinForHost() {
+    Skin.load()
+    // 原生容器先接住当前皮肤，避免等到 Compose 第一次重组才从启动底色跳到页面色。
+    val bg = Skin.def.bg
+    Platform.setPageBg?.invoke(bg.red, bg.green, bg.blue)
+}
 
 private val SKIN_BY_KEY: Map<String, SkinDef> = SKINS.associateBy { it.key }
 

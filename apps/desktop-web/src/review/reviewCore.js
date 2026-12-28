@@ -23,6 +23,7 @@
 /* eslint-disable */
 
 import { RecordsStore } from '../data/recordsStore.js';
+import { presentStream } from '../data/presentStream.js';
 /* 体系总纲与判据：只准从包名入口取（禁副本，见 tools/check-isolation.mjs） */
 import { SYS, buildContext, buildBlocks, plainAll } from '@xlr/shared-judgment';
 import { isLocalBase, isCtxOverflow, trimJudgeInjection, localCtxHint } from '../data/llmEndpoint.js';
@@ -148,7 +149,13 @@ function reviewCase(id) {
           acc = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
         });
       }
-      return readSSE(resp, function (d) { acc += d; say(rvFmt(acc) + '<span class="cur"></span>', '复盘进行中…'); });
+      return presentStream(
+        receive => readSSE(resp, receive),
+        (text, streaming) => {
+          if (streaming) say(rvFmt(text) + '<span class="cur"></span>', '复盘进行中…');
+        },
+        text => { acc = text; }
+      );
     })
     .then(function () {
       var sec = ((Date.now() - t0) / 1000).toFixed(1);

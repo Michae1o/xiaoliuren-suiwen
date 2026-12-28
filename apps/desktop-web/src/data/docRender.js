@@ -1,80 +1,118 @@
-/* docRender.js —— 断辞正文的渲染（`renderDoc` / `bold` / `htmlEsc`）**唯一一份**。
- *
- * 来源（**逐字**）：上游 `(upstream)` L2302–2317
- *   function renderDoc(t){ … esc(t).split('\n').forEach(…) }  ·  function bold(s){ … }
- *   （上游那份的 `esc` = L3–7 的 `esc()`，这里用同义的 htmlEsc。）
- *
- *   早期版本这两个是**全局函数**；变更记录 砍掉早期实现内联脚本后，`window.renderDoc` / `window.bold`
- *   在新产物里**根本不存在**。于是任何走 `window.renderDoc` 的调用点都会：
- *     ① 静默什么都不做（守卫写法），或 ② 抛 TypeError 把整棵树打崩（裸调用，记录抽屉那次就是）。
- *   ⇒ 收敛成一份模块：调用点直接 import，**不再经 window**；`window` 上若真有早期实现那份，
- *     仍优先用它（行为与早期版本逐字一致），没有就用这里这份。
- */
-/* 断辞原文清洗（半角噪声收口）走判据包那一份，注意：本文件不自己实现。 */
+/* 断辞、详情、追问共用一套转义和排版。正文清洗使用判据包的 tidyDuanci。 */
 import { tidyDuanci } from '@xlr/shared-judgment';
 
 export function htmlEsc(s) {
   return String(s == null ? '' : s).replace(/[&<>"]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
 }
 
-export function boldStr(s) {
+function boldStr(s) {
   /* 落单的 ** 也清掉：速断/模型现在写「**正文**（括注）」，
      判定句正则会把闭口的 ** 吞进正文，boldStr 找不到成对就漏出来。 */
   return String(s == null ? '' : s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*\*/g, '');
 }
 
-export function bold(s) {
-  const w = typeof window !== 'undefined' ? window.bold : undefined;
-  return typeof w === 'function' ? w(s) : boldStr(s);
+export function renderDoc(t, model = false) {
+  return renderLines(tidyDuanci(t), { hasBody: false, model });
 }
 
-export function renderDoc(t) {
-  /*
-     **模型原文自带的**，渲染层逐字照搬 ⇒ 在这里统一收一遍（半角标点归全角、去掉夹在汉字中间的
-     ⚠ 放在最前面，连「早期实现那份 window.renderDoc」也吃到同一份清洗。 */
-  t = tidyDuanci(t);
-  const w = typeof window !== 'undefined' ? window.renderDoc : undefined;
-  if (typeof w === 'function') return w(t);
-  /*
-     不去看看以前怎么写的代码？」）—— 本函数此前**漏搬**了早期实现同族函数里的
-     `one()` / `verdict()` / `<div class="jy">`：
-     本文件头注写的来源是上游 `现代版-预览.html` L2302–2317，那是**加 verdict 之前**的版本；
-     手机端那份同文）没跟着搬。早期实现注释逐字：
-     「断辞卡里**第一块正文**＝结论……① 判定词单独包一层（.vd），颜色由 --jyc 给；
-       ② 紧跟的括号（吉凶·宫名、依据括注）降成灰阶小字（.jx），不跟判定词抢眼。
-       只在**渲染层**拆，业务字符串一个字不改」。
-     ⇒ 后果（桌面端实测，1280×900 叁断卦）：新版把「能（小吉 · 小吉）」整条当普通粗体正文
-       渲染成 `<strong>` = 44px/700/黑（`#llmPane #doc>div:first-child` 那条规则罩在整行上）；
-       早期版本是 `.vd`《能》 + `.jx`《（小吉 · 小吉）》降成灰阶小字。
-       `(实测) --a (参照样本) --b <新抓>` 的 `04-divination`/`05-evidence`
-       两屏那个完全相同的差异框 `[269,384,536,425]`（0.3016%）就是它。
-     ⇒ 层 CSS 本仓两臂都在（`apps/desktop-web/src/styles/legacy.css` L3041–3050、4053–4054）
-       ⇒ 只是渲染层没生成这些类；下面按早期实现 L113–135 逐字补回
-       （`one()` 的 lead/计数、`verdict()` 的正则与产物、`bold`→boldStr 等价）。 */
-  let nDiv = 0;
-  function one(s) {
-    const lead = (nDiv === 0);
-    nDiv++;
-    return '<div' + (lead ? ' class="jy"' : '') + '>' + (lead ? verdict(s) : boldStr(s)) + '</div>';
+// 完整渲染和流式追加都走同一套转义、判词和标题规则。
+function verdict(s) {
+  const m = s.match(/^(\*\*)?([^（）()*]{1,16})(?:\*\*)?（([^（）]{0,44})）(\*\*)?(.*)$/);
+  if (!m) return boldStr(s);
+  return '<span class="vd">' + m[2] + '</span><span class="jx">（' + m[3] + '）</span>' + boldStr(m[5]);
+}
+
+// 只拆展示段落。每两三行寻找句末，保留短尾句和成对标记内的文字。
+function modelParagraphs(text, first) {
+  if (text.length < 52) return [text]
+  const parts = []
+  let start = 0, depth = 0, emphasis = false, code = false
+  for (let i = 0; i < text.length - 10; i++) {
+    const c = text[i]
+    if (c === '`') { code = !code; continue }
+    if (code) continue
+    if (c === '*' && text[i + 1] === '*') { emphasis = !emphasis; i++; continue }
+    if ('（(【「『“《['.includes(c)) depth++
+    if ('）)】」』”》]'.includes(c)) depth = Math.max(0, depth - 1)
+    if (depth || emphasis || !'。！？；'.includes(c) || '。！？；…'.includes(text[i + 1])) continue
+    if (!first && i + 1 - start < (c === '；' ? 54 : 42)) continue
+    parts.push(text.slice(start, i + 1))
+    first = false
+    start = i + 1
   }
-  function verdict(s) {
-    const m = s.match(/^(\*\*)?([^（）()*]{1,16})(?:\*\*)?（([^（）]{0,44})）(\*\*)?(.*)$/);
-    if (!m) return boldStr(s);
-    return '<span class="vd">' + m[2] + '</span><span class="jx">（' + m[3] + '）</span>' + boldStr(m[5]);
-  }
+  parts.push(text.slice(start))
+  return parts
+}
+
+const LONG_NOTE = /^([^（）]{17,72})(（[^（）]{1,32}）)$/
+
+function paragraph(s, state) {
+  const first = !state.hasBody;
+  state.hasBody = true;
+  const parts = state.model ? modelParagraphs(s, first) : [s];
+  return parts.map((part, index) => {
+    const escaped = htmlEsc(part);
+    if (!first || index > 0) return '<div>' + boldStr(escaped) + '</div>';
+    if (state.model) {
+      const clean = part.replace(/\*\*/g, '');
+      const note = LONG_NOTE.exec(clean);
+      if (note) return '<div class="jy reading-long">' + htmlEsc(note[1])
+        + '<span class="jx">' + htmlEsc(note[2]) + '</span></div>';
+      if (clean.length > 16 && !clean.includes('（')) {
+        return '<div class="jy reading-long">' + boldStr(escaped) + '</div>';
+      }
+    }
+    return '<div class="jy">' + verdict(escaped) + '</div>';
+  }).join('<div class="reading-gap"></div>');
+}
+
+function renderLines(text, state) {
   let out = '';
-  htmlEsc(t).split('\n').forEach((ln) => {
-    const s = ln.trim();
-    if (!s) { out += '<div style="height:7px"></div>'; return; }
+  for (const line of text.split('\n')) {
+    const s = line.trim();
+    if (!s) { out += '<div style="height:7px"></div>'; continue; }
     const m = s.match(/^【(.+?)】\s*(.*)$/);
     if (m) {
-      out += '<h4>【' + m[1] + '】</h4>';
-      if (m[2]) out += one(m[2]);
-      return;
+      out += '<h4>【' + htmlEsc(m[1]) + '】</h4>';
+      if (m[2]) out += paragraph(m[2], state);
+    } else {
+      out += paragraph(s, state);
     }
-    out += one(s);
-  });
+  }
   return out;
 }
 
-export const DocRender = { htmlEsc, boldStr, bold, renderDoc };
+/** 只更新未结束的行。已完成段落与光标保留原节点，选字和闪烁不随分词重置。 */
+export function streamRenderer(target, model = false) {
+  const cursor = target.ownerDocument.createElement('span');
+  cursor.className = 'cur';
+  let prefix = '', lastLine = null, boundary = null;
+  const state = { hasBody: false, model };
+
+  return (raw, streaming) => {
+    const text = tidyDuanci(raw);
+    // 清洗可能回改前文。此前已经提交的部分不一致时，从头重建。
+    if (cursor.parentNode !== target || !text.startsWith(prefix)) {
+      target.replaceChildren(cursor);
+      boundary = lastLine = null;
+      prefix = '';
+      state.hasBody = false;
+    }
+    const tail = text.slice(prefix.length);
+    if (tail !== lastLine) {
+      while (cursor.previousSibling && cursor.previousSibling !== boundary) {
+        cursor.previousSibling.remove();
+      }
+      const split = tail.lastIndexOf('\n');
+      if (split >= 0) {
+        cursor.insertAdjacentHTML('beforebegin', renderLines(tail.slice(0, split), state));
+        boundary = cursor.previousSibling;
+        prefix = text.slice(0, prefix.length + split + 1);
+      }
+      lastLine = tail.slice(split + 1);
+      // 末行的「首段」资格只能在换行后提交，否则标题分两段到达时会错误地改变样式。
+      cursor.insertAdjacentHTML('beforebegin', renderLines(lastLine, { hasBody: state.hasBody, model }));
+    }
+    if (!streaming) cursor.remove();
+  };
+}

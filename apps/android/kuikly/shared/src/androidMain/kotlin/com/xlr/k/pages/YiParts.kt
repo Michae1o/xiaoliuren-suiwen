@@ -8,23 +8,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.tencent.kuikly.compose.animation.core.CubicBezierEasing
 import com.tencent.kuikly.compose.animation.core.animateFloatAsState
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.foundation.Canvas
-import com.tencent.kuikly.compose.ui.draw.shadow
 import com.tencent.kuikly.compose.foundation.background
-import com.tencent.kuikly.compose.foundation.border
-import com.tencent.kuikly.compose.foundation.clickable
 import com.tencent.kuikly.compose.foundation.text.BasicTextField
 import com.tencent.kuikly.compose.foundation.text.KeyboardActions
 import com.tencent.kuikly.compose.foundation.text.KeyboardOptions
 import com.tencent.kuikly.compose.ui.text.input.ImeAction
 import com.tencent.kuikly.compose.ui.unit.sp
-import com.tencent.kuikly.compose.foundation.gestures.detectTapGestures
 import com.tencent.kuikly.compose.ui.input.pointer.pointerInput
-import com.tencent.kuikly.compose.foundation.layout.Arrangement
 import com.tencent.kuikly.compose.foundation.layout.Box
+import com.tencent.kuikly.compose.foundation.layout.BoxScope
+import com.tencent.kuikly.compose.foundation.lazy.LazyColumn
+import com.tencent.kuikly.compose.foundation.lazy.LazyListState
+import com.tencent.kuikly.compose.foundation.lazy.rememberLazyListState
+import com.tencent.kuikly.compose.foundation.layout.BoxWithConstraints
 import com.tencent.kuikly.compose.foundation.layout.Column
 import com.tencent.kuikly.compose.foundation.layout.Row
 import com.tencent.kuikly.compose.foundation.layout.Spacer
@@ -41,11 +40,9 @@ import com.tencent.kuikly.compose.material3.Text
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
-import com.tencent.kuikly.compose.ui.draw.drawBehind
 import com.tencent.kuikly.compose.ui.geometry.Offset
 import com.tencent.kuikly.compose.ui.platform.LocalDensity
 import com.tencent.kuikly.compose.ui.geometry.Rect
-import com.tencent.kuikly.compose.ui.geometry.Size
 import com.tencent.kuikly.compose.ui.graphics.Path
 import com.tencent.kuikly.compose.ui.graphics.StrokeCap
 import com.tencent.kuikly.compose.ui.graphics.StrokeJoin
@@ -65,17 +62,6 @@ import com.tencent.kuikly.compose.ui.graphics.SolidColor
 import com.tencent.kuikly.compose.ui.unit.dp
 import com.tencent.kuikly.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-
-/* ★ 动画口径：**一律非线性**。
-   所有位移/缩放/透明度/尺寸过渡都走下面这几条缓动曲线，⛔ 不用 LinearEasing、⛔ 不做 1:1 线性插值。
-   出场类（进场、升起、落位）用 OUT；收起类用 IN；带回弹的用 BACK。 */
-internal val KY_EASE_OUT = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-/* ★ 需要「慢慢起、慢慢收」的一段（卡片撑开 + 键盘收起这两条要严丝合缝地叠在一起），
-   用 ease-in-out。起手轻 ⇒ 两条动画之间的半帧错位在画面上看不出来。 */
-internal val KY_EASE_IO = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
-internal val KY_EASE_IN = CubicBezierEasing(0.4f, 0f, 1f, 1f)
-internal val KY_EASE_BACK = CubicBezierEasing(0.34f, 1.3f, 0.5f, 1f)
 
 @Composable
 internal fun Text_(
@@ -311,29 +297,19 @@ internal fun CaretGlyph() {
 @Composable
 internal fun StepBadge(step: String, label: String) {
     var open by remember { mutableStateOf(false) }
-    /* 切页落位：展开 3 秒（旧 VFULL_MS = 3000）；换步时把「手势期强制收起」放掉 */
-    LaunchedEffect(step) {
+    // 切页和再点一次只保留最后一个收起计时，避免刚展开就被上一轮的回调收走。
+    var tapAt by remember(step) { mutableStateOf(0) }
+    LaunchedEffect(step, tapAt) {
         Session.stepLabelClosed = false
         open = true
-        delay(3000)
+        delay(if (tapAt == 0) 3000L else 2000L)
         open = false
     }
-    /* 手点：展开 2 秒 */
-    var tapAt by remember { mutableStateOf(0) }
-    LaunchedEffect(tapAt) {
-        if (tapAt > 0) {
-            delay(2000)
-            open = false
-        }
-    }
-    val curve = KY_EASE_BACK
-    /* 手势期（旧 stepCollapseAll）标签恒收起 */
     val isOpen = open && !Session.stepLabelClosed
-    /* 三段过渡各走各的时长（照旧实现：字号 .46s / 标签宽 .5s / 透明度 .3s），一律缓动 */
-    val p by animateFloatAsState(if (isOpen) 1f else 0f, tween(500, easing = curve))
-    val fp by animateFloatAsState(if (isOpen) 1f else 0f, tween(460, easing = curve))
-    val ap by animateFloatAsState(if (isOpen) 1f else 0f, tween(300, easing = curve))
-    val stepSize = 21f - 4f * fp          // 展开时 21 → 17
+    val progress by animateFloatAsState(if (isOpen) 1f else 0f,
+        tween(if (UiMotion.reduced) 0 else 300, easing = KY_EASE_OUT))
+    val p = progress.coerceIn(0f, 1f)
+    val stepSize = 21f - 4f * p          // 展开时 21 → 17
     val labelWidth = 50f * p              // max-width 0 → 约 50dp
     val labelShift = -5f + 5f * p         // translateX(-5px → 0)
     val marginLeft = 7f * p
@@ -360,8 +336,8 @@ internal fun StepBadge(step: String, label: String) {
                     .width(labelWidth.dp)
                     .clip(RoundedCornerShape(3.dp))
                     .graphicsLayer {
-                        alpha = ap
-                        translationX = labelShift
+                        alpha = p
+                        translationX = labelShift * density
                     },
             ) {
                 Text_(
@@ -384,7 +360,7 @@ internal fun AskCard(onCast: () -> Unit) {
     val shellA by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
         targetValue = if (Session.cardShellOn) 1f else 0f,
         animationSpec = com.tencent.kuikly.compose.animation.core.tween(
-            180,
+            if (UiMotion.reduced) 0 else 180,
             easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f),
         ),
     )
@@ -394,7 +370,7 @@ internal fun AskCard(onCast: () -> Unit) {
             .onGloballyPositioned {
                 /* 开屏那颗球要落到这张卡上：把它的根坐标记下来（早期版本是 getBoundingClientRect('.cbar')） */
                 val p = it.localToRoot(com.tencent.kuikly.compose.ui.geometry.Offset.Zero)
-                Session.cardRect = floatArrayOf(p.x, p.y, it.size.width.toFloat(), it.size.height.toFloat())
+                if (Session.splashOn) Session.cardRect = floatArrayOf(p.x, p.y, it.size.width.toFloat(), it.size.height.toFloat())
             }
             .graphicsLayer {
                 /* 壳不是硬切上来的：180ms 淡入（早期版本 1346 那一帧是硬切，但那时球和卡像素级一致；
@@ -409,14 +385,14 @@ internal fun AskCard(onCast: () -> Unit) {
         val revOp by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
             targetValue = if (Session.cardReveal) 1f else 0f,
             animationSpec = com.tencent.kuikly.compose.animation.core.tween(
-                420,
+                if (UiMotion.reduced) 0 else 420,
                 easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f),
             ),
         )
         val revT by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
             targetValue = if (Session.cardReveal) 1f else 0f,
             animationSpec = com.tencent.kuikly.compose.animation.core.tween(
-                340,
+                if (UiMotion.reduced) 0 else 340,
                 easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.2f, 0.7f, 0.25f, 1f),
             ),
         )
@@ -432,7 +408,7 @@ internal fun AskCard(onCast: () -> Unit) {
                 .graphicsLayer { alpha = revOp }
                 .padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 8.dp)
         ) {
-            /* ★
+            /* ★ （口径：第一行时卡片高度不变，到第二行才长高一行）：
                字段高度 = 30dp + (行数-1) × 27.2dp，最多 4 行；下面是 30dp 的老空档，所以单行时总高仍是 60dp，
                与改动前完全一致，多一行就真长一行。
                ⚠ 更正 2026-10-31：之前记的「字段一高、下面整排按钮点不动」是**测量错误**——
@@ -448,7 +424,7 @@ internal fun AskCard(onCast: () -> Unit) {
                         fontSize = 16f,
                         lineHeight = 27.2f,
                         color = KY_DIM2,
-                        maxLines = 1,
+                        maxLines = 2,
                     )
                 }
                 /* Kuikly 给原生 EditText 摆位置时比 Compose 画的低一个框高：
@@ -462,7 +438,8 @@ internal fun AskCard(onCast: () -> Unit) {
                        开屏那层 tapSwallow 即使吃掉了点击，原生输入框照样获焦弹键盘（实测：开屏淡出到
                        alpha≈0 的那 1.6 秒里点输入框位置，logcat 有 XLR_SPLASH_EAT，键盘也开了）。
                        开屏期间直接把它禁掉：点击不再聚焦，splashOn 变 false 后自动恢复。 */
-                    enabled = !Session.splashOn,
+                    enabled = !Session.splashOn && !CastFx.playing && !Session.guideOn &&
+                        !Session.recordsOpen && !Session.settingsOpen && !Session.skinMenuOpen && !RecallScreen.open,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(fieldH.dp)
@@ -479,23 +456,22 @@ internal fun AskCard(onCast: () -> Unit) {
                ① 卡只留 输入框＋取数方式＋起卦键（原来 271dp ⇒ 现在约 136dp）；
                   改为卡里一句「详情」：点它先收输入法，再在卡里撑开三段（补充背景 / 取数细节 / 事类）。 */
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                ModeSeg()
-                Spacer(modifier = Modifier.weight(1f))
+                BoxWithConstraints(Modifier.weight(1f)) { ModeSeg(maxWidth.value) }
                 DetailButton()
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 GoButton({ dismissIme(); onCast() }, Session.q.isNotBlank())
             }
             /* 报数：三个数直接在卡里报。
-               只在报数模式出现，高度 44dp（8 间距 + 30 控件 + 6 垫底），跟别处一样缓动开合。
+               只在报数模式出现，高度 50dp（8 间距 + 36 控件 + 6 垫底），跟别处一样缓动开合。
                ★ 用户同日：「一旦展开详情，这个小格子就隐藏」——详情里的三个步进才完整，
                  两个同时出现会重复 ⇒ 报数 且 详情展开时收起便捷格。 */
             val numH by animateFloatAsState(
-                targetValue = if (Session.mode == "num" && !Session.moreOpen) 44f else 0f,
-                animationSpec = tween(200, easing = KY_EASE_IO),
+                targetValue = if (Session.mode == "num" && !Session.moreOpen) 50f else 0f,
+                animationSpec = tween(if (UiMotion.reduced) 0 else 200, easing = KY_EASE_IO),
             )
             if (numH > 0.5f) {
                 Box(modifier = Modifier.fillMaxWidth().height(numH.dp).clipToBounds()) {
-                    Column(modifier = Modifier.fillMaxWidth().requiredHeight(44.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().requiredHeight(50.dp)) {
                         /* ⇒ 上间距 10→8、底部再垫 6，
                            让这一行离开卡片下沿，别贴着边 */
                         Spacer(modifier = Modifier.height(8.dp))
@@ -504,23 +480,29 @@ internal fun AskCard(onCast: () -> Unit) {
                     }
                 }
             }
-            /* 卡片自己撑大：外层高度做缓动，内容按固定尺寸裁切（跟 BgFold / DetailPanel 一个套路） */
+            // 详情按内容撑开，短屏或键盘挤压时只滚动详情，主输入和提交键保留在原位。
             val expOpen = Session.moreOpen
-            val innerH = 24f + (if (Session.bgOpen) BG_H else 0f) + 10f + DT_H + 10f + 36f
+            val innerH = expandedCardHeight()
             val expH by animateFloatAsState(
                 targetValue = if (expOpen) innerH else 0f,
-                animationSpec = tween(260, easing = KY_EASE_IO),
+                animationSpec = tween(if (UiMotion.reduced) 0 else 260, easing = KY_EASE_IO),
             )
             if (expH > 0.5f) {
-                Box(modifier = Modifier.fillMaxWidth().height(expH.dp).clipToBounds()) {
-                    Column(modifier = Modifier.fillMaxWidth().requiredHeight(innerH.dp)) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        BgFold()
-                        Spacer(modifier = Modifier.height(10.dp))
-                        DetailPanel()
-                        Spacer(modifier = Modifier.height(10.dp))
-                        CatCapsule()
+                val scroll = rememberLazyListState()
+                Box(Modifier.fillMaxWidth().weight(1f, fill = false).height(expH.dp).clipToBounds()) {
+                    LazyColumn(state = scroll, modifier = Modifier.fillMaxSize()) {
+                        item {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                BgFold()
+                                Spacer(modifier = Modifier.height(2.dp))
+                                DetailPanel()
+                                Spacer(modifier = Modifier.height(10.dp))
+                                CatCapsule()
+                            }
+                        }
                     }
+                    // 详情区末行是事类按钮，保留原生滚动，不用正文的渐变遮挡控件。
                 }
             }
             if (Session.errOn && Session.err.isNotEmpty()) {
@@ -528,6 +510,21 @@ internal fun AskCard(onCast: () -> Unit) {
                 Text_(text = Session.err, fontSize = 11.5f, lineHeight = 18f, color = KY_ACCENT, weight = 500)
             }
         }
+    }
+}
+
+/** 只在还能滚动的方向淡出半行文字，滚到边界后完整露出最后一行。 */
+@Composable
+internal fun BoxScope.CardScrollEdges(state: LazyListState) {
+    val face = KY_SURFACE
+    val clear = face.copy(alpha = 0f)
+    val edge = face.copy(alpha = 0.94f)
+    val strip = Modifier.fillMaxWidth().height(14.dp)
+    if (state.canScrollBackward) {
+        Box(strip.align(Alignment.TopCenter).background(Brush.verticalGradient(listOf(edge, clear))))
+    }
+    if (state.canScrollForward) {
+        Box(strip.align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(clear, edge))))
     }
 }
 
@@ -539,25 +536,19 @@ private fun DetailButton() {
     var held by remember { mutableStateOf(false) }
     val light by animateFloatAsState(
         if (held) 1f else 0f,
-        animationSpec = tween(if (held) 90 else 180, easing = KY_EASE_OUT),
+        animationSpec = tween(if (UiMotion.reduced) 0 else if (held) 90 else 180, easing = KY_EASE_OUT),
     )
     val open = Session.moreOpen
     val dens = LocalDensity.current
     val rot by animateFloatAsState(
         targetValue = if (open) 45f else 0f,
-        animationSpec = tween(260, easing = KY_EASE_IO),
+        animationSpec = tween(if (UiMotion.reduced) 0 else 260, easing = KY_EASE_IO),
     )
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .glassMaterial(RoundedCornerShape(999.dp), pressed = light, control = true)
+            .size(44.dp)
             .tapPressable({ held = it }) {
-                /* ★★ 此前改
-                   点下去同一帧就干两件事：叫键盘收、撑卡。
-                   宿主那边 hideIme 会**当场**把底部补间推回 0（200ms），撑卡也是 200ms 同一曲线
-                   ⇒ 卡片的顶边几乎不动、底边跟着往下去换键盘的位置，看起来就是一次。
-                   ⚠ 时长得对齐（宿主 animateImePad = 200ms decelerate），改一个记得改另一个。 */
+                // 收键盘与展开共用一次点击、同一条 260ms 缓动，由 HomeStack 驱动。
                 if (open) {
                     Session.moreOpen = false
                     /* 收起：撤掉 anchorOn（openP 会把它连同留白一起缓动回 0），宿主补间交还监听 */
@@ -574,7 +565,7 @@ private fun DetailButton() {
                            ⚠ (kb − D) 必须做成**页面自己的底部留白**（Platform.anchorPadDp），
                              不能靠宿主内边距——那样露出的是窗口底色（白条）。 */
                         val dPx = with(dens) {
-                            (24f + (if (Session.bgOpen) BG_H else 0f) + 10f + DT_H + 10f + 36f).dp.toPx()
+                            expandedCardHeight().dp.toPx()
                         }.toInt()
                         Platform.anchorKbPx = Platform.imePadPx      /* 记住这一刻的键盘高 */
                         Platform.anchorPadDp = with(dens) {
@@ -585,7 +576,10 @@ private fun DetailButton() {
                         Platform.hideIme?.invoke()
                     }
                 }
-            },
+            }
+            .padding(4.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .glassMaterial(RoundedCornerShape(999.dp), pressed = light, control = true),
         contentAlignment = Alignment.Center,
     ) {
         /* 选 B：加号（DeepSeek 那种「更多」）。
@@ -609,17 +603,19 @@ private fun GoButton(onClick: () -> Unit, enabled: Boolean) {
     var held by remember { mutableStateOf(false) }
     val light by animateFloatAsState(
         if (held && enabled) 1f else 0f,
-        animationSpec = tween(if (held) 90 else 180, easing = KY_EASE_OUT),
+        animationSpec = tween(if (UiMotion.reduced) 0 else if (held) 90 else 180, easing = KY_EASE_OUT),
     )
     Box(
         modifier = Modifier
             .size(48.dp)
             .onGloballyPositioned { c ->
                 val p = c.localToRoot(Offset.Zero)
-                CastFx.fromX = p.x + c.size.width / 2f
-                CastFx.fromY = p.y + c.size.height / 2f
+                if (!CastFx.playing) {
+                    CastFx.fromX = p.x + c.size.width / 2f
+                    CastFx.fromY = p.y + c.size.height / 2f
+                }
                 /* 开屏剥出来的那枚小球要滑到这里（早期版本 dotAbs = card.querySelector('.go')） */
-                Session.sendRect = floatArrayOf(p.x, p.y, c.size.width.toFloat(), c.size.height.toFloat())
+                if (Session.splashOn) Session.sendRect = floatArrayOf(p.x, p.y, c.size.width.toFloat(), c.size.height.toFloat())
             }
             .tapPressable({ held = it }) { if (enabled && Session.q.isNotBlank()) onClick() },
         contentAlignment = Alignment.Center,
@@ -640,7 +636,7 @@ private fun GoButton(onClick: () -> Unit, enabled: Boolean) {
 }
 
 /* 输入框要几行（1..4）：按字符估宽折行 —— 全角 16.2dp、半角 8.6dp，wDp 是字段可用宽度。 */
-private fun fieldRows(s: String, wDp: Float): Int {
+internal fun fieldRows(s: String, wDp: Float): Int {
     if (wDp <= 0f) return 1
     var total = 0
     for (line in s.split('\n')) {

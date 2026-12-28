@@ -34,10 +34,8 @@ import kotlin.math.sin
 internal object CastFx {
     var playing by mutableStateOf(false)
     var clockMs by mutableStateOf(0f)
-    var fromX by mutableStateOf(540f)
-    var fromY by mutableStateOf(2085f)
-    var toX by mutableStateOf(540f)
-    var toY by mutableStateOf(720f)
+    var fromX by mutableStateOf(0f)
+    var fromY by mutableStateOf(0f)
 }
 
 private val FX_EASE = CubicBezierEasing(0.34f, 0.72f, 0.22f, 1f)
@@ -60,7 +58,7 @@ private fun kf(t: Float, times: FloatArray, values: FloatArray, ease: CubicBezie
 
 @Composable
 internal fun CastFxLayer() {
-    if (!CastFx.playing) return
+    if (!CastFx.playing || UiMotion.reduced) return
     LaunchedEffect(CastFx.playing) {
         delay(400)
         if (CastFx.playing) Platform.haptic?.invoke(0)
@@ -79,14 +77,16 @@ internal fun CastFxLayer() {
         else -> 1f - GLIDE.transform(((t - 2450f) / 500f).coerceIn(0f, 1f))
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().tapSwallow { }) {
         Box(modifier = Modifier.fillMaxSize().background(bg.copy(alpha = veil)))
         Canvas(modifier = Modifier.fillMaxSize()) {
             val accent = KY_ACCENT
-            val fx = CastFx.fromX
-            val fy = CastFx.fromY
-            val tx = CastFx.toX
-            val ty = CastFx.toY
+            val tx = size.width / 2f
+            val ty = GuaLayout(size.width / density, size.height / density).centerY * density
+            val fx = CastFx.fromX.takeIf { it in 1f..size.width } ?: tx
+            val fy = CastFx.fromY.takeIf { it in 1f..size.height } ?: size.height * 0.84f
+            // 原稿在 2.75 倍屏上的尺寸，按密度还原，避免小屏涟漪过大。
+            val unit = density / 2.75f
 
             /* ① 按钮处的三圈涟漪：0 / 110 / 220 起，各 800ms */
             for (i in 0..2) {
@@ -97,9 +97,9 @@ internal fun CastFxLayer() {
                     val r = floatArrayOf(28f, 42f, 58f)[i]
                     drawCircle(
                         color = accent.copy(alpha = (0.9f * (1f - e)).coerceIn(0f, 1f) * 0.42f),
-                        radius = r * (0.5f + 0.72f * e),
+                        radius = r * unit * (0.5f + 0.72f * e),
                         center = Offset(fx, fy),
-                        style = Stroke(width = 1.5f),
+                        style = Stroke(width = (1.5f * unit).coerceAtLeast(1f)),
                     )
                 }
             }
@@ -115,7 +115,7 @@ internal fun CastFxLayer() {
                 val move = kf(op, floatArrayOf(0f, .07f, .40f, 1f), floatArrayOf(0f, 0f, 1f, 1f))
                 val cx = fx + (tx - fx) * move
                 val cy = fy + (ty - fy) * move
-                drawCircle(color = accent.copy(alpha = alpha.coerceIn(0f, 1f)), radius = 11f * scale, center = Offset(cx, cy))
+                drawCircle(color = accent.copy(alpha = alpha.coerceIn(0f, 1f)), radius = 11f * unit * scale, center = Offset(cx, cy))
             }
 
             /* ③ 中央三环：1400 / 1540 / 1680，各 1000ms */
@@ -130,9 +130,9 @@ internal fun CastFxLayer() {
                     else 0.5f * (1f - GLIDE.transform(((p - 0.16f) / 0.84f).coerceIn(0f, 1f)))
                     drawCircle(
                         color = accent.copy(alpha = a.coerceIn(0f, 1f) * 0.36f * 2.6f),
-                        radius = r * (0.3f + 0.7f * e),
+                        radius = r * unit * (0.3f + 0.7f * e),
                         center = Offset(tx, ty),
-                        style = Stroke(width = 1f),
+                        style = Stroke(width = unit.coerceAtLeast(1f)),
                     )
                 }
             }
@@ -143,11 +143,12 @@ internal fun CastFxLayer() {
                 if (p in 0f..1f) {
                     val scale = kf(p, floatArrayOf(0f, .28f, .70f, 1f), floatArrayOf(.74f, .82f, .9f, .98f), GLIDE)
                     val a = kf(p, floatArrayOf(0f, .28f, .70f, 1f), floatArrayOf(0f, .85f, .7f, 0f), GLIDE)
-                    drawCircle(color = Color.White.copy(alpha = a.coerceIn(0f, 1f) * 0.55f), radius = 43f * scale, center = Offset(tx, ty))
+                    drawCircle(color = Color.White.copy(alpha = a.coerceIn(0f, 1f) * 0.55f), radius = 43f * unit * scale, center = Offset(tx, ty))
                 }
             }
 
             /* ⑤ 六神六点：1900 + 90i，各 1250ms，沿 60° 散出 */
+            val tail = 1f - GLIDE.transform(((t - 2890f) / 260f).coerceIn(0f, 1f))
             for (i in 0..5) {
                 val start = 1900f + i * 90f
                 val p = ((t - start) / 1250f)
@@ -157,12 +158,12 @@ internal fun CastFxLayer() {
                     val a = kf(p, floatArrayOf(0f, .20f, .58f, 1f), floatArrayOf(0f, .9f, .8f, 0f), FX_EASE)
                     val ang = i * 60.0 * 3.14159265358979 / 180.0
                     /* CSS 是 rotate(a) 再 translateY(-X)：偏移 = (X·sin a, −X·cos a)，X 为正的扩散距离 */
-                    val x = -dist
+                    val x = -dist * unit
                     val dx = x * sin(ang)
                     val dy = -x * cos(ang)
                     drawCircle(
-                        color = accent.copy(alpha = a.coerceIn(0f, 1f) * 0.8f),
-                        radius = 3f * scale,
+                        color = accent.copy(alpha = a.coerceIn(0f, 1f) * 0.8f * tail),
+                        radius = 3f * unit * scale,
                         center = Offset(tx + dx.toFloat(), ty + dy.toFloat()),
                     )
                 }

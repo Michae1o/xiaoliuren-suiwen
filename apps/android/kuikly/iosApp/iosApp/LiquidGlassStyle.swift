@@ -29,6 +29,25 @@ struct LiquidGlassContainer<Content: View>: View {
 let xlrSpringUI: Animation = .spring(response: 0.30, dampingFraction: 0.86)
 let xlrSpringPress: Animation = .spring(response: 0.22, dampingFraction: 0.84)
 
+// 由 Button 负责松手命中、滑出取消与辅助操作。系统交互玻璃不叠第二次缩放。
+struct GlassPressStyle: ButtonStyle {
+    let nativeGlass: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ViewBuilder
+    func makeBody(configuration: Configuration) -> some View {
+        if #available(iOS 26.0, *), nativeGlass {
+            configuration.label
+        } else {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.965 : 1)
+                .opacity(configuration.isPressed ? 0.80 : 1)
+                .animation(reduceMotion ? nil : (configuration.isPressed ? .easeOut(duration: 0.085) : xlrSpringPress),
+                           value: configuration.isPressed)
+        }
+    }
+}
+
 /// 液态玻璃材质修饰器（统一收口全 App 的 iOS 26+ `.glassEffect` 与 iOS 15–25 回退）。
 /// ⚠ 统一附加 `.contentShape(shape)`：避免 iOS 26 上 `Color.clear.glassEffect(...)` 边缘透明区域发生点击穿透。
 struct LiquidGlassPlate<S: InsettableShape>: ViewModifier {
@@ -117,9 +136,11 @@ struct LiquidGlassIDModifier<ID: Hashable & Sendable>: ViewModifier {
 
 /// iOS 17+ SF Symbol 切换过渡，低版本静默透传。
 struct SymbolReplaceTransition: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 17.0, *) {
+        if #available(iOS 17.0, *), !reduceMotion {
             content.contentTransition(.symbolEffect(.replace))
         } else {
             content

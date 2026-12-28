@@ -1,8 +1,4 @@
-/* askCore.js —— 由脚本生成（）
-   来源：apps/desktop-web/src/legacy/parts/18-script.txt（「壹·问卦页」那一段）
-   生成：node tools/extract-ask-core.mjs
-   规矩：**原样搬运** —— 下面每一段都是从源文件**逐字节搬运**搬过来的原文；工具每次运行都会
-        逐字核对「产物文本 == 源切片」。改行为要改 legacy 源再重跑本工具（删段后本文件升为真源）。
+/* 问卦页的取数控件和提示。旧页面移除后，本文件是显示逻辑的维护入口。
    ⛔ 判据域函数（clockNums / numVals 的算式 / numsFilled）**不在这里**：一律 import 自 @xlr/shared-judgment
       （内部约定 原记录 + 链第 1 步 R4 守门人）；本文件只给 DOM 取值的薄包装。
    ⚠ 提取出来的正文引用 `h1/h2/mNum/mTime/mClock` 这几个自由变量（源里是全局）⇒ 由 bind() 注入。
@@ -116,22 +112,51 @@ function renderGreet() {
   if (b) b.textContent = g.sub;
   return g;
 }
+// 同步自动时辰，不触发代表手选的 change。弹层已展开时同步勾号，
+// 方向键正在浏览其他选项时保留当前高亮。
+function refreshHours(zi = clockNums().zi) {
+  const value = String(zi);
+  function sync(select, manual) {
+    if (!select || manual || select.value === value) return;
+    select.value = value;
+    const id = select.getAttribute('aria-controls');
+    if (!id) return;
+    const menu = document.getElementById(id);
+    const next = menu?.querySelector('[data-i="' + select.selectedIndex + '"]');
+    if (!next) return;
+    const old = menu.querySelector('[aria-selected="true"]');
+    if (old?.dataset.hi === '1') {
+      old.dataset.hi = '0';
+      next.dataset.hi = '1';
+    }
+    old?.removeAttribute('aria-selected');
+    next.setAttribute('aria-selected', 'true');
+  }
+  sync(h1, window.__ziTouchH1);
+  sync(h2, window.__ziTouchH2);
+}
+
 function refreshClock() {
   var t = clockNums(), p = function (x) { return (x < 10 ? '0' : '') + x; };
+  refreshHours(t.zi);
   /* ★ 手改过就不再被时钟覆盖（收起九数、或换起卦方式即恢复自动） */
   if (!window.__numManual) {
-    for (var i = 1; i <= 3; i++) { document.getElementById('n' + i).value = String(t.raw[i - 1]); }
+    for (var i = 1; i <= 3; i++) {
+      var input = document.getElementById('n' + i), digit = String(t.raw[i - 1]);
+      if (input.value !== digit) input.value = digit;
+    }
   }
   var cfAuto = document.getElementById('castFields');
   if (cfAuto) cfAuto.classList.toggle('auto', !window.__numManual);
   var mini = document.getElementById('castMini');
   if (!mini) return;
   var hasZero = t.raw.some(function (v) { return v === 0; });
+  var chosenZi = window.__ziTouchH2 ? Number(document.getElementById('h2').value) : t.zi;
   var preT = window.__numManual ? '手动取数：按 ' : '时间取数：现在是 ';
   var midT = window.__numManual ? numVals().join(' / ') : (t.hh + ':' + p(t.mm));
   var postT = window.__numManual
-    ? ' 起卦 · ' + zhi[t.zi - 1] + '时（收起九数就回到自动）'
-    : ' ⇒ 按 ' + t.raw.join(' / ') + ' 起卦' + (hasZero ? '（0 按 10 取）' : '') + ' · ' + zhi[t.zi - 1] + '时（软件自动读取，起卦以当时为准）';
+    ? ' 起卦 · ' + zhi[chosenZi - 1] + '时（收起九数就回到自动）'
+    : ' ⇒ 按 ' + t.raw.join(' / ') + ' 起卦' + (hasZero ? '（0 按 10 取）' : '') + ' · ' + zhi[chosenZi - 1] + '时（软件自动读取，起卦以当时为准）';
   /* ★ 口径：（）：「一切动画结束、其他元素浮现完毕之后，方框内还是会闪一下变成空再恢复」。
      真因就是这两行老代码——每次刷新都用 innerHTML **整块重写**，里面的 <b>（时刻）被销毁重建，
      所以每 2 秒就闪一次。改成**原地更新文本节点**：结构只建一次，之后只改 nodeValue/textContent。 */
@@ -167,8 +192,7 @@ function setCastOpen(v) {
 function syncCastLabel() {
   var b = document.getElementById('castToggle');
   if (!b) return;
-  var auto = !window.__numManual && (window.__mode || 'clock') === 'clock';
-  b.textContent = '详情';
+  if (b.textContent !== '详情') b.textContent = '详情';
 }
 function stashNum() {
   window.__numStash = [document.getElementById('n1').value, document.getElementById('n2').value, document.getElementById('n3').value];
@@ -221,5 +245,5 @@ function clearErr() { document.getElementById('err').className = 'err'; }
 export const AskCore = {
   bind, numVals, numsFilledDom,
   SHICHEN, GREET_TPL, GREET_Z2, greetLine, greet, renderGreet,
-  refreshClock, castOpen, setCastOpen, syncCastLabel, stashNum, restoreNum, setMode, showErr, clearErr,
+  refreshHours, refreshClock, castOpen, setCastOpen, syncCastLabel, stashNum, restoreNum, setMode, showErr, clearErr,
 };

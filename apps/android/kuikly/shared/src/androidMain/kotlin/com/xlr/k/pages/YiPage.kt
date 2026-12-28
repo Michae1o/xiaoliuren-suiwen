@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import com.tencent.kuikly.compose.foundation.Canvas
 import com.tencent.kuikly.compose.foundation.layout.Box
+import com.tencent.kuikly.compose.foundation.layout.BoxWithConstraints
 import com.tencent.kuikly.compose.foundation.layout.Column
 import com.tencent.kuikly.compose.foundation.layout.Spacer
 import com.tencent.kuikly.compose.foundation.layout.fillMaxSize
@@ -16,7 +17,6 @@ import com.tencent.kuikly.compose.ui.draw.clipToBounds
 import androidx.compose.runtime.getValue
 import com.tencent.kuikly.compose.animation.core.animateFloatAsState
 import com.tencent.kuikly.compose.animation.core.tween
-import com.tencent.kuikly.compose.ui.geometry.Offset
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.unit.dp
 import kotlinx.datetime.Clock
@@ -49,6 +49,7 @@ internal val KY_SURFACE2: Color get() = Skin.def.surface2
 internal val KY_ON_ACCENT: Color get() = Skin.def.onAccent
 
 /* 主按钮（贰页「看断辞」／叁页「让模型解卦」）上的字色。
+   这两颗按钮的面是玻璃底（渲染出来≈页面底色，截图实测：
    黑白是 #EFEFEF 上压白字、黑夜是 #131316 上压 #131316 的字，两处都沉进背景看不清），
    所以字要跟着「压在底色上的墨色」走。
    ★ 卡通那支「实心 accent ⇒ onAccent」随 2026-11-09 下架一起没了，现在恒为墨色。 */
@@ -152,9 +153,14 @@ internal fun AuraLayer() {
 }
 
 @Composable
-internal fun YiContent(
-    onCast: () -> Unit,
-) {
+internal fun YiContent(onCast: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        HomeStack(onCast, maxWidth.value, maxHeight.value)
+    }
+}
+
+@Composable
+private fun HomeStack(onCast: () -> Unit, width: Float, height: Float) {
     /* （第一轮红框）：底部 71dp 是给手势条/留白用的，键盘一上来就该收成 12dp。
        ★ 第二轮：详情展开时「键盘高 − 详情高」那截要落在**页面自己的留白**里
          （Platform.anchorPadDp），不能靠宿主内边距——那会露出窗口底色（白条）。 */
@@ -162,10 +168,11 @@ internal fun YiContent(
        卡片高度、页面留白、宿主底部内边距**必须同一个进度推进**。原先内边距走原生 ValueAnimator、
        高度走 Compose 时钟，两者差几帧 ⇒ 卡片先掉过头（掉到屏幕外）再回弹＝果冻/坠。
        现在只留一个进度 openP，其余全由它算，内边距每帧写给宿主。 */
+    val reduced = UiMotion.reduced
     val openP by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
         targetValue = if (Platform.anchorOn) 1f else 0f,
         animationSpec = com.tencent.kuikly.compose.animation.core.tween(
-            260,
+            if (reduced) 0 else 260,
             easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.4f, 0f, 0.2f, 1f),
         ),
     )
@@ -187,35 +194,41 @@ internal fun YiContent(
         }
     }
     val yiImeOn = Platform.imeVisible && !Session.recordsOpen && Session.recProg <= 0.05f
-    val padB by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
-        /* ⚠ 判断用 anchorOn 这个**同步开关**，不能用动画后的 anchor：那一帧还是 0，
-           底部留白会先按 71dp 走 ⇒ 卡片开头坠一下。 */
-        targetValue = if (yiImeOn || Platform.anchorOn) 12f else 71f,
-        animationSpec = com.tencent.kuikly.compose.animation.core.tween(
-            260,
-            easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.4f, 0f, 0.2f, 1f),
-        ),
-    )
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp).padding(bottom = (padB + anchor).dp)) {
+    // 顶栏高 86dp，下面留 12dp。先收留白，放不下完整问候语时才让它退场。
+    val top = SystemBarSpace.top + 52f
+    val greetH = 120f + (GREET_ONCE.first.count { it == '\n' } - 1).coerceIn(0, 1) * 42.6f
+    val extras = when {
+        Session.moreOpen -> expandedCardHeight()
+        Session.mode == "num" -> 50f
+        else -> 0f
+    }
+    val rows = fieldRows(Session.q, width - 72f)
+    val formH = 132f + (rows - 1) * 27.2f + extras + if (Session.errOn) 46f else 0f
+    val free = height - top - formH
+    val clearance = maxOf(52f, SystemBarSpace.bottom + 4f)
+    val resting = maxOf(71f, clearance)
+    val bottom = when {
+        yiImeOn -> 12f
+        // 从键盘直接展开详情时，差额留白已经由 anchor 提供，只补足系统栏所需的部分。
+        Platform.anchorOn -> maxOf(12f, clearance - Platform.anchorPadDp)
+        free >= greetH + clearance + 12f -> (free - greetH - 12f).coerceIn(clearance, resting)
+        else -> free.coerceIn(clearance, resting)
+    }
+    val gap = (free - bottom - greetH - anchor).coerceIn(12f, 36f)
+    val greetOn = free - bottom - anchor >= greetH + 12f && !(Session.moreOpen && yiImeOn)
+    val sizing = tween<Float>(if (reduced) 0 else 260, easing = KY_EASE_IO)
+    val padB by animateFloatAsState(bottom, sizing)
+    val greetGap by animateFloatAsState(if (greetOn) gap else 0f, sizing)
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp)
+        .padding(top = top.dp, bottom = (padB + anchor).dp)) {
         Spacer(modifier = Modifier.weight(1f))
-        /* 详情展开 + 键盘弹着时，问候语让位：不然「问候语 + 整张展开的卡片」超过可视高度，
-           问候语这块实测 330px＝120dp（两行 30sp + 副句），收起时按动画缩放高度。 */
-        val greetOn = !(Session.moreOpen && yiImeOn)
-        val greetVis by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
-            targetValue = if (greetOn) 1f else 0f,
-            animationSpec = com.tencent.kuikly.compose.animation.core.tween(
-                220,
-                easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.4f, 0f, 0.2f, 1f),
-            ),
-        )
+        val greetVis by animateFloatAsState(if (greetOn) 1f else 0f, sizing)
         if (greetVis > 0.01f) {
-            /* 此前报「问候语字被截断」：十二时辰的句子带两个逗号 ⇒ 折成三行（3×42.6sp=128dp），
-               而这里写死 120dp（那是两行时的实测值）⇒ 第三行挤掉副句。按行数长高。 */
-            val greetH = 120f + (GREET_ONCE.first.count { it == '\n' } - 1).coerceIn(0, 1) * 42.6f
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height((greetH * greetVis).dp)
+                    .graphicsLayer { alpha = greetVis }
                     .clipToBounds(),
             ) {
                 Box(modifier = Modifier.fillMaxWidth().height(greetH.dp)) {
@@ -223,7 +236,7 @@ internal fun YiContent(
                 }
             }
         }
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(greetGap.dp))
         AskCard(onCast)
     }
 }
@@ -235,14 +248,14 @@ private fun Greeting() {
     val revOp by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
         targetValue = if (Session.chromeReveal) 1f else 0f,
         animationSpec = com.tencent.kuikly.compose.animation.core.tween(
-            350,
+            if (UiMotion.reduced) 0 else 350,
             easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f),
         ),
     )
     val revT by com.tencent.kuikly.compose.animation.core.animateFloatAsState(
         targetValue = if (Session.chromeReveal) 1f else 0f,
         animationSpec = com.tencent.kuikly.compose.animation.core.tween(
-            350,
+            if (UiMotion.reduced) 0 else 350,
             easing = com.tencent.kuikly.compose.animation.core.CubicBezierEasing(0.2f, 0.7f, 0.25f, 1f),
         ),
     )

@@ -22,7 +22,7 @@
  * 行为归属（不变）：退场/珠子飞走仍由 legacy 逻辑驱动 —— legacy 的 `out()` / `killSplash()` 用
  *   `getElementById('xlrSplash')`，作用到的就是本组件渲染的节点（见 shell/main.jsx 的  段）。
  */
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { SkinsCore } from '../data/skinsCore.js';
 import SplashDefs from './SplashDefs.jsx';
 import SplashShapes from './SplashShapes.jsx';
@@ -40,10 +40,11 @@ import SplashOrbit from './SplashOrbit.jsx';
    深色皮肤＝白点、浅色＝墨点，约两成用该皮肤的 accent 点睛——与安卓 StarField 同参。 */
 function buildStarField(dark, accent) {
   const dots = [];
-  let s = 0x5EED20261031;              /* 与安卓端同一个种子，跨端看起来是同一片天 */
+  // 与手机 StarField 一样按 64 位溢出后取 14 位。Number 连乘会丢掉低位，星点叠到原点。
+  let s = 0x5EED20261031n;
   const rnd = () => {
-    s = (s * 6364136223846793005 + 1442695040888963407) % 0x7fffffffffffffff;
-    return ((s / 0x7fffffffffffffff) % 1);
+    s = BigInt.asUintN(64, s * 6364136223846793005n + 1442695040888963407n);
+    return Number((s >> 40n) & 0x3fffn) / 16383;
   };
   for (let i = 0; i < 150; i++) {
     const x = rnd() * 100;
@@ -52,7 +53,7 @@ function buildStarField(dark, accent) {
     dots.push({
       x, y,
       r: 0.5 + t * 1.2,
-      a: 0.07 + t * 0.28,
+      a: (0.07 + t * 0.28) * (t > 0.82 ? 1 : 0.75),
       c: t > 0.82 ? accent : (dark ? '#ffffff' : '#0f1013'),
     });
   }
@@ -60,60 +61,47 @@ function buildStarField(dark, accent) {
 }
 
 export default function Splash() {
+  const leaving = useRef(false);
+  const panel = useRef(null);
   /* 开屏挂上之前，把整页藏住（样式在 make-doc-entry 注入的 <head> 里）。
      页面现在 ~9.7 MB、440 多张贴图，React 挂载要几十到几百毫秒；不挡的话这段时间会先画一遍
      问卦页骨架再被开屏盖住 ⇒ 用户看到的就是「一打开闪一下」。data-sl 在 layout effect 里设，
      和开屏同一次绘制，等于「先黑/先底色，然后直接是开屏」，中间没有别的东西。 */
   useLayoutEffect(() => {
     try { document.documentElement.setAttribute('data-sl', '1'); } catch (e) { }
+    panel.current?.focus({ preventScroll: true });
+    // 加载层移除时焦点可能回到 body，Tab 仍然只能进入开屏按钮。
+    const onKey = (event) => {
+      if (event.key !== 'Tab' || !panel.current?.isConnected) return;
+      event.preventDefault();
+      panel.current.querySelector('.sl-go')?.focus();
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
   }, []);
   const skinKey = SkinsCore.cur();
   const skinDef = SkinsCore.SKINS.filter((x) => x.k === skinKey)[0] || { ac: '#0f1013' };
   const dark = !!SkinsCore.DARK[skinKey];
   const dots = buildStarField(dark, skinDef.ac);
-  /* ★ 变更记录（口径：选 A）：补回 legacy 的「点击退场」接线。
-     legacy 的两条点击监听器分别绑在**它自己那颗按钮**上（38-script.txt L2209）与**它自己的开屏层**上
-     （L2210-2213：宽屏点层内任意处都退场；窄屏只认那颗按钮）；而外壳 `mountSplash()` 把那一层
-     `remove()` 掉了（shell/main.jsx L123）⇒ 两条监听器全死 ⇒ 点了没反应。
-     这里**按 legacy 同一口径复原「路由」**（宽屏：层内任意处；窄屏：只认按钮），
-     退场动作**仍调用 legacy 现有的 `out()`**（由 tools/assemble-desktop.mjs 组装期注入到
-     `window.__xlrSplashOut`，legacy 源码一行未改）——**不复制退场逻辑**。
-     `out()` 自带幂等（38-script.txt L2144 `if (gone) return;`）⇒ 点过之后再被倒计时叫到不会重复退场。 */
+  // 只有箭头按钮可以退场。问候语的动效可降级，退场本身交给 SplashCore。
   const exit = (e) => {
-    const btn = e && e.target && typeof e.target.closest === 'function' ? e.target.closest('.sl-go') : null;
-    if (!btn) return;   /* 2026-11-01：只有那枚箭头按钮能退场，点层内其他地方无效（两端一致） */
-    if (btn && e && typeof e.stopPropagation === 'function') e.stopPropagation();  /* legacy L2209 */
-    /* 问候语跟着开屏退场浮现（从安卓端移植）：安卓那版在 chromeReveal（点下去 990ms）
-       才放顶栏与问候语 —— opacity .35s ease ＋ translateY(-6px)→0，transform 曲线 (.2,.7,.25,1)。
-       · PC 宽屏原来没有这一步（问候语一直亮着，只是被开屏盖住）⇒ 这里只补**问候语**一块，
-         顶栏 / 输入卡 / 步进条一概不动。
-       · ⚠ 用 WAAPI 而不是 CSS transition：本机 Windows 关了「显示动画」，WebView2 报
-         prefers-reduced-motion:reduce，legacy 那条 `*{transition:none!important}` 会把
-         所有 CSS 过渡压掉（实测：写了 transition 也一律 "none 0s"）。开屏的珠子飞行本来就
-         走 WAAPI（splashCore 的 orb.animate）⇒ 这里跟它同一条路，动效才真的跑得起来。 */
-    try {
-      const wrap = document.getElementById('greetWrap');
-      if (wrap && wrap.animate) {
-        wrap.style.opacity = '0';
-        wrap.style.transform = 'translateY(-6px)';
-        setTimeout(() => {
-          const a1 = wrap.animate([{ opacity: 0 }, { opacity: 1 }],
-            { duration: 350, easing: 'ease', fill: 'none' });
-          const a2 = wrap.animate([{ transform: 'translateY(-6px)' }, { transform: 'translateY(0)' }],
-            { duration: 350, easing: 'cubic-bezier(.2,.7,.25,1)', fill: 'none' });
-          setTimeout(() => {
-            wrap.style.opacity = '';
-            wrap.style.transform = '';
-          }, 380);
-          if (a1 && a1.finished && a1.finished.catch) a1.finished.catch(() => { });
-          if (a2 && a2.finished && a2.finished.catch) a2.finished.catch(() => { });
-        }, 990);
-      }
-    } catch (errGreet) { }
-    try { if (typeof window.__xlrSplashOut === 'function') window.__xlrSplashOut(); } catch (errExit) { }
+    e.stopPropagation();
+    if (leaving.current || typeof window.__xlrSplashOut !== 'function') return;
+    leaving.current = true;
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      try {
+        // 延迟期借用第一帧，结束直接回到底层样式，避免短暂闪回透明。
+        document.getElementById('greetWrap')?.animate?.([
+          { opacity: 0, transform: 'translateY(-6px)' },
+          { opacity: 1, transform: 'none' },
+        ], { delay: 990, duration: 350, easing: 'cubic-bezier(.2,.7,.25,1)', fill: 'backwards' });
+      } catch { /* 早期版本 WebView 无法播放时仍然进入问卦页。 */ }
+    }
+    window.__xlrSplashOut();
   };
   return (
-    <div id="xlrSplash" onClick={exit}>
+    <div id="xlrSplash" ref={panel} tabIndex={-1} role="dialog" aria-modal="true"
+      aria-labelledby="splashTitle">
       {/* 背景星点（固定种子、静态，只铺气氛）*/}
       <svg className="sl-field" width="100%" height="100%" aria-hidden="true">
         {dots.map((d, i) => (
@@ -137,7 +125,7 @@ export default function Splash() {
           <span className="sl-dot" />
           <span className="sl-line" />
         </div>
-        <div className="sl-title">道家小六壬</div>
+        <div className="sl-title" id="splashTitle">道家小六壬</div>
         <div className="sl-sub">基于邵一尘老师 · 道家小六壬所作</div>
         <div className="sl-sep" />
         <div className="sl-motto">无事不卦 · 心动即卦 · 一事不二卦</div>

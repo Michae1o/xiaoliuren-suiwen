@@ -20,7 +20,7 @@ final class SkinMenuModel: ObservableObject {
 
     func apply(_ info: [AnyHashable: Any]?) {
         guard let info else { return }
-        if let cur = info["cur"] as? String { current = cur }
+        if let cur = info["cur"] as? String, current != cur { current = cur }
         if let json = info["items"] as? String,
            let data = json.data(using: .utf8),
            let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
@@ -36,22 +36,19 @@ final class SkinMenuModel: ObservableObject {
                     list.append(SkinMenuItem(id: k, name: n, tag: t, bg: bg, surface: sf, accent: ac))
                 }
             }
-            if !list.isEmpty { items = list }
+            if !list.isEmpty && list != items { items = list }
         }
         let nextOpen = (info["open"] as? NSNumber)?.boolValue ?? false
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-            open = nextOpen
-        }
+        if nextOpen != open { open = nextOpen }
     }
 
     func pick(_ key: String) {
+        guard open else { return }
         if !key.isEmpty {
             xlrHaptic(.light)
             current = key
         }
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-            open = false
-        }
+        open = false
         NotificationCenter.default.post(
             name: Notification.Name("xlrSkinMenuPick"),
             object: nil,
@@ -71,6 +68,7 @@ final class SkinMenuModel: ObservableObject {
 struct NativeSkinMenuOverlay: View {
     @ObservedObject var m: AskCardModel
     @ObservedObject var menu: SkinMenuModel
+    let topInset: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -83,7 +81,7 @@ struct NativeSkinMenuOverlay: View {
                     .onTapGesture { menu.pick("") }
 
                 panel
-                    .padding(.top, 94)
+                    .padding(.top, topInset + 48)
                     .padding(.trailing, 16)
                     .transition(
                         reduceMotion
@@ -99,7 +97,10 @@ struct NativeSkinMenuOverlay: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: menu.open)
+        .allowsHitTesting(menu.open)
+        .accessibilityAction(.escape) { menu.pick("") }
+        .animation(reduceMotion ? .easeOut(duration: 0.13) : (menu.open ? xlrSpringUI : .easeOut(duration: 0.18)),
+                   value: menu.open)
     }
 
     private var panel: some View {
@@ -167,7 +168,7 @@ struct NativeSkinMenuOverlay: View {
             default:     return item.accent
             }
         }()
-        let subColor = dark ? Color.white.opacity(0.62) : Color.black.opacity(0.46)
+        let subColor = dark ? Color.white.opacity(0.76) : Color.black.opacity(0.64)
         let strokeColor: Color = selected
             ? item.accent.opacity(dark ? 0.90 : 0.78)
             : (dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10))
@@ -181,7 +182,7 @@ struct NativeSkinMenuOverlay: View {
                         .foregroundColor(titleColor)
                         .lineLimit(1)
                     Text(item.tag)
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundColor(subColor)
                         .lineLimit(1)
                 }
@@ -211,7 +212,7 @@ struct NativeSkinMenuOverlay: View {
                 interactive: true,
                 fallbackFill: Color.clear,
                 strokeColor: strokeColor,
-                strokeWidth: selected ? 1.5 : 0.7
+                strokeWidth: 0
             )
             .overlay(
                 cardShape
@@ -220,6 +221,9 @@ struct NativeSkinMenuOverlay: View {
             )
             .contentShape(cardShape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPressStyle(nativeGlass: true))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.name + "，" + item.tag)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

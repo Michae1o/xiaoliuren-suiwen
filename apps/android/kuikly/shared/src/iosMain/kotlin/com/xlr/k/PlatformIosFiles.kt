@@ -357,6 +357,7 @@ private var pendingSheetPick: ((Int) -> Unit)? = null
  *     两个数组拼成 \u0001 分隔的字符串传：跨语言传 Kotlin List 要过 NSArray，
  *     拼串最省事，零类型坑。
  *   Swift → Kotlin：`xlrPickerPick`（value）点了「完成」；`xlrPickerCancel` 取消/下滑关掉。
+ * 为什么要走原生：自绘弹层一次性铺开、不可滚动、还会漏点击。
  */
 @OptIn(ExperimentalForeignApi::class)
 internal fun PlatformIos.installPicker() {

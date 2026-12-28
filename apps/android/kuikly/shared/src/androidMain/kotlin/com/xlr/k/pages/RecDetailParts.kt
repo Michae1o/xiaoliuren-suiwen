@@ -10,7 +10,6 @@ import androidx.compose.runtime.setValue
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.layout.Box
-import com.tencent.kuikly.compose.foundation.layout.Column
 import com.tencent.kuikly.compose.foundation.layout.Row
 import com.tencent.kuikly.compose.foundation.layout.Spacer
 import com.tencent.kuikly.compose.foundation.layout.fillMaxWidth
@@ -23,15 +22,9 @@ import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
 import com.tencent.kuikly.compose.foundation.text.BasicTextField
 import com.tencent.kuikly.compose.foundation.text.KeyboardActions
 import com.tencent.kuikly.compose.foundation.text.KeyboardOptions
-import com.tencent.kuikly.compose.animation.core.Animatable
-import com.tencent.kuikly.compose.animation.core.FastOutSlowInEasing
-import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
-import com.tencent.kuikly.compose.ui.draw.drawBehind
-import com.tencent.kuikly.compose.ui.geometry.Size
-import com.tencent.kuikly.compose.ui.graphics.Brush
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.graphics.SolidColor
 import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
@@ -192,7 +185,7 @@ internal fun FollowAsk(r: Rec, onChange: () -> Unit) {
         contentAlignment = Alignment.CenterStart,
     ) {
         if (q.isEmpty()) {
-            Text_(text = "接着问一句…", fontSize = 12f, lineHeight = 18f, color = KY_DIM2, maxLines = 1)
+            Text_(text = "接着问一句…", fontSize = 12f, lineHeight = 18f, color = KY_INK.copy(alpha = 0.78f), maxLines = 1)
         }
         BasicTextField(
             value = q,
@@ -234,7 +227,9 @@ internal fun FollowAsk(r: Rec, onChange: () -> Unit) {
         }
         Spacer(modifier = Modifier.height(3.dp))
         if (pendingA.isEmpty()) {
-            DetailWaitShimmer(KY_DIM2)
+            Box(modifier = Modifier.padding(vertical = 3.dp)) {
+                FollowWaitShimmer(moving = UiMotion.active && !UiMotion.reduced, fontSize = 12.5f)
+            }
         } else {
             SelectableCardText(textKey = listOf(id, pendingA, Session.recordsOpen)) { Text_(text = pendingA, fontSize = 12f, lineHeight = 20f, color = KY_DIM) }
         }
@@ -242,71 +237,20 @@ internal fun FollowAsk(r: Rec, onChange: () -> Unit) {
     }
 }
 
-private val DETAIL_WAIT_PHRASES = listOf(
-    "细参前卦，斟酌断辞",
-    "凝神推演，稍候片刻",
-    "察微观象，正在落笔",
-    "顺势而推，细核脉络",
-)
-
-/* 详情页等待模型回复时的纯文字浮光掠过（与叁页同款） */
-@Composable
-private fun DetailWaitShimmer(color: Color) {
-    var idx by remember { mutableStateOf(kotlin.random.Random.nextInt(DETAIL_WAIT_PHRASES.size)) }
-    val shimmer = remember { Animatable(0f) }
-    val alpha = remember { Animatable(1f) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            shimmer.snapTo(0f)
-            shimmer.animateTo(1f, tween(1850, easing = FastOutSlowInEasing))
-            kotlinx.coroutines.delay(220)
-        }
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(2600)
-            alpha.animateTo(0f, tween(180, easing = KY_EASE_IN))
-            idx = (idx + 1) % DETAIL_WAIT_PHRASES.size
-            alpha.animateTo(1f, tween(260, easing = KY_EASE_OUT))
-        }
-    }
-
-    val base = color.copy(alpha = if (Skin.dark) 0.45f else 0.48f)
-    val peak = if (Skin.dark) Color(0xFFFFFFFF) else Color(0xFFD8D2C6)
-    Box(
-        modifier = Modifier
-            .padding(vertical = 3.dp)
-            .graphicsLayer { this.alpha = alpha.value }
-    ) {
-        ShimmerWaveText(
-            text = DETAIL_WAIT_PHRASES[idx],
-            phase = shimmer.value,
-            baseColor = base,
-            peakColor = peak,
-            fontSize = 12.5f,
-            lineHeight = 20f,
-            weight = 400,
-            letterSpacing = 0.5f,
-        )
-    }
-}
-
 /* 加载态：三点跳动（跟 iOS 同一套观感，色用本端的 accent） */
 @Composable
 private fun ThreeDots(color: Color) {
     var t by remember { mutableStateOf(0f) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(16)
-            t = (t + 16f) % 960f
-        }
+    val moving = UiMotion.active && !UiMotion.reduced
+    LaunchedEffect(moving) {
+        if (!moving) return@LaunchedEffect
+        while (UiMotion.active && !UiMotion.reduced) playUiTimeline(960f) { t = it }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         for (i in 0..2) {
             var ph = (t - i * 150f) % 960f
             if (ph < 0f) ph += 960f
-            val k = if (ph < 480f) ph / 480f else (960f - ph) / 480f
+            val k = if (!moving) 0.85f else if (ph < 480f) ph / 480f else (960f - ph) / 480f
             Box(
                 modifier = Modifier
                     .padding(horizontal = 3.dp)

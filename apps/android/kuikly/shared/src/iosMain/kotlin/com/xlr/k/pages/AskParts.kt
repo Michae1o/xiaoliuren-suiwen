@@ -15,7 +15,6 @@ import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.animation.core.spring
 import com.tencent.kuikly.compose.foundation.liquidGlass
 import com.tencent.kuikly.compose.foundation.background
-import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.clickable
 import com.tencent.kuikly.compose.foundation.gestures.detectTapGestures
 import com.tencent.kuikly.compose.foundation.gestures.detectHorizontalDragGestures
@@ -33,7 +32,6 @@ import com.tencent.kuikly.compose.foundation.layout.offset
 import com.tencent.kuikly.compose.foundation.layout.padding
 import com.tencent.kuikly.compose.foundation.layout.requiredHeight
 import com.tencent.kuikly.compose.foundation.layout.width
-import com.tencent.kuikly.compose.foundation.lazy.LazyColumn
 import com.tencent.kuikly.compose.foundation.lazy.items
 import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
 import com.tencent.kuikly.compose.ui.Alignment
@@ -99,42 +97,19 @@ internal fun Modifier.tapSwallow(onTap: () -> Unit = {}): Modifier {
 
 @Composable
 internal fun Modifier.tapNoIndication(onTap: () -> Unit): Modifier {
-    /* ★
-       盘查：全仓 56 处按点击走的是这个 `tapNoIndication`（原本**一点按下反馈都没有**），
-       只有 2 处用了 tapPressable 自己演。与其一个个改，不如把反馈做进这里 ——
-       一处生效、56 个按钮跟着有反馈：
-         · 按下缩到 0.965、透明度压到 0.82（90ms 进，松手 130ms 回）
-         · 用 graphicsLayer 缩放，不参与布局 ⇒ 不会顶动周围元素
-         · tryAwaitRelease 兜住「按着拖出去」，不会卡在按下态 */
-    val cur = rememberUpdatedState(onTap)
     var pressed by remember { mutableStateOf(false) }
-    val s by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
-        animationSpec = tween(if (pressed) 90 else 130, easing = KY_EASE_OUT),
+    val reduced = UiMotion.reduced
+    val progress by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(if (reduced) 0 else if (pressed) 85 else 145, easing = KY_EASE_OUT),
     )
-    val al by animateFloatAsState(
-        targetValue = if (pressed) 0.82f else 1f,
-        animationSpec = tween(if (pressed) 90 else 130, easing = KY_EASE_OUT),
-    )
-    return this
-        .graphicsLayer {
-            scaleX = s
-            scaleY = s
-            alpha = al
-        }
-        .pointerInput(Unit) {
-            detectTapGestures(
-                onPress = {
-                    pressed = true
-                    try {
-                        tryAwaitRelease()
-                    } finally {
-                        pressed = false
-                    }
-                },
-                onTap = { cur.value() },
-            )
-        }
+    val scale = if (reduced) 1f else 1f - progress * 0.035f
+    val opacity = 1f - progress * 0.18f
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+        alpha = opacity
+    }.tapPressable(onPress = { pressed = it }, onTap = onTap)
 }
 
 /* 按下去有反馈的版本（缩放/底色由调用方按 onPress 自己演）：
@@ -167,14 +142,22 @@ internal fun Modifier.pressSpring(
     onTap: () -> Unit,
 ): Modifier {
     var pressed by remember { mutableStateOf(false) }
-    val sc by animateFloatAsState(
-        targetValue = if (pressed) scale else 1f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+    val reduced = UiMotion.reduced
+    val amount by animateFloatAsState(
+        targetValue = if (pressed && scale < 1f) 1f else 0f,
+        animationSpec = when {
+            reduced -> tween(0)
+            pressed -> tween(85, easing = KY_EASE_OUT)
+            else -> spring(dampingRatio = 0.86f, stiffness = 680f)
+        },
     )
+    val sc = if (reduced) 1f else 1f + (scale - 1f) * amount
+    val opacity = if (reduced) 1f - 0.18f * amount else 1f
     return this
         .graphicsLayer {
             scaleX = sc
             scaleY = sc
+            alpha = opacity
         }
         .tapPressable(
             onPress = { pressed = it },
@@ -223,16 +206,18 @@ private fun nowClock() = clockNums(
     Platform.hourCycle?.invoke(),
 )
 
-/** 当前应采用哪个时辰：自己点过就用点的，没点过就按此刻 */
-internal fun ziNow(mode: String): Int =
-    if (mode == "time") (if (Session.ziTouchH1) Session.ziH1 else nowClock().zi)
-    else (if (Session.ziTouchH2) Session.ziH2 else nowClock().zi)
+/** 提示、下拉和选中项读取同一个可观察的时辰。首帧尚未校准时才直接读钟。 */
+internal fun ziNow(mode: String): Int {
+    val zi = if (mode == "time") Session.ziH1 else Session.ziH2
+    return if (zi > 0) zi else nowClock().zi
+}
 
-/** 旧 refreshClock：没手改过就把三个数刷成当前时钟的展示数（只在「时间取数」下自动刷） */
+/** 时辰跟随当前时间，手选后分别保留。只有自动时间取数模式会同步三个数字。 */
 internal fun refreshClockNums() {
-    if (Session.mode != "clock" || Session.numManual) return
     val t = nowClock()
-    Session.setNums(t.raw.map { it.toString() })
+    if (!Session.ziTouchH1) Session.ziH1 = t.zi
+    if (!Session.ziTouchH2) Session.ziH2 = t.zi
+    if (Session.mode == "clock" && !Session.numManual) Session.setNums(t.raw.map { it.toString() })
 }
 
 /** 旧 setMode：状态 + 副作用（暂存/恢复九数、开合详情、清手改标记） */
@@ -257,7 +242,7 @@ internal fun setAskMode(m: String) {
         Session.detailOpen = true
         Session.detailManual = false
     }
-    if (m == "clock") refreshClockNums()
+    refreshClockNums()
     Session.errOn = false
 }
 
@@ -266,14 +251,16 @@ internal fun miniText(mode: String): String = when (mode) {
     "num" -> "报完不要改；报了 0 当 10 取，报了两位数也不重报。记得选起卦时辰。"
     "time" -> "测比赛、考试、事故等有明确官方时间的事，把日期填成事件发生的时间再起卦。"
     else -> {
-        val t = nowClock()
-        val p: (Int) -> String = { x -> if (x < 10) "0$x" else "$x" }
+        // 提示和三个控件订阅同一份显示值。跨分钟时不再保留展开面板那一刻的旧时间。
+        val shown = Session.nums()
+        val hour = ZHI[ziNow(mode) - 1]
         if (Session.numManual) {
-            "手动取数：按 " + Session.nums().joinToString(" / ") + " 起卦 · " + ZHI[t.zi - 1] + "时（收起九数就回到自动）"
+            "手动取数：按 " + shown.joinToString(" / ") + " 起卦 · " + hour + "时（收起九数就回到自动）"
         } else {
-            val tail = if (t.raw.any { it == 0 }) "（0 按 10 取）" else ""
-            "时间取数：现在是 " + t.hh + ":" + p(t.mm) + " ⇒ 按 " + t.raw.joinToString(" / ") +
-                " 起卦" + tail + " · " + ZHI[t.zi - 1] + "时（软件自动读取，起卦以当时为准）"
+            val digits = if (shown.all { it.isNotEmpty() }) shown else nowClock().raw.map { it.toString() }
+            val tail = if ("0" in digits) "（0 按 10 取）" else ""
+            "时间取数：现在是 ${digits[0]}:${digits[1]}${digits[2]} ⇒ 按 " + digits.joinToString(" / ") +
+                " 起卦" + tail + " · " + hour + "时（软件自动读取，起卦以当时为准）"
         }
     }
 }
@@ -385,7 +372,7 @@ internal fun ModeSeg() {
     Box(
         modifier = Modifier
             /* 轨道不再留 2dp 内边距：胶囊本身就是轨道面，整条 = 36dp = 右侧「＋」圆的直径
-               顺便把点按区抬到 36dp，手指好点）。 */
+               。 */
             .clip(RoundedCornerShape(999.dp))
             /* 轨道比以前淡一档（0.42 → 0.26）：浅色皮肤下不再是一块发灰的实底。
                iOS 26+ 直接用系统液态玻璃（UIGlassEffect）；低版本自动降级，退回自家 glassMaterial。 */
@@ -887,6 +874,7 @@ internal fun applyPickerValue(kind: String, v: String) {
 @Composable
 internal fun AskPicker() {
     /* ★ iOS：走**系统原生选择器**（Swift 侧 UIPickerView 的 sheet，见 NativePicker.swift）。
+       为什么不用下面那套自绘弹层：
          ① 自绘的是一次性把所有选项铺开，不是可滚动的系统控件；
          ② 观感不是 iOS 原生选择器；
          ③ 它是页面里的一层，点它的空白处会漏到后面那颗按钮上。

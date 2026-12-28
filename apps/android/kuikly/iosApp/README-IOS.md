@@ -1,9 +1,6 @@
-# 在 Windows 上编 iOS（Kuikly + 云构建）
+# iOS 构建
 
-iPhone 那一版与安卓是**同一份 Kotlin**（`shared/`），只有壳是 Swift。
-在 Windows 上写代码，编译交给 GitHub 的 macOS runner —— 本机不需要 Mac、不需要 Xcode。
-
----
+iOS 由本仓的 Swift 界面和 Kuikly 工程构成，使用随仓分发的判据。在 GitHub Actions 的 macOS 运行器上编译。
 
 ## 一、这套东西怎么分工
 
@@ -34,7 +31,7 @@ cd apps\android\kuikly
 
 ## 三、云端编译怎么跑
 
-推代码到有 workflow 的仓库，或手动触发：
+仅在主仓手动触发兼容工程验证。模拟器包使用 `-f sim=1`，仅验证实机包可省略此参数。
 
 ```powershell
 gh workflow run ios-sim.yml
@@ -49,9 +46,7 @@ gh run watch
 | `iosApp-simulator.zip` | 能装进 iOS 模拟器的 `.app`（未签名） |
 | `iosApp-unsigned-ipa` | 实机用未签名 `.ipa`（约 20 MB，要自签才能装，见第五节） |
 
-**成本**：公开仓库 → macOS runner 免费不计费；私有仓库 → 每月 2000 分钟额度，macOS 按 ×10 计
-⇒ 实跑约 200 分钟/月（一次完整构建含首次依赖下载约 20–40 分钟，有缓存后约 10 分钟）。
-所以试错放在公开仓，别在私有仓上反复跑。
+如需纯 Swift 实机包，请使用仓库根目录下的 `python tools/ios出包-主仓.py`。
 
 ---
 
@@ -65,7 +60,9 @@ gh run watch
 |---|---|---|
 | 读/写配置 `get`/`put` | `NSUserDefaults` | 记录、皮肤、LLM Key 都走这里 |
 | 请求 `chat`/`list` | ktor + `NSURLSession` | 与安卓 OkHttp 同步调用等价 |
-| 流式 `streamStart`/`streamRead` | 一次性拿完再返回（伪流式） | 真流式要 `NSURLSessionDataDelegate`，还没做 |
+| 流式解卦 | Ktor 按行读 SSE | 仅在正常结束且正文非空后替换速断 |
+| 主解卦后台任务 | `ReadingJobs` 与 `ReadingBackground` | 按卦例编号保存进度，独立于页面 |
+| 实时活动 | `ReadingShared/` 与 `ReadingWidget/` | iOS 16.2 起支持锁屏，机型支持时也显示在灵动岛 |
 | 触感 `haptic` | `UIImpactFeedbackGenerator` | 三档 = light/medium/heavy |
 | 剪贴板 `copy` | `UIPasteboard` | |
 | 导出 `saveFile`/`saveFileAs` | 写临时目录 + `UIActivityViewController` | iOS 沙盒没有「静默存到下载目录」，都会弹分享面板 |
@@ -79,7 +76,7 @@ gh run watch
 | 返回 `onBack`/`exitApp` | 置空 | iPhone 没有系统返回键，走手势 + 页内按钮 |
 | 实时雾 `realtimeFogAvailable` | `false` | 走静态雾降级（`FogShader.metal` 是另一条路） |
 
-**已知未做**：真流式、文件导入 `pickText`、iPhone 安全区的实测微调。
+**已知未做**：文件导入 `pickText`、iPhone 安全区的实测微调。
 隐私清单已加（`PrivacyInfo.xcprivacy`，声明 NSUserDefaults 用途）。
 
 ---
@@ -119,3 +116,22 @@ workflow 里的 `ipa` job 直接产出**免签名**的 `iosApp-unsigned.ipa`。
   否则界面画出来但没有图片。
 - **iOS 的画面只能在 iPhone 上看**（Windows 跑不了模拟器）：界面适配类的事（安全区、键盘、手势）
   以实机为准。
+
+## 七、后台解卦与实时活动
+
+“让模型解卦”会申请一段由 iOS 决定的后台运行时间。切到其他应用后，流式解卦仍可继续。系统收回运行时间或连接意外中断时，应用会把已收到的文字作为未完断辞留在原卦例。重新解卦需要确认，可能再次计费。已保存的本机速断会保留，只有完整的模型断辞才会替换它。
+
+智谱官方直连在“大模型”设置里默认选中“后台优先”。收到任务编号后，即使应用被挂起，服务商也可以继续处理。回到前台或重新打开应用时，遂问用原任务编号查询全文。选择“逐字显示”可改用流式请求。其他直连接口和中转使用流式请求。服务商明确拒绝异步接口时，应用才会改发一次流式请求。提交超时、结果暂时查不到时均不会自动重新发起解卦。
+
+实时活动只显示阶段和用时。点击后打开原卦例。进程挂起期间无法实时获知远端完成时间，活动过期后会提示回到应用查看。关闭实时活动不影响请求。侧载重签时需保留 `PlugIns/ReadingWidget.appex` 并为扩展签名，扩展包名应为主应用包名加 `.ReadingWidget`。
+
+### 验证
+
+在 Apple 芯片 Mac 的 `apps/android/kuikly` 目录运行 `./gradlew :shared:iosSimulatorArm64Test`。测试使用 Ktor 模拟服务，无需真实密钥。
+
+实机检查时断开调试器，避免它影响系统挂起时机。
+
+1. 发起解卦后切换应用或锁屏。短请求完成后，点实时活动应打开同一条卦例。锁屏不显示所问、断辞和模型设置。
+2. 流式请求出字后断开网络。重启后从卦例详情查看未完断辞，检查速断仍在，取消重新解卦不会发请求。
+3. 智谱显示“已提交”后长时间离开或重新打开应用。核对只查询原任务，没有第二次提交。另起一卦时，旧结果只能写回原记录。
+4. 在不支持灵动岛的设备或关闭实时活动后再试，确认解卦和草稿恢复仍可使用。

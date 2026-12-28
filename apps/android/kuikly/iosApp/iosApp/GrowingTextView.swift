@@ -24,6 +24,7 @@ struct GrowingTextView: UIViewRepresentable {
     /// 开始/结束编辑（记录详情用它决定：写「实际情况」的时候要把底下那根接着问栏收起来）
     var onFocus: ((Bool) -> Void)? = nil
     /// 能不能输入。卡不在壹页时置 false ⇒ 顺手 resign，键盘不可能再挂在这张卡上
+    ///
     var editable: Bool = true
 
     func makeUIView(context: Context) -> UITextView {

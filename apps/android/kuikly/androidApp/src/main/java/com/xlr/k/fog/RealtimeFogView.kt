@@ -55,7 +55,8 @@ private class FogSurface(context: Context) : View(context) {
     private var seed = kotlin.random.Random.nextFloat()*100f
     private var frozenBitmap: Bitmap? = null
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private var snapshotVersion = 0
+    private val target = Rect()
+    @Volatile private var snapshotVersion = 0
     private var snapshotAttempted = false
     private val shader = try {
         RuntimeShader(SOURCE).also {
@@ -93,7 +94,9 @@ private class FogSurface(context: Context) : View(context) {
 
     fun setSkin(skin: String) {
         if (skinKey == skin) return
+        if (moving) savePhase()
         skinKey = skin
+        previousNanos = 0L
         seed = savedFrames.getFloat("${skin}_seed", kotlin.random.Random.nextFloat()*100f)
         phaseSeconds = savedFrames.getFloat("${skin}_phase", 0f).toDouble()
         shader?.let { program ->
@@ -134,8 +137,8 @@ private class FogSurface(context: Context) : View(context) {
     }
 
     fun setMoving(enabled: Boolean) {
-        Log.i("XLRFOG", "motion=$enabled")
         if (moving == enabled) return
+        Log.i("XLRFOG", "motion=$enabled")
         moving = enabled
         if (enabled) discardSnapshot() else freezeToBitmap()
         restartClock()
@@ -154,6 +157,7 @@ private class FogSurface(context: Context) : View(context) {
         if (!moving) freezeToBitmap()
     }
     override fun onDetachedFromWindow() {
+        if (moving) savePhase()
         removeCallbacks(tick)
         previousNanos = 0L
         discardSnapshot()
@@ -162,6 +166,8 @@ private class FogSurface(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        target.set(0, 0, w, h)
+        if (w > 0 && h > 0) shader?.setFloatUniform("resolution", w.toFloat(), h.toFloat())
         discardSnapshot()
         if (!moving) freezeToBitmap()
     }
@@ -172,6 +178,12 @@ private class FogSurface(context: Context) : View(context) {
         // Do not recycle displayed bitmaps: RenderThread may still reference the old display list.
         frozenBitmap = null
         paint.shader = shader
+    }
+
+    private fun savePhase() {
+        if (skinKey.isEmpty() || shader == null) return
+        savedFrames.edit().putFloat("${skinKey}_seed", seed)
+            .putFloat("${skinKey}_phase", phaseSeconds.toFloat()).apply()
     }
 
     /** A one-off offscreen GPU render, then only drawBitmap while frozen. */
@@ -187,9 +199,10 @@ private class FogSurface(context: Context) : View(context) {
         val scale = minOf(1f, 2048f / maxOf(width, height))
         val w = (width * scale).toInt().coerceAtLeast(1)
         val h = (height * scale).toInt().coerceAtLeast(1)
-        savedFrames.edit().putFloat("${savedSkin}_seed", savedSeed)
-            .putFloat("${savedSkin}_phase", savedPhase).apply()
+        savePhase()
         SNAPSHOT_EXECUTOR.execute {
+            // 快速切肤或恢复流动时，排队中的旧快照无需再分配整张位图。
+            if (version != snapshotVersion) return@execute
             val result = runCatching { renderFrozenFrame(w, h, savedSkin, savedSeed, savedPhase) }
             MAIN.post {
                 if (version != snapshotVersion || moving || !isAttachedToWindow) {
@@ -253,11 +266,10 @@ private class FogSurface(context: Context) : View(context) {
         if (width == 0 || height == 0) return
         val still = frozenBitmap
         if (!moving && still != null) {
-            canvas.drawBitmap(still, null, Rect(0, 0, width, height), bitmapPaint)
+            canvas.drawBitmap(still, null, target, bitmapPaint)
             return
         }
         val program = shader ?: return
-        program.setFloatUniform("resolution", width.toFloat(), height.toFloat())
         program.setFloatUniform("time", phaseSeconds.toFloat())
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         drawnFrames++

@@ -1,5 +1,7 @@
-/*
-   规矩：**原样搬运** —— 下面 esc / chip / playWalk / calmWalk 是从源文件**逐字节搬运**搬来的原文
+/* walkCore.js —— 早期版本走宫与桌面端即时落盘。
+   来源：apps/desktop-web/src/legacy/parts/16-script.txt（走宫本体）+ 38-script.txt（瞬时化）
+   生成：node tools/extract-walk-core.mjs
+   初版由工具提取。即时模式只控制本组件的时序，不修改页面全局计时器与系统动效偏好。
    ⚠ 与 legacy 的共存：外壳在「load」时把「window.playWalk」换成这里这一份 ⇒
      legacy 的 wireWalk / calmWalk 两层包装成为**不可达的死代码**；show() 里那句
      playWalk(c) 调到的就是本模块。
@@ -15,7 +17,7 @@ function esc(s) {
 function chip(l, v, a) {
   return '<span class="tag' + (a ? ' a' : '') + '">' + esc(l) + ' <b>' + esc(v) + '</b></span>';
 }
-function playWalk(c) {
+function playWalk(c, instant = false) {
   var walk = document.getElementById('walk');
   var cells = walk ? walk.querySelectorAll('.wc') : [];
   var dot = document.getElementById('wDot');
@@ -24,8 +26,7 @@ function playWalk(c) {
   var card = document.getElementById('guaCard');
   var targets = [c.n1, c.n2, c.n3], names = [c.g1, c.g2, c.g3];
   var marks = ['天', '地', '人'];
-  var reduce = false;
-  try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { }
+  const reduce = instant || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var total = targets[0] + targets[1] + targets[2];
 
   /* 六宫的圆心（建盘时量一次，之后只写 transform —— 绝不逐帧量） */
@@ -47,10 +48,11 @@ function playWalk(c) {
   }
 
   function reveal() {
-    /* 三宫名逐个落定 + 卡片顶线扫出 + 标签浮现 */
+    // 即时模式要在下一步按钮出现前同步填好三宫名和标签，避免空白帧。
+    const present = (draw, ms) => reduce ? draw() : setTimeout(draw, ms);
     if (card) card.classList.add('on');
     [['gA', 'arA'], ['gB', 'arB'], ['gC']].forEach(function (grp, i) {
-      setTimeout(function () {
+      present(function () {
         var el = document.getElementById(grp[0]);
         if (el) { el.textContent = names[i]; el.classList.remove('hold'); }
         grp.slice(1).forEach(function (id) {
@@ -58,7 +60,7 @@ function playWalk(c) {
         });
       }, 90 + i * 170);
     });
-    setTimeout(function () {
+    present(function () {
       var ch = document.getElementById('guaChips');
       if (ch) {
         ch.innerHTML =
@@ -117,91 +119,29 @@ function playWalk(c) {
   setTimeout(tick, 300);
 }
 function calmWalk() {
-    if (window.__pwCalm) return;
-    var orig = window.playWalk;
-    if (typeof orig !== 'function') return;
-    window.__pwCalm = 1;
-    window.playWalk = function (c) {
-      var st = window.setTimeout;
-      var walkEl = document.getElementById('walk');
-      /* 先挂 calm：算宫逻辑照跑（三宫名/标签/结论都照常亮），但里面一律不播过渡与动画 */
-      try { if (walkEl) walkEl.classList.add('calm'); } catch (eC) { }
-      /* 光压定时器还不够：走宫内部是一长串嵌套 setTimeout（每格几十~几百 ms），
-         只压第一层的话，嵌套的那些仍按原速跑 ⇒ 落卦后卦名/胶囊要两秒多才填上（页面空一会儿）。
-         所以同时把 prefers-reduced-motion 临时伪装成 true —— 应用里有 reduce 分支会直接出结果。 */
-      var mm = window.matchMedia;
-      try {
-        window.matchMedia = function (q) {
-          if (String(q).indexOf('prefers-reduced-motion') > -1) {
-            return { matches: true, media: q, addListener: function () { }, removeListener: function () { }, addEventListener: function () { }, removeEventListener: function () { } };
-          }
-          return mm.apply(window, arguments);
-        };
-      } catch (eM2) { }
-      try {
-        window.setTimeout = function (fn, ms) { return st(fn, 0); };
-        orig.call(this, c);
-      } catch (e1) {
-        try { orig.call(this, c); } catch (e2) { }
-      } finally {
-        window.setTimeout = st;
-        try { window.matchMedia = mm; } catch (eM3) { }
-      }
-      try {
-        var walk = document.getElementById('walk');
-        var dot = document.getElementById('wDot');
-        var cells = walk ? walk.querySelectorAll('.wc') : [];
-        if (!walk || !dot || !cells.length) return;
-        var W = walk.getBoundingClientRect(), idx = cells.length - 1;
-        var want = String((c && c.g3) || '').trim();
-        for (var i = 0; i < cells.length; i++) {
-          if (want && (cells[i].textContent || '').trim().indexOf(want) > -1) { idx = i; break; }
-        }
-        var r = cells[idx].getBoundingClientRect();
-        dot.style.setProperty('--hop', '0ms');
-        dot.style.transform = 'translate(' + Math.round(r.left - W.left + r.width / 2 - 16) +
-          'px,' + Math.round(r.top - W.top + r.height / 2 - 16) + 'px)';
-      } catch (e3) { }
-      /* 收尾：光珠在「不走马灯」的前提下没有意义，还压在宫名上 ⇒ 藏掉（落宫那一格自带高亮）；
-         同时把圆心计数补成最终值，避免停在「0 · 起势」像没跑完。 */
-      try {
-        var dot2 = document.getElementById('wDot');
-        if (dot2) dot2.style.display = 'none';
-        var cnt = document.getElementById('wCount'), ph = document.getElementById('wPhase');
-        /* */
-        if (cnt) cnt.style.display = 'none';
-        if (ph) ph.textContent = '天 · 地 · 人';
-        var cs = walkEl ? walkEl.querySelectorAll('.wc') : [];
-        /*
-           走马灯走过时给每格盖的「天/地/人」标记要补回来（大宫＝g1、地宫＝g2、人宫＝g3；
-           同一宫被点到两次就叠成「天 · 人」）。 */
-        var mk = [['天', c && c.g1], ['地', c && c.g2], ['人', c && c.g3]];
-        var k2, i2, wm2;
-        for (i2 = 0; i2 < cs.length; i2++) {
-          wm2 = cs[i2].querySelector('.wm');
-          if (wm2) wm2.textContent = '';
-        }
-        for (i2 = 0; i2 < mk.length; i2++) {
-          if (!mk[i2][1]) continue;
-          for (k2 = 0; k2 < cs.length; k2++) {
-            var wg = cs[k2].querySelector('.wg');
-            if (wg && wg.textContent.trim() === String(mk[i2][1]).trim()) {
-              wm2 = cs[k2].querySelector('.wm');
-              if (wm2) wm2.textContent = wm2.textContent ? (wm2.textContent + ' · ' + mk[i2][0]) : mk[i2][0];
-              break;
-            }
-          }
-        }
-        /* 落宫必须有标记：圆盘上把落宫那一格打上高亮（.land 自带底色 + 2px 底条） */
-        if (c && walkEl) {
-          var w3 = String(c.g3 || '').trim();
-          for (var k = 0; k < cs.length; k++) {
-            if (w3 && (cs[k].textContent || '').indexOf(w3) > -1) cs[k].classList.add('land');
-          }
-        }
-      } catch (e4) { }
-    };
-  }
+  if (window.__pwCalm || typeof window.playWalk !== 'function') return;
+  const draw = window.playWalk;
+  window.__pwCalm = 1;
+  window.playWalk = function (c) {
+    const ring = document.getElementById('walk');
+    ring?.classList.add('calm');
+    draw.call(this, c, true);
+    if (!ring) return;
+    // 四拍已包含光珠飞行。落定时只保留天、地、人标记和最后一宫的底色。
+    for (const el of ring.querySelectorAll('#wDot, #wCount')) el.style.display = 'none';
+    const phase = ring.querySelector('#wPhase');
+    if (phase) phase.textContent = '天 · 地 · 人';
+    const names = [c.g1, c.g2, c.g3];
+    const marks = ['天', '地', '人'];
+    for (const cell of ring.querySelectorAll('.wc')) {
+      const name = cell.querySelector('.wg')?.textContent.trim();
+      const label = cell.querySelector('.wm');
+      if (label) label.textContent = marks.filter((_, i) => names[i] === name).join(' · ');
+      // React 复用六个宫位。再次起卦时上一卦的高亮也必须收回。
+      cell.classList.toggle('land', name === c.g3);
+    }
+  };
+}
 
 /* 安装器（手写，非切片）：语义照 38-script 的 wireWalk()，但只留它**切得出**的那部分。
    ⚠⚠ 时序（实测，别想当然）：**模块脚本在 DCL 之前执行** ⇒ 明文臂里本安装跑在 legacy 的 ready()（DCL 注册）

@@ -40,7 +40,7 @@ html #xlrSplash .sl-o{
   background-repeat:no-repeat; background-size:100% 100%;
   will-change:transform; pointer-events:none;
 }
-html #xlrSplash .sl-o-f{will-change:transform,opacity}
+html #xlrSplash .sl-o-f{inset:0;will-change:opacity}
 
 html #xlrSplash .sl-in{
   position:relative; z-index:2; margin:0; padding:0;
@@ -59,14 +59,47 @@ html #xlrSplash .sl-hint{margin-top:22px; font-size:clamp(12.5px, 1vw, 16px)}
 html #xlrSplash .sl-hint span{width:clamp(28px, 2.4vw, 44px)}
 
 /* 窄窗口退回单栏：文字居中，星图铺满当背景 */
+html[data-theme="light"] #xlrSplash :is(.sl-sub,.sl-hint){color:color-mix(in srgb,var(--ink) 63%,var(--bg))}
+html[data-theme="light"] #xlrSplash .sl-notes{color:color-mix(in srgb,var(--ink) 68%,var(--bg))}
+html[data-theme="light"] #xlrSplash .sl-go:not(.ink){
+  border-color:color-mix(in srgb,var(--ink) 16%,transparent);
+  color:color-mix(in srgb,var(--ink) 88%,var(--bg));
+}
+html[data-theme="light"] #xlrSplash .sl-go:not(.ink):hover{
+  border-color:var(--accent-line);color:var(--ink)
+}
+html #xlrSplash .sl-go:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
+
+/* 飞珠落向「壹」时，顶栏和页脚随问卦卡一起显现，避免先在空背景上闪出两条文字。 */
+html.sl-on :is(#top,.wrap,.mfoot){pointer-events:none}
+@media (prefers-reduced-motion:no-preference){
+  html.slgo #top,html.slgo .mfoot{
+    animation:slChromeIn .42s var(--m-glide) .7s backwards;
+  }
+}
+@keyframes slChromeIn{from{opacity:0}to{opacity:1}}
+
 @media (max-width:900px){
-  html #xlrSplash{justify-content:center; padding:0}
-  html #xlrSplash .sl-orbit{left:50%; top:0; translate:-50% 0; width:120vw; opacity:.35}
-  html #xlrSplash .sl-in{max-width:560px}
+  html #xlrSplash{justify-content:center; padding:0 14px}
+  html #xlrSplash .sl-orbit{left:50%; top:0; translate:-50% 0; width:min(120vw,80vh); opacity:.20;
+    -webkit-mask-image:linear-gradient(#000 18%, #0004 49%, #0007);
+    mask-image:linear-gradient(#000 18%, #0004 49%, #0007)}
+  html #xlrSplash .sl-in{max-width:100%}
+  html #xlrSplash .sl-title{font-size:clamp(30px,10vw,40px)}
+  html #xlrSplash .sl-motto{font-size:clamp(14px,4.5vw,18px);letter-spacing:.15em}
 }
 
-/* 降级：窗口很矮时允许滚动 */
-@media (max-height:700px){ html #xlrSplash{overflow:auto; align-items:flex-start} }
+/* 矮窗口先收紧纵向留白，再让内容自然滚动。安全居中避免裁掉顶部或进入按钮。 */
+html #xlrSplash{overflow:auto;align-items:safe center}
+@media (max-height:780px){
+  html #xlrSplash .sl-title{margin-top:clamp(12px,2.6vh,22px);font-size:clamp(30px,5.9vh,47px)}
+  html #xlrSplash .sl-sub{margin-top:1.8vh;font-size:clamp(13px,2.1vh,16px)}
+  html #xlrSplash .sl-sep{margin:3.2vh 0 0}
+  html #xlrSplash .sl-motto{margin-top:3.2vh;font-size:clamp(14px,min(4.6vw,2.65vh),20px)}
+  html #xlrSplash .sl-notes{margin-top:2.8vh;font-size:clamp(12.5px,2.05vh,15px);line-height:2.05}
+  html #xlrSplash .sl-go{margin-top:4vh;width:56px;height:56px}
+  html #xlrSplash .sl-hint{margin:2.6vh 0 12px}
+}
 /* 背景星点：整层铺满、不吃点击（缺这条会变成 flex 子项，把文字挤到右边并吞掉点击——实测踩到） */
 #xlrSplash .sl-field{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 #xlrSplash .sl-in{position:relative;z-index:2}

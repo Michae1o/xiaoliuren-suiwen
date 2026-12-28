@@ -1,7 +1,5 @@
 package com.xlr.k.pages
 
-import android.animation.ValueAnimator
-import android.os.Build
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +44,7 @@ import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
 import com.tencent.kuikly.compose.ui.draw.clipToBounds
 import com.tencent.kuikly.compose.ui.graphics.Color
+import com.tencent.kuikly.compose.ui.graphics.Path
 import com.tencent.kuikly.compose.ui.geometry.Offset
 import com.tencent.kuikly.compose.ui.graphics.drawscope.Stroke
 import com.tencent.kuikly.compose.ui.unit.Dp
@@ -56,6 +55,7 @@ import com.tencent.kuikly.compose.ui.input.pointer.pointerInput
 import com.tencent.kuikly.compose.ui.layout.onGloballyPositioned
 import com.tencent.kuikly.compose.ui.platform.LocalDensity
 import com.tencent.kuikly.compose.ui.text.TextStyle
+import com.tencent.kuikly.compose.ui.text.style.TextAlign
 import com.tencent.kuikly.compose.ui.unit.dp
 import com.tencent.kuikly.compose.ui.unit.sp
 import com.xlr.k.judge.Rec
@@ -129,7 +129,7 @@ internal object RecDrawer {
         if (target > 0.5f) Session.recordsOpen = true
         job = scope.launch {
             val from = Session.recProg
-            if (kotlin.math.abs(target - from) < 0.002f) {
+            if (UiMotion.reduced || kotlin.math.abs(target - from) < 0.002f) {
                 Session.recProg = target
                 Session.recordsOpen = target > 0.5f
                 if (target <= 0.5f) {
@@ -253,7 +253,7 @@ private fun RecordsOverlayContent(blurToken: Int) {
     var panelW by remember { mutableStateOf(0f) }
     val dens = LocalDensity.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val reducedMotion = Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()
+    val reducedMotion = UiMotion.reduced
     val easedTrash by animateFloatAsState(
         targetValue = if (trashOpen) 1f else 0f,
         animationSpec = tween(if (reducedMotion) 0 else 244, easing = KY_EASE_OUT),
@@ -294,12 +294,15 @@ private fun RecordsOverlayContent(blurToken: Int) {
         }
     }
 
-    val all = remember(ver, Session.recordsOpen, RecStore.caseRevision) { RecStore.load().reversed() }
-    val dead = remember(ver, Session.recordsOpen, RecStore.caseRevision) { RecStore.loadDeleted() }
+    val (all, dead) = remember(ver, Session.recordsOpen, RecStore.caseRevision) {
+        val (live, deleted) = RecStore.loadRaw().partition { it["deleted"].isNullOrEmpty() }
+        live.asReversed() to deleted
+    }
     val rules = remember(ver, Session.recordsOpen, RecStore.ruleRevision) { RecStore.loadRules() }
     val rows = remember(all, q) {
-        if (q.isBlank()) all else all.filter { r ->
-            ((r["q"] ?: "") + (r["duanci"] ?: "")).lowercase().contains(q.lowercase())
+        val keyword = q.trim()
+        if (keyword.isEmpty()) all else all.filter { r ->
+            ((r["q"] ?: "") + (r["duanci"] ?: "")).contains(keyword, ignoreCase = true)
         }
     }
     LaunchedEffect(all, selecting) {
@@ -368,8 +371,9 @@ private fun RecordsOverlayContent(blurToken: Int) {
                 targetValue = drawerImeTargetDp,
                 animationSpec = tween(if (reducedMotion) 0 else 220, easing = KY_EASE_IO),
             )
-            val drawerImeNow = drawerImeDp.coerceAtLeast(0f)
-            Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            // 输入法高度已经包含底栏，取两者中更大的一个，避免重复抬升。
+            val bottom = maxOf(SystemBarSpace.bottom, drawerImeDp)
+            Box(modifier = Modifier.fillMaxSize().padding(bottom = bottom.dp).clipToBounds()) {
                 Column(
                     modifier = Modifier.fillMaxSize().graphicsLayer {
                         translationX = -trashFrame * drawerWidth - detailFrame * drawerWidth * 0.24f
@@ -378,7 +382,7 @@ private fun RecordsOverlayContent(blurToken: Int) {
                 ) {
                     /* 搜索框 */
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = (SystemBarSpace.top + 10f).dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                             val searchShape = RoundedCornerShape(22.dp)
@@ -388,7 +392,7 @@ private fun RecordsOverlayContent(blurToken: Int) {
                                     .height(44.dp)
                                     .clip(searchShape)
                                     .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f), searchShape)
-                                    .border(0.6.dp, KY_LINE.copy(alpha = 0.70f), searchShape)
+                                    .border(0.6.dp, KY_LINE.copy(alpha = KY_LINE.alpha * 0.70f), searchShape)
                                     .padding(start = 15.dp, end = if (q.isEmpty()) 15.dp else 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -402,6 +406,7 @@ private fun RecordsOverlayContent(blurToken: Int) {
                                         value = q,
                                         onValueChange = { q = it },
                                         enabled = !detailVisible && !trashOpen,
+                                        singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
                                         textStyle = TextStyle(fontSize = 15f.sp, lineHeight = 22f.sp, color = KY_INK),
                                         cursorBrush = SolidColor(KY_INK),
@@ -410,12 +415,12 @@ private fun RecordsOverlayContent(blurToken: Int) {
                                 if (q.isNotEmpty()) {
                                     Box(
                                         modifier = Modifier
-                                            .size(28.dp)
+                                            .size(36.dp)
                                             .clip(CircleShape)
                                             .tapNoIndication { q = "" },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text_(text = "×", fontSize = 15f, lineHeight = 16f, color = KY_DIM2)
+                                        RecordDrawerGlyph("close")
                                     }
                                 }
                             }
@@ -494,16 +499,12 @@ private fun RecordsOverlayContent(blurToken: Int) {
                                 },
                             ) {
                                 when {
-                                    rows.isEmpty() -> Box(modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 20.dp)) {
-                                        Text_(
-                                            text = if (q.isBlank())
-                                                "还没有记录。\n每起一卦都会自动记进这里。事后回来标一下准不准——错的卦才值钱。"
-                                            else "没有匹配的记录。",
-                                            fontSize = 12.5f,
-                                            lineHeight = 22f,
-                                            color = KY_DIM2,
-                                        )
-                                    }
+                                    rows.isEmpty() && q.isBlank() -> DrawerEmpty(
+                                        "还没有卦例", "起卦后，卦例会自动记在这里。"
+                                    )
+                                    rows.isEmpty() -> DrawerEmpty(
+                                        "没找到匹配的卦例", "换个关键词，或查看全部卦例。", "清除搜索"
+                                    ) { q = "" }
 
                                     else -> LazyColumn(state = caseList, modifier = Modifier.fillMaxSize()) {
                                         var lastDay: String? = null
@@ -577,7 +578,7 @@ private fun RecordsOverlayContent(blurToken: Int) {
                                                                 val accentCol = d.accent.toArgbInt()
                                                                 val dangerCol = KY_DANGER.toArgbInt()
                                                                 val borderCol = (if (d.dark) d.ink.copy(alpha = 0.22f) else d.line2.copy(alpha = 0.55f)).toArgbInt()
-                                                                val divCol = d.line.copy(alpha = 0.70f).toArgbInt()
+                                                                val divCol = d.line.copy(alpha = d.line.alpha * 0.70f).toArgbInt()
                                                                 showPopup(
                                                                     mx, my, rx, ry, rw, rh,
                                                                     recordQuestion(r), r["fb"] == "对",
@@ -627,13 +628,8 @@ private fun RecordsOverlayContent(blurToken: Int) {
                                 },
                             ) {
                                     if (rules.isEmpty()) {
-                                        Box(modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 20.dp)) {
-                                            Text_(
-                                                text = "还没有准则。\n准则只从【你确认过的复盘】里来——不自动写、不偷偷学。",
-                                                fontSize = 12.5f,
-                                                lineHeight = 22f,
-                                                color = KY_DIM2,
-                                            )
+                                        DrawerEmpty("还没有准则", "只有你确认的复盘，才会写入准则。", "返回卦例") {
+                                            settlePage(0, fromTap = true)
                                         }
                                     } else {
                                         /* 列表只出关键句（那条准则本身）——依据、来源都收进详情 */
@@ -687,7 +683,7 @@ private fun RecordsOverlayContent(blurToken: Int) {
                                                                     .fillMaxWidth()
                                                                     .padding(start = 20.dp, end = 18.dp)
                                                                     .height(0.5.dp)
-                                                                    .background(KY_LINE.copy(alpha = 0.40f))
+                                                                    .background(KY_LINE.copy(alpha = KY_LINE.alpha * 0.40f))
                                                             )
                                                         }
                                                     }
@@ -774,7 +770,7 @@ private fun RecordsOverlayContent(blurToken: Int) {
                                                 .height(36.dp)
                                                 .clip(trashShape)
                                                 .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f), trashShape)
-                                                .border(0.6.dp, KY_LINE.copy(alpha = 0.65f), trashShape)
+                                                .border(0.6.dp, KY_LINE.copy(alpha = KY_LINE.alpha * 0.65f), trashShape)
                                                 .pressSpring(scale = 0.97f, haptic = true) {
                                                     menuId = ""
                                                     dismissIme()
@@ -794,7 +790,7 @@ private fun RecordsOverlayContent(blurToken: Int) {
                                             RecordDrawerGlyph("enter")
                                         }
                                     }
-                                    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(KY_LINE.copy(alpha = 0.65f)))
+                                    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(KY_LINE.copy(alpha = KY_LINE.alpha * 0.65f)))
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -844,7 +840,7 @@ private fun RecordsOverlayContent(blurToken: Int) {
                             }
                             .background(KY_SURFACE)
                             .tapSwallow { }
-                            .padding(top = 48.dp, bottom = drawerImeNow.dp),
+                            .padding(top = (SystemBarSpace.top + 2f).dp),
                     ) {
                         if (shownDetail != null) {
                             RecDetail(
@@ -912,7 +908,7 @@ private fun Modifier.recordRowPress(
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
     )
     val tintNow = tint
-    val scaleNow = scale
+    val scaleNow = if (UiMotion.reduced) 1f else scale
     val shape = RoundedCornerShape(14.dp)
     return graphicsLayer {
         scaleX = scaleNow
@@ -945,7 +941,7 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = (SystemBarSpace.top + 10f).dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -953,7 +949,7 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
                     .height(32.dp)
                     .clip(pillShape)
                     .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f), pillShape)
-                    .border(0.6.dp, KY_LINE.copy(alpha = 0.65f), pillShape)
+                    .border(0.6.dp, KY_LINE.copy(alpha = KY_LINE.alpha * 0.65f), pillShape)
                     .pressSpring(scale = 0.95f, haptic = true) { onBack() }
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -967,13 +963,8 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
         }
 
         if (ordered.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(20.dp)) {
-                Text_(
-                    text = "回收站是空的。",
-                    fontSize = 13f,
-                    lineHeight = 22f,
-                    color = KY_DIM2,
-                )
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                DrawerEmpty("回收站是空的", "删掉的卦例会先放在这里。")
             }
         } else {
             LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -994,7 +985,7 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
                         val isExiting = id.isNotBlank() && exitingId == id
                         val exitProgress by animateFloatAsState(
                             targetValue = if (isExiting) 1f else 0f,
-                            animationSpec = tween(210, easing = KY_EASE_OUT),
+                            animationSpec = tween(if (UiMotion.reduced) 0 else 210, easing = KY_EASE_OUT),
                         )
                         val exitNow = exitProgress
                         Row(
@@ -1025,7 +1016,7 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
                                     Platform.haptic?.invoke(1)
                                     exitingId = id
                                     scope.launch {
-                                        kotlinx.coroutines.delay(215)
+                                        if (!UiMotion.reduced) kotlinx.coroutines.delay(215)
                                         RecStore.restore(id)
                                         exitingId = ""
                                         onChanged()
@@ -1037,7 +1028,7 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
                                     Platform.haptic?.invoke(2)
                                     exitingId = id
                                     scope.launch {
-                                        kotlinx.coroutines.delay(215)
+                                        if (!UiMotion.reduced) kotlinx.coroutines.delay(215)
                                         RecStore.purge(id)
                                         exitingId = ""
                                         onChanged()
@@ -1066,7 +1057,7 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
                 modifier = Modifier.weight(1f),
             ) {
                 Platform.haptic?.invoke(1)
-                ordered.mapNotNull { it["id"]?.takeIf(String::isNotBlank) }.forEach { RecStore.restore(it) }
+                RecStore.restoreMany(ordered.mapNotNull { it["id"]?.takeIf(String::isNotBlank) }.toSet())
                 onChanged()
             }
             Spacer(modifier = Modifier.width(10.dp))
@@ -1077,7 +1068,7 @@ private fun RecordsTrashPage(dead: List<Rec>, onBack: () -> Unit, onChanged: () 
                 modifier = Modifier.weight(1f),
             ) {
                 Platform.haptic?.invoke(2)
-                ordered.mapNotNull { it["id"]?.takeIf(String::isNotBlank) }.forEach { RecStore.purge(it) }
+                RecStore.purgeMany(ordered.mapNotNull { it["id"]?.takeIf(String::isNotBlank) }.toSet())
                 onChanged()
             }
         }
@@ -1089,14 +1080,15 @@ private fun TrashMiniPill(label: String, danger: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(999.dp)
     val bg = if (danger) KY_DANGER.copy(alpha = if (Skin.dark) 0.16f else 0.09f)
     else KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f)
-    val bd = if (danger) KY_DANGER.copy(alpha = 0.36f) else KY_LINE.copy(alpha = 0.65f)
+    val bd = if (danger) KY_DANGER.copy(alpha = 0.36f) else KY_LINE.copy(alpha = KY_LINE.alpha * 0.65f)
     Box(
         modifier = Modifier
-            .height(26.dp)
+            .height(44.dp)
+            .pressSpring(scale = 0.96f) { onClick() }
+            .padding(vertical = 7.dp)
             .clip(shape)
             .background(bg, shape)
             .border(0.6.dp, bd, shape)
-            .pressSpring(scale = 0.94f, haptic = false) { onClick() }
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1121,11 +1113,11 @@ private fun TrashBigPill(
     val shape = RoundedCornerShape(999.dp)
     val bg = if (danger && enabled) KY_DANGER.copy(alpha = if (Skin.dark) 0.16f else 0.09f)
     else KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f)
-    val bd = if (danger && enabled) KY_DANGER.copy(alpha = 0.38f) else KY_LINE.copy(alpha = 0.65f)
+    val bd = if (danger && enabled) KY_DANGER.copy(alpha = 0.38f) else KY_LINE.copy(alpha = KY_LINE.alpha * 0.65f)
     Box(
         modifier = modifier
-            .height(38.dp)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .height(42.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.56f }
             .clip(shape)
             .background(bg, shape)
             .border(0.6.dp, bd, shape)
@@ -1145,13 +1137,50 @@ private fun TrashBigPill(
     }
 }
 
+/** 延用开屏星点与细线，空态不再额外套卡。 */
+@Composable
+private fun DrawerEmpty(title: String, detail: String, action: String? = null, onAction: () -> Unit = {}) {
+    val ink = KY_ACCENT
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 42.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Canvas(modifier = Modifier.width(68.dp).height(34.dp)) {
+            val u = size.width / 68f
+            val line = Path().apply {
+                moveTo(4 * u, 27 * u)
+                cubicTo(18 * u, 27 * u, 21 * u, 9 * u, 34 * u, 9 * u)
+                cubicTo(47 * u, 9 * u, 50 * u, 19 * u, 64 * u, 19 * u)
+            }
+            drawPath(line, ink.copy(alpha = .35f), style = Stroke(width = u))
+            drawCircle(ink.copy(alpha = .6f), 1.7f * u, Offset(12 * u, 24 * u))
+            drawCircle(ink, 2.5f * u, Offset(34 * u, 9 * u))
+            drawCircle(ink.copy(alpha = .63f), 1.6f * u, Offset(57 * u, 18 * u))
+        }
+        Spacer(Modifier.height(10.dp))
+        Text_(title, fontSize = 18f, lineHeight = 26f, weight = 600, serif = true, letterSpacing = 1f)
+        Spacer(Modifier.height(7.dp))
+        Text_(detail, fontSize = 12.5f, lineHeight = 21f, color = KY_DIM, align = TextAlign.Center)
+        if (action != null) {
+            Spacer(Modifier.height(6.dp))
+            Box(modifier = Modifier.height(44.dp).pressSpring { onAction() }.padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center) {
+                Text_(action, fontSize = 13f, lineHeight = 20f, color = ink, weight = 500)
+            }
+        }
+    }
+}
+
 @Composable
 private fun RecordDrawerGlyph(kind: String) {
     val ink = KY_DIM
     Canvas(modifier = Modifier.size(16.dp)) {
         fun at(x: Float, y: Float) = Offset(size.width * x, size.height * y)
         fun stroke(a: Offset, b: Offset) = drawLine(ink, a, b, strokeWidth = size.width * .085f, cap = StrokeCap.Round)
-        if (kind == "enter") {
+        if (kind == "close") {
+            stroke(at(.25f, .25f), at(.75f, .75f))
+            stroke(at(.75f, .25f), at(.25f, .75f))
+        } else if (kind == "enter") {
             stroke(at(.39f, .24f), at(.65f, .50f))
             stroke(at(.65f, .50f), at(.39f, .76f))
         }
@@ -1321,7 +1350,7 @@ private fun RecDetail(r: Rec, onChange: () -> Unit, onBack: () -> Unit, onRuleWr
                 ) {
                     DetailCopyGlyph(color = KY_DIM)
                 }
-                Box(modifier = Modifier.width(0.6.dp).height(13.dp).background(KY_LINE.copy(alpha = 0.7f)))
+                Box(modifier = Modifier.width(0.6.dp).height(13.dp).background(KY_LINE.copy(alpha = KY_LINE.alpha * 0.7f)))
                 Box(
                     modifier = Modifier
                         .size(width = 34.dp, height = 28.dp)
@@ -1440,7 +1469,7 @@ private fun RecDetail(r: Rec, onChange: () -> Unit, onBack: () -> Unit, onRuleWr
                             if (du.isBlank()) {
                                 Text_(text = "这一卦没出过断辞。", fontSize = 11.5f, lineHeight = 19f, color = KY_DIM2)
                             } else {
-                                DocView(du)
+                                DocView(du, bigFirst = r["ans"] != "model")
                             }
 
                             /* 追问（有才显示，位于断辞之后、复盘之前） */
@@ -1710,7 +1739,7 @@ private fun SecLabel(t: String) {
 @Composable
 private fun SectionDivider() {
     Spacer(modifier = Modifier.height(15.dp))
-    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE.copy(alpha = 0.55f)))
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE.copy(alpha = KY_LINE.alpha * 0.55f)))
     Spacer(modifier = Modifier.height(15.dp))
 }
 
@@ -1736,7 +1765,7 @@ private fun RuleDetail(r: Rec, onBack: () -> Unit, onDel: () -> Unit) {
             Spacer(modifier = Modifier.weight(1f))
             Text_(text = "准则", fontSize = 11f, lineHeight = 16f, color = KY_DIM2)
         }
-        Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(KY_LINE.copy(alpha = 0.5f)))
+        Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(KY_LINE.copy(alpha = KY_LINE.alpha * 0.5f)))
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
             item {
                 Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
@@ -1898,8 +1927,8 @@ private fun SelectCheckCircle(selected: Boolean) {
                 val p1 = Offset(size.width * 0.16f, size.height * 0.52f)
                 val p2 = Offset(size.width * 0.42f, size.height * 0.78f)
                 val p3 = Offset(size.width * 0.86f, size.height * 0.24f)
-                drawLine(Color.White, p1, p2, strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(Color.White, p2, p3, strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(KY_ON_ACCENT, p1, p2, strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(KY_ON_ACCENT, p2, p3, strokeWidth = stroke, cap = StrokeCap.Round)
             }
         }
     }
@@ -1914,9 +1943,9 @@ private fun RecordsSelectBar(
     onCancel: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val dangerRed = Color(0.72f, 0.20f, 0.16f)
+    val dangerRed = KY_DANGER
     val enabled = selectedCount > 0
-    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(KY_LINE.copy(alpha = 0.65f)))
+    Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(KY_LINE.copy(alpha = KY_LINE.alpha * 0.65f)))
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2010,7 +2039,7 @@ private fun RecordPagerTabs(ruleCount: Int, position: Float, onTab: (Int) -> Uni
             .height(38.dp)
             .clip(trackShape)
             .background(KY_INK.copy(alpha = if (Skin.dark) 0.10f else 0.045f), trackShape)
-            .border(0.6.dp, KY_LINE.copy(alpha = 0.65f), trackShape)
+            .border(0.6.dp, KY_LINE.copy(alpha = KY_LINE.alpha * 0.65f), trackShape)
             .padding(3.dp),
     ) {
         Box(

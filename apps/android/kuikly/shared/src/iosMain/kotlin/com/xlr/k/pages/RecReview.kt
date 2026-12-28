@@ -116,7 +116,7 @@ internal fun rvUser(rec: Rec): String {
 internal class RvOut(val show: String, val why: String, val rule: String)
 
 
-private fun sysBase(): String =
+internal fun sysBase(): String =
     com.xlr.k.judge.SYS
 
 /** 跑一次复盘（流式）。返回解析好的三段；调用方负责 RecStore.setRv */
@@ -187,7 +187,7 @@ internal fun threadOf(rec: Rec): List<Pair<String, String>> {
     return out
 }
 
-internal fun appendThread(id: String, q: String, a: String) {
+internal fun appendThread(id: String, q: String, a: String) = RecStore.edit {
     val all = RecStore.loadRaw()
     for (r in all) if (r["id"] == id) {
         val old = r["thread"] ?: ""

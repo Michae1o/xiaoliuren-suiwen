@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.xlr.k.judge.Rec
 import com.xlr.k.judge.dumpRows
-import com.xlr.k.judge.parseRows
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -16,6 +15,8 @@ import kotlinx.datetime.toLocalDateTime
 
 internal object RecStore {
     private const val KEY = "xlr-cases"
+    private val caseRows = RecordRows()
+    private val ruleRows = RecordRows()
 
     /** 已落地的修改版本：抽屉已打开时也要重读，而不只等到下次开合。 */
     var caseRevision by mutableStateOf(0)
@@ -29,14 +30,16 @@ internal object RecStore {
         return "${d.year}-${p(d.monthNumber)}-${p(d.dayOfMonth)} ${p(d.hour)}:${p(d.minute)}"
     }
 
-    fun loadRaw(): MutableList<Rec> = parseRows(Platform.get?.invoke(KEY))
+    fun loadRaw(): MutableList<Rec> = caseRows.read(Platform.get?.invoke(KEY))
 
     /** 未删除的（界面用） */
     fun load(): List<Rec> = loadRaw().filter { (it["deleted"] ?: "").isEmpty() }
 
     fun save(a: List<Rec>) {
         val write = Platform.put ?: return
-        write(KEY, dumpRows(a))
+        val encoded = dumpRows(a)
+        write(KEY, encoded)
+        caseRows.written(encoded, a)
         caseRevision++
     }
 
@@ -123,15 +126,33 @@ internal object RecStore {
     /** 回收站里的（已标记删除） */
     fun loadDeleted(): List<Rec> = loadRaw().filter { (it["deleted"] ?: "").isNotEmpty() }
 
-    fun restore(id: String) {
-        val a = loadRaw()
-        for (r in a) if (r["id"] == id) r.remove("deleted")
-        save(a)
+    fun restore(id: String) = restoreMany(setOf(id))
+
+    /** 只修改当前仍在回收站的目标行，保持原顺序，整批只读写一次。 */
+    fun restoreMany(ids: Set<String>? = null) {
+        if (ids != null && ids.isEmpty()) return
+        val rows = loadRaw()
+        var changed = false
+        for (row in rows) {
+            val id = row["id"] ?: continue
+            if ((ids == null || id in ids) && !row["deleted"].isNullOrEmpty()) {
+                row.remove("deleted")
+                changed = true
+            }
+        }
+        if (changed) save(rows)
     }
 
-    /** 彻底删掉（出回收站） */
-    fun purge(id: String) {
-        save(loadRaw().filter { it["id"] != id })
+    fun purge(id: String) = purgeMany(setOf(id))
+
+    fun purgeMany(ids: Set<String>? = null) {
+        if (ids != null && ids.isEmpty()) return
+        val rows = loadRaw()
+        val removed = rows.removeAll { row ->
+            val id = row["id"]
+            id != null && (ids == null || id in ids) && !row["deleted"].isNullOrEmpty()
+        }
+        if (removed) save(rows)
     }
 
     fun clearAll() {
@@ -162,11 +183,13 @@ internal object RecStore {
 
     private const val RKEY = "xlr-rules"
 
-    fun loadRules(): MutableList<Rec> = parseRows(Platform.get?.invoke(RKEY))
+    fun loadRules(): MutableList<Rec> = ruleRows.read(Platform.get?.invoke(RKEY))
 
     fun saveRules(a: List<Rec>) {
         val write = Platform.put ?: return
-        write(RKEY, dumpRows(a))
+        val encoded = dumpRows(a)
+        write(RKEY, encoded)
+        ruleRows.written(encoded, a)
         ruleRevision++
     }
 

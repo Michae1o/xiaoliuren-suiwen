@@ -21,10 +21,10 @@ const pages = ['卦数', '事类', '实际情况'];
 const two = (n) => String(n).padStart(2, '0');
 const day = (date) => date.getFullYear() + '.' + two(date.getMonth() + 1) + '.' + two(date.getDate());
 
-const reportEnter = { duration: 270, easing: 'cubic-bezier(.2,.72,.22,1)', fill: 'both' };
-const reportExit = { duration: 190, easing: 'cubic-bezier(.45,0,.56,1)', fill: 'both' };
-const shownFrame = { opacity: '1', transform: 'none' };
-const hiddenFrame = { opacity: '0', transform: 'translateY(8px) scale(.996)' };
+const reportEnter = { duration: 300, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'both' };
+const reportExit = { duration: 230, easing: 'cubic-bezier(.4,0,.6,1)', fill: 'both' };
+const shownFrame = { transform: 'translateX(0)' };
+const hiddenFrame = { transform: 'translateX(100%)' };
 const motionPreference = () => window.matchMedia?.('(prefers-reduced-motion: reduce)');
 
 function playReport(el, frames, options) {
@@ -147,9 +147,9 @@ export default function Huiguan({ records, now, seasonDate = now, prior = null, 
       onClose();
       return;
     }
-    // A fast close during entry reverses from the rendered frame, not from opacity 1.
+    // 进入途中点返回也从屏幕上的当前位置反向滑出。
     const current = state.animation ? getComputedStyle(el) : shownFrame;
-    const from = { opacity: current.opacity ?? '1', transform: current.transform || 'none' };
+    const from = { transform: current.transform || 'none' };
     state.animation?.cancel();
     const exit = playReport(el, [from, hiddenFrame], reportExit);
     state.animation = exit;

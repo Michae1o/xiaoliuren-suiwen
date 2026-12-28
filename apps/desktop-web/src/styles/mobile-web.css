@@ -23,6 +23,12 @@
   /* iOS 横竖屏切换会自动放大字号，这里按住；输入框 <16px 时 iOS 聚焦会自动缩放页面
      （实测 #q 原为 15.5px ⇒ 一点输入框整页就被撑大），手机上一律 16px。 */
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  #evi .blk-b { padding-inline: 18px; }
+  #evi .it { gap: 6px; }
+  #evi .it .lb { color: var(--dim); font-weight: 500; }
+  #evi .blk-h2 { align-items: center; flex-wrap: wrap; gap: 4px 9px; }
+  #evi .blk-h2 .t { min-width: 0; flex: 1; }
+  #evi .blk-h2 .d { order: 1; flex: 0 0 100%; padding-inline-start: 25px; }
   #q, #bg, #askQ, #dt, #h1, #h2, #cat,
   .stf input[type=text], .stf input[type=password], .stf input[type=number], .stf select { font-size: 16px; }
 
@@ -43,7 +49,7 @@
   /* ---------- 四、问卦页（壹） ---------- */
   html[data-step="q"] .left { padding-top: 8px; }
   .greetwrap { margin: 0 0 14px; }
-  .greet { font-size: 23px; line-height: 1.5; letter-spacing: .04em; }   /* 28px 在 302 宽会孤行 */
+  .greet { font-size: clamp(19px, 5.85vw, 23px); line-height: 1.5; letter-spacing: .04em; text-wrap: balance; }
   .greetsub { margin-top: 6px; letter-spacing: .1em; }
 
   /* 大框 + 控件行 + 箭头行：手机上竖着排三段（框 / 左控件+右箭头 / 详情数字）。
@@ -54,6 +60,10 @@
     grid-template-areas: "box box" "side go" "detail detail"; gap: 0 10px; padding: 0; }
   .cbar .cmain { grid-area: box; padding: 14px 14px 16px; }
   .cmain textarea { min-height: 96px; line-height: 1.75; }
+  @media (max-width:600px) { .cmain #q { min-height: 4lh; } }
+  @media (max-width:369px) {
+    .cmain #q { min-height: 5lh; }
+  }
 
   /* 左控件（起卦方式 / 事类 / 详情）+ 右箭头：同一行，各自贴底对齐 */
   .cbar .cside { grid-area: side; align-self: end; justify-self: stretch;
@@ -71,7 +81,8 @@
     align-items: flex-end; }
   .cbar .go { width: 52px; height: 52px; }
   .cbar .go svg { width: 21px; height: 21px; }
-  .cbar .gobar .err { max-width: min(70vw, 300px); }
+  .cbar .gobar .err { grid-area: error; width: 100%; max-width: 100%; text-align: start; }
+  .cbar #err.on { margin: 6px 2px 0; }
   #castPanel { grid-area: detail; margin-top: 10px; }
 
   /* ---------- 五、结果 / 断辞页（贰 · 叁） ---------- */
@@ -132,8 +143,38 @@
   .sdb-f { padding: 9px 16px calc(9px + env(safe-area-inset-bottom)); }
 
   /* 报数面板：三个数字框里的「−/＋」原来只有 24×24，手机上点不准 ⇒ 撑到 40 高 */
-  #castPanel .nwrap > button.nsb { min-width: 30px; min-height: 40px; }
-  #castPanel .nwrap input { min-height: 40px; }
+  html[data-step] #castPanel .nwrap { height: 44px; padding: 0 2px; gap: 0; }
+  html[data-step] #castPanel .nwrap > button.nsb { width: clamp(26px, 7.6vw, 34px); height: 40px; }
+  html[data-step] #castPanel .rowh { grid-template-columns: minmax(0, 1fr); }
+  html[data-step] #castPanel .row :is(select, input) { font-size: 16px; }
+  html[data-step] #castPanel .rowh select { max-width: 100%; }
+  @media (max-width:409px) {
+    html[data-step] #castPanel { padding-inline: 10px; }
+    html[data-step] #castPanel #rowNum { gap: 6px; }
+  }
+
+  /* 详情和方式占第一行，事类与箭头共用第二行。错误提示单占一行，避免挤扁控件。 */
+  @media (max-width:600px) {
+    .cbar { grid-template-areas: "box box" "mode mode" "cat go" "error error" "detail detail"; }
+    .cbar > .cside, .cbar > .gobar { display: contents; }
+    .cbar .cside > .f:nth-child(2) { grid-area: mode; margin-top: 10px; gap: 6px; }
+    .cbar .cside .seg { flex: 1; }
+    .cbar .cside .seg button { flex: 1 1 0; padding-inline: 2px; min-height: 36px; }
+    .cbar .cside .seg #mClock { flex-grow: 1.18; }
+    html[data-step] .cbar #castToggle { min-height: 44px; padding: 0 6px; margin: 0; }
+    .cbar #fCat { grid-area: cat; margin: 8px 0 0; align-self: center; }
+    .cbar #cat { width: 100%; max-width: none; min-height: 44px; padding-block: 0; }
+    .cbar #btnGo { grid-area: go; align-self: center; margin: 8px 0 0; width: 46px; height: 46px; }
+
+  }
+
+  @media (min-width:601px) {
+    .cbar { grid-template-areas: "box box" "side go" "error error" "detail detail"; }
+    .cbar > .gobar { display: contents; }
+    .cbar .cside { flex-wrap: nowrap; align-items: center; align-self: center; }
+    .cbar .cside .f { flex: 0 1 auto; }
+    .cbar #btnGo { grid-area: go; margin: 10px 0 0; }
+  }
 
   /* ---------- 八、触屏没有 hover：把只有 hover 才亮的控件按住常亮 ---------- */
   @media (hover: none) {

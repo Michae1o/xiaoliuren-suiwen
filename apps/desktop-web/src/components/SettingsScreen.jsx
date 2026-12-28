@@ -25,7 +25,7 @@
  *   ** 已落地（）**：`#stThemes` 点击(L910-915) + `renderThemes()`(L573-578)
  *   —— 走 `src/data/skinApply.js`（与  换皮肤面板**共用一份**， 已解）
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import modelSettingsCss from '../styles/modelSettings.css?inline';
 import { SettingsCore as C } from '../data/settingsCore.js';
 /* 「MCP接入」那一节：桥在 data/mcpBridge.js，这里只摆 DOM（见 McpSection.jsx 头注） */
@@ -36,6 +36,8 @@ import { endpoint as epOf, textOf, errOf, resolveBase, isAnth, IS_TAURI } from '
 import { fetchLLM } from '../llm/llmFetch.js';
 /* ★ （要求）：「设置 → 常见问题」那一栏的条目，按平台过滤（本端专属 + 通用） */
 import { faqList } from '../data/faq.js';
+import { SkinSwatch } from './SkinMenu.jsx';
+import { containTab, useOverlayFocus } from './useOverlayFocus.js';
 import { SkinsCore } from '../data/skinsCore.js';
 import { applySkin, currentSkin } from '../data/skinApply.js';
 /* 背景雾气（安卓 2.261103.4 移植）：档位/冻结存在 FogCore，画面由 FogField 挂的 #xlrFog 承担 */
@@ -49,7 +51,7 @@ import { RecordsStore } from '../data/recordsStore.js';
 /* ★ （app 内更新·桌面档 B）：关于页的「版本更新」——查清单 → 下整包 → 自动重启 */
 import * as Upd from '../data/updateCore.js';
 
-const VER = 'v1.0';   /* L16 `var VER = 'v1.0'` */
+const scrollBehavior = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 
 /* `provCard()` L64–L68 的逐字对应（一张服务商卡片）+ `render()` 的高亮段 L526–L538：
    `aria-current` 是**每张卡都设**（`k2 === pv ? 'true' : 'false'`，L531）；
@@ -86,6 +88,7 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
   const [fogLevel, setFogLevel] = useState(() => FogCore.getFogLevel());
   const [fogFrozen, setFogFrozen] = useState(() => FogCore.isFogFrozen(FogCore.getFogLevel()));
   const realtimeFogAvailable = useSyncExternalStore(FogField.subscribeRealtime, FogField.realtimeAvailable);
+  const motionReduced = useSyncExternalStore(FogField.subscribeMotion, FogField.motionReduced);
   const fogUsesFallback = fogLevel === 2 && !realtimeFogAvailable;
   const onFogLevel = (n) => {
     const v = FogCore.setFogLevel(n);
@@ -144,6 +147,8 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
   /* 本机探测的一句话结论（401 要 Key / 连不上 / 地址不对），只在本机地址时显示 */
   const [localMsg, setLocalMsg] = useState('');
 
+  const panelRef = useRef(null);
+  useOverlayFocus(open, panelRef, '#setBack');
   const bodyRef = useRef(null);     /* `.setbody`（滚动高亮挂它，L958） */
   const wizRef = useRef(null);      /* `#stWiz`（stAgain/stStart，L504-513） */
   const navRef = useRef(null);      /* `#setNav`（aria-current 就地改，L967-969） */
@@ -447,15 +452,7 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
   /* ---------- 事件 ---------- */
   const onGuide = () => {                                             /* L748-757 */
     try { localStorage.removeItem('xlr-onboarded-2'); } catch (e) { }
-    /* ★ （现象：：「点了只有提醒，页面还是设置页」）：legacy 的引导层 `.onb` z-index = **90**
-       （`legacy.css` L1071），而设置页 `.setscreen` z-index = **600** ⇒ 从设置页里点开引导，
-       引导**确实开出来了、但被设置页整个盖住**（实测：`#onbLayer` 已拿到 `.on`/`display:flex`/1280×900，
-       但 `elementFromPoint` 在屏幕中心命中的仍是设置页）。
-       ⇒ 只在这一刻把引导层抬到设置页之上（**基础值 90 一字不动** = 首启观感照抄早期版本）；
-       归还时机 = 设置页关闭时（见下面 `[open]` 那个 effect）。 */
-    const ob = document.getElementById('onbLayer');
-    if (ob) ob.style.zIndex = '640';                                  /* 高于设置页 600 */
-    if (window.__xlrGuideShow) { window.__xlrGuideShow(); say('good', '✓ 引导已打开（随时点「跳过」退出）'); }
+    if (window.__xlrGuideShow) window.__xlrGuideShow();
     else say('warn', '引导层没建起来——刷新一下页面再试。');
   };
   const onCustomNameKey = (ev) => {                                   /* L886-888 */
@@ -465,7 +462,7 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
     const r = document.getElementById('stCustomRow');
     if (!r) return;
     r.style.display = '';
-    try { r.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { }
+    try { r.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }); } catch (e) { }
     if (nameRef.current) nameRef.current.focus();
   };
   const hideCustomRow = () => {                                       /* L727 */
@@ -541,23 +538,12 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
     pending.current = () => summaryRef.current?.focus({ preventScroll: true });
     renderLike();
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const w = wizRef.current;
-    if (!w) return;
+    if (!open || !w) return;
     const focusKey = () => openEditor(true);
-    // Guide's existing click path opens Settings and can select a provider
-    // synchronously. Prepare the draft before that selection; let the shell
-    // retain ownership of opening Settings and its original scroll landing.
-    const guideClick = (e) => {
-      const go = e.target.closest?.('#gNext');
-      if (go?.textContent.trim() === '去配置') focusKey();
-    };
     w.addEventListener('xlr-guide-edit-model', focusKey);
-    document.addEventListener('click', guideClick, true);
-    return () => {
-      w.removeEventListener('xlr-guide-edit-model', focusKey);
-      document.removeEventListener('click', guideClick, true);
-    };
+    return () => w.removeEventListener('xlr-guide-edit-model', focusKey);
   }, [open]);
   const onEye = () => setEyeOn(v => !v);
   const onTemp = onField('temp');
@@ -780,7 +766,7 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
     say('', '发现新版本 ' + preload.version + '，点「立即更新」下载并装好。');
     const t = setTimeout(() => {
       const sec = document.getElementById('s-about');
-      if (sec) sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      if (sec) sec.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
     }, 80);
     return () => clearTimeout(t);
   }, [open, preload]);
@@ -886,10 +872,6 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
     } else {
       de.style.overflow = '';
       de.classList.remove('set-lock');
-      /* ★ 引导层层级归还 —— 设置页关掉了 ⇒ 回到 legacy 的基础值 90
-         （见 onGuide 的 ★ 注：只在设置页里点「重看引导」时才抬到 640）。 */
-      const ob = document.getElementById('onbLayer');
-      if (ob) ob.style.zIndex = '';
       draft.current = null;
       setEditorOpen(false);
       setEyeOn(false);
@@ -905,7 +887,10 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
 
   /* L972-974：Esc 关闭（早期版本条件 = `el.setScreen.classList.contains('on')`，这里就是 `open`） */
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape' && open) onClose(); };
+    const onKey = (e) => {
+      if (!open || e.defaultPrevented || document.querySelector('.hg-dialog[open], #onbLayer.on, .glsel')) return;
+      if (e.key === 'Escape') onClose();
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [open, onClose]);
@@ -915,42 +900,48 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
     if (f) { pending.current = null; f(); }
   });
 
-  /* L958-970：滚动时同步左栏高亮。**照抄早期版本两处特征**：① 只算四个屏（**不含 `s-contact`**）
-     ② 就地改 `aria-current`（不重画）⇒ 这里用 DOM 原语而非 state（避免与早期版本初始 DOM 不一致）。 */
+  /* 选中已越过顶栏的最后一个章节，长篇说明读到中段也不会提前点亮下一项。 */
   useEffect(() => {
-    const body = bodyRef.current;
-    if (!body) return;
-    const secs = ['s-llm', 's-skin', 's-data', 's-mcp', 's-about', 's-faq', 's-note'];
-    const onScroll = () => {
-      let best = secs[0], top = 1e9;
-      for (let i = 0; i < secs.length; i++) {
-        const t = document.getElementById(secs[i]);
-        if (!t) continue;
-        const d = Math.abs(t.getBoundingClientRect().top - 90);
-        if (d < top) { top = d; best = secs[i]; }
+    const body = bodyRef.current, nav = navRef.current;
+    if (!open || !body || !nav) return;
+    const links = [...nav.querySelectorAll('button[data-to]')];
+    const sections = links.map(b => document.getElementById(b.dataset.to));
+    let frame = 0;
+    const sync = () => {
+      frame = 0;
+      const horizontal = getComputedStyle(nav).flexDirection === 'row';
+      const edge = body.getBoundingClientRect().top + (horizontal ? nav.offsetHeight : 0) + 32;
+      let index = 0;
+      if (body.scrollHeight > body.clientHeight && body.scrollHeight - body.scrollTop <= body.clientHeight + 2) {
+        index = links.length - 1;
+      } else {
+        sections.forEach((sec, i) => {
+          if (sec && sec.getBoundingClientRect().top <= edge) index = i;
+        });
       }
-      const nav = navRef.current;
-      if (!nav) return;
-      [].forEach.call(nav.querySelectorAll('button'), (b) => {
-        b.setAttribute('aria-current', b.getAttribute('data-to') === best ? 'true' : 'false');
-      });
+      const current = links[index];
+      if (current.getAttribute('aria-current') !== 'true') {
+        links.forEach(b => b.setAttribute('aria-current', String(b === current)));
+      }
+      if (horizontal && (current.offsetLeft < nav.scrollLeft ||
+          current.offsetLeft + current.offsetWidth > nav.scrollLeft + nav.clientWidth)) {
+        nav.scrollTo({ left: current.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2, behavior: scrollBehavior() });
+      }
     };
-    /* ★ 补：`#setNav` 点击 → 滚到对应段落 —— **早期版本 L789-794 逐字照抄**。
-       此前只抄了下面的滚动高亮，漏了这一条 ⇒ 用户点「外观 / 数据」时页面纹丝不动
-       （三臂实测：早期版本点「外观」`.setbody` scrollTop 0→1402、高亮跟着走；新版恒 0）。
-       `block:'start'` + `behavior:'smooth'` 与早期版本一致；`closest('button[data-to]')` 同早期版本。 */
-    const nav = navRef.current;
-    const onNav = (e) => {
-      const b = e.target && e.target.closest ? e.target.closest('button[data-to]') : null;
-      if (!b) return;
-      const t = document.getElementById(b.getAttribute('data-to'));
-      if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(sync); };
+    const onNav = e => {
+      const button = e.target.closest('button[data-to]');
+      if (button) sections[links.indexOf(button)]?.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
     };
-    if (nav) nav.addEventListener('click', onNav);
-    body.addEventListener('scroll', onScroll);
+    schedule();
+    nav.addEventListener('click', onNav);
+    body.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
     return () => {
-      if (nav) nav.removeEventListener('click', onNav);
-      body.removeEventListener('scroll', onScroll);
+      cancelAnimationFrame(frame);
+      nav.removeEventListener('click', onNav);
+      body.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
     };
   }, [open]);
 
@@ -960,13 +951,14 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
   /* L547-548：`p` **只在 PROVS 里找**（自定义家不在其中 ⇒ `p` 为 null ⇒ 走 else 分支），照抄 */
   const cur = C.PROVS.find(x => x.k === pv) || null;
   return (
-    <div className={'setscreen' + (open ? ' on' : '')} id="setScreen">
+    <div className={'setscreen' + (open ? ' on' : '')} id="setScreen" ref={panelRef} onKeyDown={containTab}
+      inert={!open} aria-label="设置" role="dialog" aria-modal={open}>
       <style>{modelSettingsCss}</style>
       <div className="sethead">
         <button className="bk" type="button" id="setBack" onClick={onClose}>← 返回</button>
         <span className="ttl">设置</span>
         <span className="sp"></span>
-        <span className="v">{verTxt ? 'v' + verTxt : VER}</span>
+        <span className="v">{verTxt ? 'v' + verTxt : ''}</span>
       </div>
       <div className="setbody" ref={bodyRef}>
         <div className="setgrid">
@@ -1079,20 +1071,13 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
 
             <section className="setsec" id="s-skin">
               <h3>外观</h3>
-              <p className="lead">八套主题，点一下立刻生效，会记住。每套不只是换颜色——字体和边框语言也跟着换。</p>
-              {/* L127-131：`#stThemes` 的 9 个 `.theme` 按钮 —— **C1 落地**，数据源 `SkinsCore`（A6 共用一份）。
-                  ⚠ 页面正文写「八套主题」是**早期版本文案，照抄不改**（表里实际 9 套：删了 4 个深色、补了 hei）。
-                  每个按钮 = 一个 `.theme` 按钮，内含一个 `.sw` 色块（inline 的 background / border-color）
-                  加一个 `<b>` 名字 —— 逐字对应 36-script.txt L127-131 那段拼串（见该处原文）。
-                  ⚠ 早期版本 HTML 里**没有** aria-current —— 是 `open()` 时的 `renderThemes()`(L573-578) 补的
-                    （判据 `data-k === XLR_SKIN_CUR()`）；React 版由 `skin` state 直接渲染出同一结果 ⇒ 打开时一致。
-                  点击(L910-915)：`XLR_SKIN_APPLY(data-k)` + `renderThemes()` ⇒ 这边 `onTheme()` 两条都做。 */}
+              <p className="lead">选择喜欢的主题，立即预览配色、字体与边框。下次打开时会保留你的选择。</p>
               <div className="themes" id="stThemes">
                 {SkinsCore.SKINS.map((s) => (
                   <button key={s.k} type="button" className="theme" data-k={s.k}
                     aria-current={s.k === skin ? 'true' : 'false'}
                     onClick={() => onTheme(s.k)}>
-                    <span className="sw" style={{ background: s.bg, borderColor: s.ac }}></span>
+                    <SkinSwatch skin={s} />
                     <b>{s.n}</b>
                   </button>
                 ))}
@@ -1103,13 +1088,15 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
                 <FogLevelControl level={fogLevel} onLevel={onFogLevel} />
                 <div className="fog-hint" id="stFogHint">
                   {fogLevel === 0 ? '淡雾静置，减少动态消耗。'
+                    : fogUsesFallback ? '实时流雾暂不可用，已切换到静态雾景。'
+                    : motionReduced ? '已跟随系统减弱动效，雾景暂时静止。'
                     : fogLevel === 1 ? '雾气沿平滑路径缓缓游移。'
-                      : fogUsesFallback ? '实时流雾暂不可用，已切换到静态雾景。'
-                        : '雾形持续变化、交织流动。'}
+                    : '雾形持续变化、交织流动。'}
                 </div>
                 {fogLevel > 0 && !fogUsesFallback ? (
-                  <FogSwitch checked={fogFrozen} onChange={onFogFreeze} label="冻结雾气"
-                    hint={fogFrozen ? '已停在当前画面，关闭后继续流动。'
+                  <FogSwitch checked={fogFrozen} onChange={onFogFreeze} label="冻结雾气" reduced={motionReduced}
+                    hint={motionReduced ? '恢复系统动效后，按此开关决定是否继续流动。'
+                      : fogFrozen ? '已停在当前画面，关闭后继续流动。'
                       : fogLevel === 2
                         ? '开启后定格当前雾景，停止持续生成。'
                         : '开启后停在此刻，减少持续动画开销。'} />
@@ -1171,7 +1158,7 @@ export default function SettingsScreen({ open, onClose, preload, onHuiguan }) {
                 简介与三条前提已搬到「说明」栏最前面。 */}
             <section className="setsec about" id="s-about">
               <h3>关于</h3>
-              <p><b>遂问</b>　{verTxt ? 'v' + verTxt : VER}</p>
+              <p><b>遂问</b>　{verTxt ? 'v' + verTxt : ''}</p>
               {onHuiguan && <div className="datarow"><div className="m"><b>回观</b>
                 <p>查看本周或本月的卦例统计，仅在本机汇总。</p></div>
                 <button className="sbtn" type="button" id="stHuiguan" aria-haspopup="dialog"

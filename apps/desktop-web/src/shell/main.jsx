@@ -382,7 +382,11 @@ function mountGuide() {
     ran = Guide.mount({
       /* 「打开设置页」＝本仓设置页的打开方式（与点 #btnSet 走的是同一条）；
          flushSync 让它**同步**提交，源里 open() 之后那几行才取得到节点 */
-      open: function () { try { flushSync(function () { openSettings(); }); } catch (eF) { openSettings(); } },
+      open: function () {
+        flushSync(openSettings);
+        // 首次引导时设置页刚刚挂载，也要先展开编辑区，后面的定位才有落点。
+        flushSync(() => document.getElementById('stWiz')?.dispatchEvent(new Event('xlr-guide-edit-model')));
+      },
     });
   } catch (eG) {
     api.guide = { owner: 'react', ran: false, error: String((eG && eG.message) || eG) }; return;
@@ -558,7 +562,13 @@ function mountSplash() {
     sHost.setAttribute('data-xlroot', 'splash');
     sHost.style.display = 'contents';
     document.body.appendChild(sHost);
-    createRoot(sHost).render(<Splash />);
+    const root = createRoot(sHost);
+    // 让 React 撤掉开屏，确保动画时钟、键盘与偏好监听都随之清理。
+    SplashCore.setUnmount(() => {
+      root.unmount();
+      sHost.remove();
+    });
+    root.render(<Splash />);
     api.splash = {
       owner: 'react', mountedAt: Date.now(),
       legacyNodeRemoved: true,
@@ -622,6 +632,7 @@ let huiguanRoot = null, huiguanOpen = false;
 function openHuiguan(trigger, prior = null) {
   if (huiguanOpen) return;
   huiguanOpen = true;
+  FogField.setReportOpen(true);
   if (!huiguanRoot) {
     const host = document.createElement('div');
     host.dataset.xlroot = 'huiguan';
@@ -633,7 +644,7 @@ function openHuiguan(trigger, prior = null) {
   huiguanRoot.render(<>
     <style>{huiguanCss}</style>
     <Huiguan records={RecordsStore.loadCases()} now={now} prior={prior} trigger={trigger}
-      onClose={() => { huiguanOpen = false; huiguanRoot.render(null); }} />
+      onClose={() => { huiguanOpen = false; FogField.setReportOpen(false); huiguanRoot.render(null); }} />
   </>);
 }
 let settingsRoot = null, settingsHost = null, settingsOpen = false;
@@ -755,60 +766,57 @@ window.addEventListener('click', (e) => {
 }, true);
 
 /* ============ /：换皮肤面板接管 ============
- * 拦的机制（与  同一套，但 legacy 这次是在 **document 捕获阶段一个地方分派四分支**）
- *   —— `32-script.txt` `init()` L100-129：捕获监听 + 四分支：
- *      1 点皮肤项 → apply + close　2 点面板空白 → 不关　3 点按钮 → 开/关　4 点别处 → 收起
- *   我们装在 **window 捕获阶段**（早于 document）⇒ 四个分支**全部由我们处理**（都 `stopPropagation()`），
- *   legacy 那条委托永远收不到。
- *   ⚠ **四个都要拦**： 首跑时分支 4 曾"放行给 legacy 去收"，结果 legacy 摘掉的是 **React 管的**那个
- *   节点、React 随后 `unmount()` 再摘一次 ⇒ 抛 `removeChild … is not a child of this node`（B 臂 JS 报错）。
- *
- * 挂载（照 `openMenu()` L79-81 的同一判据、同一挂点，布局才逐像素一致）：
- *   · **窄屏（≤820px）⇒ 挂 `document.body`**（CSS 那套 `position:fixed` 底部面板才是相对视口的）
- *   · **宽屏 ⇒ 挂锚点按钮内部**（CSS 锚在按钮下方 `top:calc(100%+8px);right:0`）
- *   宿主 `display:contents` ⇒ 不引入额外盒，定位参照仍是原挂点（按钮 / 视口）。
+ * 面板内的点选和键盘操作由 React 与捕获监听接管。点外面收起并保留目标控件的点击。
  */
+let skinRoot = null;
+let skinAnchor = null;
 
-let skinRoot = null, skinHost = null, skinTarget = null, skinOpen = false;
-/** 切肤入口统一在 `src/data/skinApply.js`（ 面板 与  的 #stThemes 共用一份，
- *  ；那里也写明了" 删 legacy 时一并删掉桥"）。本文件只调用、不重复实现。 */
-
-/* **挂载方式（ 首跑比对逼出来的）**：用 **portal** 把 `.skinmenu` 直接渲染进
-   `narrow ? document.body : anchor` —— 容器是**脱离文档**的 div（`Shell` 那套做法），
-   portal 让 DOM 直接插进目标节点 ⇒ `.skinmenu` 是目标节点的**直接子节点**，与 legacy 的
-   `openMenu()` 逐节点等价（legacy 就是 `(narrow?body:anchor).appendChild(m)`）。
-   ⚠ **不许**用" 设置页那招"（host 挂进文档 + `display:contents`）：这里的目标节点是**按钮内部**，
-   多一层 wrapper 会让 `#top` 的 outerHTML 多一个节点 ⇒ 交互比对当场 FAIL（ 首跑实测），
-   结构也不再逐节点等价。 */
-function paintSkin() { if (skinRoot && skinTarget) skinRoot.render(createPortal(<SkinMenu cur={SkinsCore.cur()} />, skinTarget)); }
-
+/* 面板独立挂在 body，避开工具栏按钮的 hover 位移、玻璃裁切与嵌套 button。 */
 function openSkinMenu(anchor) {
-  closeSkinMenu();
-  let narrow = false;
-  try { narrow = window.matchMedia('(max-width:820px)').matches; } catch (eN) { }
-  skinTarget = narrow ? document.body : (anchor || document.getElementById('btnTheme') || document.body);
-  skinHost = document.createElement('div');   /* **故意不挂进文档**：只当 React 的容器（DOM 由 portal 插进 skinTarget） */
-  skinRoot = createRoot(skinHost);
-  skinOpen = true;
-  if (api.s2skin) { api.s2skin.open = true; api.s2skin.mountedAt = Date.now(); api.s2skin.parent = narrow ? 'body' : 'anchor'; }
-  paintSkin();
+  skinAnchor = anchor;
+  anchor.setAttribute('aria-expanded', 'true');
+  anchor.setAttribute('aria-controls', 'skinMenu');
+  skinRoot = createRoot(document.createElement('div'));
+  if (api.s2skin) { api.s2skin.open = true; api.s2skin.mountedAt = Date.now(); api.s2skin.parent = 'body'; }
+  skinRoot.render(createPortal(
+    <SkinMenu cur={SkinsCore.cur()} anchor={anchor} onClose={() => closeSkinMenu(false)} />,
+    document.body
+  ));
 }
 
-function closeSkinMenu() {
-  /* `unmount()` 会把 portal 渲染出来的 `.skinmenu` 从 skinTarget 里摘掉 —— 与 legacy 的
-     `closeMenu()`（`m.parentNode.removeChild(m)`）等价。 */
-  if (skinRoot) { try { skinRoot.unmount(); } catch (eU) { } skinRoot = null; }
-  skinHost = null;
-  /* 兜底：万一还有残留（正常路径不该有），清干净后再放掉引用 */
-  if (skinTarget) { const m = skinTarget.querySelector('.skinmenu'); if (m && m.parentNode) m.parentNode.removeChild(m); }
-  skinTarget = null;
-  skinOpen = false;
+function closeSkinMenu(restoreFocus = true) {
+  if (!skinRoot) return;
+  const root = skinRoot, anchor = skinAnchor;
+  skinRoot = skinAnchor = null;
+  anchor.setAttribute('aria-expanded', 'false');
+  anchor.removeAttribute('aria-controls');
   if (api.s2skin) api.s2skin.open = false;
+  const panel = document.getElementById('skinMenu');
+  if (restoreFocus) anchor.focus({ preventScroll: true });
+  if (!panel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    root.unmount();
+    return;
+  }
+  panel.inert = true;
+  panel.removeAttribute('id');
+  panel.querySelector('.sh').removeAttribute('id');
+  const fade = panel.animate(
+    [{ opacity: getComputedStyle(panel).opacity }, { opacity: 0, transform: 'translateY(-3px) scale(.985)' }],
+    { duration: 120, easing: 'ease-in', fill: 'forwards' }
+  );
+  fade.finished.then(() => root.unmount(), () => root.unmount());
 }
 
 function mountSkinInterceptor() {
   const st = { owner: 'react', open: false, intercepts: 0, lastHit: '', lastTrusted: null, parent: '', startedAt: Date.now() };
   api.s2skin = st;
+  document.getElementById('btnTheme')?.setAttribute('aria-expanded', 'false');
+  window.addEventListener('keydown', event => {
+    if (!skinRoot || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeSkinMenu();
+  }, true);
   window.addEventListener('click', (e) => {
     const t = e.target;
     if (!t || typeof t.closest !== 'function') return;
@@ -832,19 +840,14 @@ function mountSkinInterceptor() {
     if (hit) {
       e.preventDefault(); e.stopPropagation();
       st.intercepts += 1; st.lastHit = 'btn:' + String(hit.id || hit.className || ''); st.lastTrusted = e.isTrusted;
-      if (document.querySelector('.skinmenu')) closeSkinMenu();
+      if (skinRoot) closeSkinMenu();
       else openSkinMenu(hit);
       return;
     }
-    /* 4) 点在别处 → 收起：**由我们收，并且 stopPropagation**。
-       为什么不能让 legacy 的同一分支去收（ 首跑实测的 bug）：legacy 的 `closeMenu()` 会摘掉
-       **React 管的**那个节点，React 随后 `unmount()` 再摘一次 ⇒ 抛
-       `Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.`
-       我们收了、且拦住事件 ⇒ legacy 那条分支根本收不到，行为等价（都是"面板消失"）而无冲突。 */
-    if (document.querySelector('.skinmenu')) {
-      e.stopPropagation();
+    // 点到别的控件时就地收起，让这次点击继续到达它的目标。
+    if (skinRoot) {
       st.intercepts += 1; st.lastHit = 'outside'; st.lastTrusted = e.isTrusted;
-      closeSkinMenu();
+      closeSkinMenu(false);
     }
   }, true);   /* ★ window 捕获阶段 = 抢在 legacy 的 document 捕获委托之前 */
 }
@@ -963,6 +966,8 @@ function mountRecords() {
     e.preventDefault(); e.stopPropagation();
     const trashBack = recordsPortalHost?.querySelector('[data-trash-esc]');
     if (trashBack) { trashBack.click(); return; }
+    const detailBack = recordsPortalHost?.querySelector('[data-back]');
+    if (detailBack) { detailBack.click(); return; }
     const searchClose = recordsPortalHost?.querySelector('[data-search-esc]');
     if (searchClose) { searchClose.click(); return; }
     st.escClosed += 1; st.lastCloseBy = 'esc'; setRecordsOpen(false);

@@ -24,7 +24,7 @@ let stageEl = null;      /* .fg-stage */
 let rootEl = null;       /* #xlrFog */
 let clouds = [];         /* [{el, cloud, li}] */
 let canvas = null;
-let gl = null, glProg = null, glUni = {};
+let gl = null, glUni = {};
 let scene = null;
 let skin = 'bw';
 let level = 0;
@@ -35,10 +35,13 @@ let lastTs = 0;
 let lastSave = 0;
 let rafId = 0;
 let lastDraw = 0;
-let gpuDpr = 1;
+let gpuDpr = 0;
+let viewportDirty = true;
 let fadeAnim = null;
 let resizeTimer = 0;
 let started = false;
+let reportOpen = false;
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let realtimeFailed = false;
 const realtimeListeners = new Set();
 
@@ -66,7 +69,7 @@ function mountRoot() {
 
 function clearStage() {
   const previousGl = gl;
-  gl = null; glProg = null; glUni = {}; canvas = null;
+  gl = null; glUni = {}; canvas = null; gpuDpr = 0;
   try { previousGl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch (e) { }
   if (stageEl) { stageEl.textContent = ''; }
   clouds = [];
@@ -102,7 +105,8 @@ function initGL() {
   gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('fog link: ' + gl.getProgramInfoLog(prog));
   gl.useProgram(prog);
-  glProg = prog;
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
   glUni = {
     resolution: gl.getUniformLocation(prog, 'resolution'),
     time: gl.getUniformLocation(prog, 'time'),
@@ -113,6 +117,18 @@ function initGL() {
     relief: gl.getUniformLocation(prog, 'relief'),
     seed: gl.getUniformLocation(prog, 'seed')
   };
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);   /* 着色器输出已预乘 */
+  viewportDirty = true;
+  canvas.addEventListener('webglcontextlost', (event) => {
+    if (event.currentTarget !== canvas) return;
+    fallbackToStaticFog();
+    tick(performance.now(), true);
+  }, { once: true });
+}
+
+// 八套实时雾共用同一份着色器。切肤时只换调色板、速度和该皮肤的种子。
+function setPalette() {
   const pal = FogCore.shaderPalette(skin);
   gl.uniform3fv(glUni.color1, pal.colors[0]);
   gl.uniform3fv(glUni.color2, pal.colors[1]);
@@ -122,33 +138,26 @@ function initGL() {
   glSpeed = pal.speed || 1;
   try { window.__fogSpeed = glSpeed; } catch (e) { }
   gl.uniform1f(glUni.seed, FogCore.getSeed(skin));
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);   /* 着色器输出已预乘 */
-  sizeGL();
-  canvas.addEventListener('webglcontextlost', (event) => {
-    if (event.currentTarget !== canvas) return;
-    fallbackToStaticFog();
-    tick(performance.now(), true);
-  }, { once: true });
 }
 
 function sizeGL() {
-  if (!canvas || !gl) return;
-  const vw = Math.max(1, rootEl ? rootEl.clientWidth : window.innerWidth);
-  const vh = Math.max(1, rootEl ? rootEl.clientHeight : window.innerHeight);
-  /* Android 也是按屏幕全分辨率画；这里上限 2 倍，避免 4K 窗口白烧 GPU */
-  gpuDpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-  const w = Math.round(vw * gpuDpr), h = Math.round(vh * gpuDpr);
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w; canvas.height = h;
-    gl.viewport(0, 0, w, h);
-  }
-  gl.uniform2f(glUni.resolution, canvas.width, canvas.height);
+  const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  if (!viewportDirty && gpuDpr === dpr) return false;
+  viewportDirty = false;
+  const w = Math.round(Math.max(1, rootEl.clientWidth) * dpr);
+  const h = Math.round(Math.max(1, rootEl.clientHeight) * dpr);
+  const updated = !gpuDpr || canvas.width !== w || canvas.height !== h;
+  gpuDpr = dpr;
+  if (!updated) return false;
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+  gl.viewport(0, 0, w, h);
+  gl.uniform2f(glUni.resolution, w, h);
+  return true;
 }
 
 function drawGL(seconds) {
   if (!gl) return;
-  gl.useProgram(glProg);
   gl.uniform1f(glUni.time, seconds * glSpeed);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
@@ -160,10 +169,7 @@ function buildClouds() {
   /* dp → px 要**分轴**折算（安卓基准 393×852dp）：
      位移 74dp 在手机上占宽 19%，若桌面也按宽度折算再套到高度上，竖直位移就会占掉 20% 的高度
      （手机只有 6%）⇒ 窗口一横过来雾就「走得太野」。x 跟宽、y 跟高，比例才对得上。 */
-  const vw = window.innerWidth || 1200;
-  const vh = window.innerHeight || 800;
-  const kx = Math.max(1, Math.min(4, vw / PHONE_W));
-  const ky = Math.max(1, Math.min(4, vh / PHONE_H));
+  updateCloudScale();
   scene.layers.forEach(function (L) {
     const el = document.createElement('div');
     el.className = 'fg-cloud';
@@ -172,30 +178,36 @@ function buildClouds() {
     el.classList.add('fg-' + asset);
     el.style.transformOrigin = '50% 50%';
     frag.appendChild(el);
-    clouds.push({ el: el, cloud: L.cloud, li: L.li, kx: kx, ky: ky });
+    clouds.push({ el, cloud: L.cloud, li: L.li, opacity: null });
   });
   if (scene.cinnabar) {
     const cb = document.createElement('div');
     cb.className = 'fg-cloud fg-xuan-cinnabar';
     frag.appendChild(cb);
     /* 朱砂底纹压在雾上（安卓在雾层之后单独画），不进动画列表 */
-    stageEl.appendChild(frag);
-    stageEl.appendChild(cb);
-    return;
   }
   stageEl.appendChild(frag);
 }
 
+let kx = 1, ky = 1;
+function updateCloudScale() {
+  kx = Math.max(1, Math.min(4, (window.innerWidth || 1200) / PHONE_W));
+  ky = Math.max(1, Math.min(4, (window.innerHeight || 800) / PHONE_H));
+}
+
 function paintClouds(seconds) {
-  const opt = { original: scene.original, historical: scene.historical };
   for (let i = 0; i < clouds.length; i++) {
     const c = clouds[i];
-    const st = FogCore.layerStyle(c.cloud, c.li, seconds, opt);
+    const st = FogCore.layerStyle(c.cloud, c.li, seconds, scene);
     const el = c.el;
-    el.style.transform = 'translate3d(' + (st.px * c.kx).toFixed(2) + 'px,' +
-      (st.py * c.ky).toFixed(2) + 'px,0) scale(' + st.sx.toFixed(4) + ',' + st.sy.toFixed(4) + ')' +
+    el.style.transform = 'translate3d(' + (st.px * kx).toFixed(2) + 'px,' +
+      (st.py * ky).toFixed(2) + 'px,0) scale(' + st.sx.toFixed(4) + ',' + st.sy.toFixed(4) + ')' +
       (st.rot ? ' rotate(' + st.rot.toFixed(3) + 'deg)' : '');
-    el.style.opacity = Math.max(0, Math.min(1, st.alpha * (scene.gain || 1))).toFixed(3);
+    const opacity = Math.max(0, Math.min(1, st.alpha * (scene.gain || 1))).toFixed(3);
+    if (opacity !== c.opacity) {
+      c.opacity = opacity;
+      el.style.opacity = opacity;
+    }
   }
 }
 
@@ -211,8 +223,12 @@ function fallbackToStaticFog() {
 
 /* ---------- 生命周期 ---------- */
 function rebuild() {
-  clearStage();
+  if (scene?.level > 0) FogCore.savePhase(scene.skin, clock);
+  stop();
+  clearTimeout(resizeTimer);
   scene = FogCore.sceneFor(skin, level === 2 && realtimeFailed ? 0 : level);
+  const realtime = scene?.level === 2 && FogCore.REALTIME_SKINS.includes(skin);
+  if (!realtime || !gl || !canvas.isConnected || gl.isContextLost()) clearStage();
   const de = document.documentElement;
   if (!scene) { rootEl.setAttribute('data-fog', '0'); de.setAttribute('data-fog', '0'); stop(); return; }
   rootEl.setAttribute('data-fog', '1');
@@ -221,18 +237,29 @@ function rebuild() {
   rootEl.setAttribute('data-skin', skin);
   clock = FogCore.getPhase(skin);
   frozen = FogCore.isFogFrozen(level);
-  const realtime = scene.level === 2 && FogCore.REALTIME_SKINS.includes(skin);
   if (realtime) {
-    try { initGL(); } catch (e) { fallbackToStaticFog(); }
+    try {
+      if (!gl) initGL();
+      else gl.clear(gl.COLOR_BUFFER_BIT);
+      setPalette();
+    } catch (e) { fallbackToStaticFog(); }
   } else {
     buildClouds();
   }
   /* 静态档 / 冻结档：只画一帧，一个 rAF 都不开（安卓也是停表，不是空转） */
   tick(performance.now(), true);
-  if (scene.level > 0 && !frozen) start(); else stop();
+  syncPlayback();
 }
 
-function start() {
+// 只暂停时钟，不修改用户的冻结开关。移除遮挡后从原来那一帧继续。
+function syncPlayback() {
+  const obscured = document.hidden || reportOpen ||
+    document.documentElement.matches('.sl-on, .guide-lock, .sdb-lock, .set-lock');
+  if (obscured || reducedMotion.matches || !scene?.level || frozen) {
+    if (started) FogCore.savePhase(scene.skin, clock);
+    stop();
+    return;
+  }
   if (started) return;
   started = true;
   rafId = requestAnimationFrame(loop);
@@ -248,8 +275,8 @@ function stop() {
 function loop(ts) {
   if (!started) return;
   if (!stageEl || !stageEl.isConnected || !rootEl.isConnected) { stop(); return; }
-  if (!document.hidden) tick(ts, false);
-  rafId = requestAnimationFrame(loop);
+  tick(ts, false);
+  if (started) rafId = requestAnimationFrame(loop);
 }
 
 function tick(ts, force) {
@@ -262,7 +289,7 @@ function tick(ts, force) {
     clock += (dt * (scene.speed || 1)) / FogCore.durationFor(scene);
     if (clock >= 1) clock -= Math.floor(clock);           /* 首尾连续：折回而不是归零跳帧 */
     /* 相位落盘（安卓在冻结/卸载时存；这里每半秒存一次，异常退出也能接上） */
-    if (ts - lastSave > 500) { lastSave = ts; FogCore.savePhase(skin, clock); }
+    if (ts - lastSave > 500) { lastSave = ts; FogCore.savePhase(scene.skin, clock); }
   } else {
     lastTs = 0;
   }
@@ -285,13 +312,18 @@ function tick(ts, force) {
 function swapWithFade(fn) {
   if (!stageEl) { fn(); return; }
   try {
-    if (fadeAnim) fadeAnim.cancel();
-    fadeAnim = stageEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
-    fadeAnim.onfinish = function () {
+    const opacity = getComputedStyle(stageEl).opacity;
+    fadeAnim?.cancel();
+    if (reducedMotion.matches || document.hidden) { fn(); return; }
+    const out = stageEl.animate([{ opacity }, { opacity: 0 }], { duration: 160, easing: 'ease-out', fill: 'forwards' });
+    fadeAnim = out;
+    out.onfinish = function () {
+      if (fadeAnim !== out) return;
+      out.cancel();
       fn();
       if (!stageEl) return;
       try {
-        fadeAnim = stageEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 360, easing: 'ease-out', fill: 'forwards' });
+        fadeAnim = stageEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 360, easing: 'ease-out' });
       } catch (e) { stageEl.style.opacity = ''; }
     };
   } catch (e) { fn(); }
@@ -301,10 +333,14 @@ function swapWithFade(fn) {
 export const FogField = {
   /** 挂载（幂等）。壳在模块期调一次。 */
   mount() {
+    if (rootEl?.isConnected) return true;
     mountRoot();
     skin = curSkin();
     level = FogCore.getFogLevel();
     rebuild();
+    document.addEventListener('visibilitychange', syncPlayback);
+    reducedMotion.addEventListener('change', syncPlayback);
+    new MutationObserver(syncPlayback).observe(document.documentElement, { attributeFilter: ['class'] });
     /* 皮肤变了就换一套雾（安卓 SkinFogBackdrop 按 key 重建） */
     try {
       const mo = new MutationObserver(function () {
@@ -315,14 +351,23 @@ export const FogField = {
       });
       mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-skin'] });
     } catch (e) { }
-    window.addEventListener('resize', function () {
-      /* 位移是按视口宽折算的（dp→px）⇒ 窗口尺寸变了要重算；防抖 250ms，别跟着拖动窗口狂建层 */
+    // 尺寸变化无需重建画布或贴图。动态档沿用下一次绘制，冻结档补画同相位的一帧。
+    const resize = () => {
+      viewportDirty = true;
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(function () {
-        if (gl) sizeGL();
-        if (rootEl && rootEl.isConnected) rebuild();
+      resizeTimer = setTimeout(() => {
+        if (!scene || !rootEl?.isConnected) return;
+        const seconds = FogCore.secondsFor(clock, scene);
+        if (gl) {
+          if (!started && sizeGL()) drawGL(seconds);
+        } else {
+          updateCloudScale();
+          paintClouds(seconds);
+        }
       }, 250);
-    });
+    };
+    window.addEventListener('resize', resize);
+    if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(rootEl);
     return true;
   },
   /** 设置页改了档位 / 冻结 */
@@ -336,20 +381,29 @@ export const FogField = {
     }
     const nextFrozen = FogCore.isFogFrozen(level);
     if (nextFrozen !== wasFrozen) {
-      if (nextFrozen) { FogCore.savePhase(skin, clock); frozen = true; stop(); }
-      else { frozen = false; lastTs = 0; if (scene?.level > 0) start(); }
+      frozen = nextFrozen;
+      syncPlayback();
       return true;
     }
     if (skin !== curSkin()) { skin = curSkin(); swapWithFade(rebuild); return true; }
     return false;
   },
+  setReportOpen(open) {
+    reportOpen = open;
+    syncPlayback();
+  },
   status() {
     return {
-      level: level, frozen: frozen, skin: skin, clock: clock,
+      level: level, frozen: frozen, skin: skin, clock: clock, moving: started,
       clouds: clouds.length, gl: !!gl, mounted: !!(rootEl && rootEl.isConnected)
     };
   },
   realtimeAvailable: () => !realtimeFailed,
+  motionReduced: () => reducedMotion.matches,
+  subscribeMotion(listener) {
+    reducedMotion.addEventListener('change', listener);
+    return () => reducedMotion.removeEventListener('change', listener);
+  },
   subscribeRealtime(listener) {
     realtimeListeners.add(listener);
     return () => { realtimeListeners.delete(listener); };

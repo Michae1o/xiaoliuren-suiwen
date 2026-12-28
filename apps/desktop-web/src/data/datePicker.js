@@ -40,27 +40,65 @@ function buildDatePicker() {
       h += '</div><div class="dpft"><button type="button" data-dpclear="1">\u6e05\u9664</button>' +
         '<button type="button" data-dptoday="1">\u4eca\u5929</button></div>';
       pop.innerHTML = h;
+      pop.querySelector('[data-mv="-1"]').setAttribute('aria-label', '上个月');
+      pop.querySelector('[data-mv="1"]').setAttribute('aria-label', '下个月');
+      pop.querySelector('.dpd.on')?.setAttribute('aria-current', 'date');
+    }
+    function position() {
+      if (pop.hidden) return;
+      const rect = dt.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom - 16;
+      const above = rect.top - 16;
+      const up = below < pop.scrollHeight + 2 && above > below;
+      pop.classList.toggle('up', up);
+      pop.style.setProperty('--available', Math.max(0, up ? above : below) + 'px');
     }
     function open() {
+      if (dt.value) cur = new Date(dt.value + 'T00:00:00');
       render();
       pop.hidden = false;
-      /* 下方空间不够就向上弹（手机上半屏点日期也不至于被裁掉） */
-      var r = dt.getBoundingClientRect();
-      var need = 330;
-      if (r.bottom + need > window.innerHeight && r.top > need) pop.className = 'dppop up';
-      else pop.className = 'dppop';
+      dt.setAttribute('aria-expanded', 'true');
+      position();
     }
-    function close() { pop.hidden = true; }
+    function close() { pop.hidden = true; dt.setAttribute('aria-expanded', 'false'); }
+    dt.setAttribute('aria-controls', pop.id);
+    dt.setAttribute('aria-expanded', 'false');
+    window.addEventListener('resize', position);
+    dt.addEventListener('keydown', function (e) {
+      if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (pop.hidden) open();
+        (pop.querySelector('.dpd.on') || pop.querySelector('.dpd'))?.focus({ preventScroll: true });
+      }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (pop.hidden || e.key !== 'Escape') return;
+      e.preventDefault();
+      close();
+      dt.focus({ preventScroll: true });
+    });
     dt.addEventListener('click', function () { if (pop.hidden) open(); else close(); });
     pop.addEventListener('click', function (e) {
       var t = e.target;
       if (!t || !t.closest) return;
       var mv = t.closest('[data-mv]');
-      if (mv) { cur.setMonth(cur.getMonth() + (+mv.getAttribute('data-mv'))); render(); return; }
+      if (mv) {
+        const direction = mv.getAttribute('data-mv');
+        // 只移动展示月份，避免 31 日在短月溢出后多翻一页。
+        cur.setMonth(cur.getMonth() + Number(direction), 1);
+        render();
+        position();
+        pop.querySelector('[data-mv="' + direction + '"]').focus({ preventScroll: true });
+        return;
+      }
       var day = t.closest('[data-d]');
-      if (day) { dt.value = day.getAttribute('data-d'); close(); return; }
-      if (t.closest('[data-dpclear]')) { dt.value = ''; close(); return; }
-      if (t.closest('[data-dptoday]')) { dt.value = fmt(new Date()); close(); return; }
+      if (day) dt.value = day.getAttribute('data-d');
+      else if (t.closest('[data-dpclear]')) dt.value = '';
+      else if (t.closest('[data-dptoday]')) dt.value = fmt(new Date());
+      else return;
+      dt.dispatchEvent(new Event('input', { bubbles: true }));
+      close();
+      dt.focus({ preventScroll: true });
     });
     document.addEventListener('click', function (e) {
       var t = e.target;

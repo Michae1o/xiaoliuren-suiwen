@@ -6,18 +6,10 @@
  *   · GlassSwitch()：44×26 轨道、20 旋钮、可走 18；拖多少给多少，松手过半数即开；
  *     轨道主色浓度 0.58×p。
  *
- * 分段动效用 RAF，并显式遵守减少动态效果设置。冻结开关保持原 WAAPI。
+ * 分段动效用 RAF，开关用可中断的 CSS 过渡。两者都跟随系统减弱动效。
  */
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { FogCore } from '../data/fogCore.js';
-
-const EASE = 'cubic-bezier(.22,1,.36,1)';   /* 安卓 KY_EASE_OUT */
-
-function cancelAnim(el) {
-  if (!el) return;
-  try { if (el._fa) el._fa.cancel(); } catch (e) { }
-  el._fa = null;
-}
 
 /* 三档分段控件。头尾各自阻尼，切档时保留当前两端的位置与速度。 */
 const clampFog = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -191,113 +183,64 @@ export function FogLevelControl({ level, onLevel }) {
   );
 }
 
-/* 冻结开关 */
-export function FogSwitch({ checked, onChange, label, hint }) {
-  const wrapRef = useRef(null);
-  const knobRef = useRef(null);
-  const onRef = useRef(null);
-  const st = useRef({ p: checked ? 1 : 0, dragging: false });
-  const lastUp = useRef(0);
-
-  const paintKnob = () => {
-    const s = st.current;
-    if (knobRef.current) {
-      knobRef.current.style.transform = 'translate3d(' + (18 * s.p) + 'px,0,0) scale(' +
-        (1 + (s.dragging ? 0.06 : 0)) + ')';
-    }
-    if (onRef.current) onRef.current.style.opacity = String(0.58 * s.p);
-  };
-
-  const tween = (to) => {
-    const s = st.current;
-    const knob = knobRef.current, on = onRef.current;
-    const from = s.p;
-    if (Math.abs(from - to) < 0.001) { paintKnob(); return; }
-    s.p = to;
-    if (knob) {
-      cancelAnim(knob);
-      const a = knob.animate(
-        [{ transform: 'translate3d(' + (18 * from) + 'px,0,0)' },
-         { transform: 'translate3d(' + (18 * to) + 'px,0,0)' }],
-        { duration: 200, easing: EASE, fill: 'forwards' });
-      knob._fa = a;
-      a.onfinish = () => { cancelAnim(knob); paintKnob(); };
-    }
-    if (on) {
-      cancelAnim(on);
-      const b = on.animate([{ opacity: 0.58 * from }, { opacity: 0.58 * to }],
-        { duration: 200, easing: EASE, fill: 'forwards' });
-      on._fa = b;
-      b.onfinish = () => { cancelAnim(on); paintKnob(); };
-    }
-  };
-
-  useEffect(() => { tween(checked ? 1 : 0); }, [checked]);
-  useEffect(() => { paintKnob(); }, []);
+/* 保留原生按钮的点击和键盘操作。拖动从当前旋钮位置接手，取消时回到已保存的状态。 */
+export function FogSwitch({ checked, onChange, label, hint, reduced }) {
+  const gesture = useRef(null);
+  const knob = useRef(null);
+  const suppressClick = useRef(false);
+  const [drag, setDrag] = useState(null);
+  const travel = 18;
 
   const down = (e) => {
-    st.current.dragging = true;
-    st.current.moved = false;
-    cancelAnim(knobRef.current);
-    cancelAnim(onRef.current);
-    try { wrapRef.current.setPointerCapture(e.pointerId); } catch (er) { }
-    paintKnob();
+    if (e.button !== 0 || !e.isPrimary || gesture.current) return;
+    const offset = new DOMMatrixReadOnly(getComputedStyle(knob.current).transform).m41;
+    gesture.current = { id: e.pointerId, start: e.clientX, offset, moved: false };
+    suppressClick.current = false;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* 指针可能已离开窗口。 */ }
   };
   const move = (e) => {
-    if (!st.current.dragging) return;
-    const rect = wrapRef.current.getBoundingClientRect();
-    const dx = e.clientX - (rect.left + 3 + 10);
-    st.current.p = Math.max(0, Math.min(1, 0.5 + dx / 18));
-    st.current.moved = true;
-    paintKnob();
+    const g = gesture.current;
+    if (!g || e.pointerId !== g.id) return;
+    const distance = e.clientX - g.start;
+    if (!g.moved && Math.abs(distance) < 4) return;
+    g.moved = true;
+    setDrag(clampFog((g.offset + distance) / travel, 0, 1));
   };
-  const up = () => {
-    if (!st.current.dragging) return;
-    st.current.dragging = false;
-    lastUp.current = Date.now();
-    /* 没拖动 = 点击：直接翻转（安卓那边整行 toggleable，这里点到旋钮也应该管用） */
-    if (!st.current.moved) {
-      const nx = checked ? 0 : 1;
-      tween(nx);
-      onChange(!checked);
-      return;
-    }
-    st.current.moved = false;
-    const on = st.current.p >= 0.5;
-    const next = on ? 1 : 0;
-    tween(next);
-    if (on !== checked) onChange(on);
-  };
-
-  /* 整行可点（安卓是 toggleable 的 Row）：真实的指针拖动由上面的跟手处理；
-     键盘 / 脚本的 click 走这里。⚠ 指针松手后浏览器还会补一次 click ⇒ 300ms 内忽略，
-     否则一次拖动会被自己反弹回去。 */
-  const rowClick = (e) => {
-    if (Date.now() - lastUp.current < 300) return;
-    onChange(!checked);
+  const finish = (e, cancel = false) => {
+    const g = gesture.current;
+    if (!g || e.pointerId !== g.id) return;
+    gesture.current = null;
+    setDrag(null);
+    suppressClick.current = g.moved && !cancel;
+    if (cancel || !g.moved) return;
+    const next = g.offset + e.clientX - g.start >= travel / 2;
+    if (next !== checked) onChange(next);
   };
 
   return (
-    <div className="fg-freeze" id="stFogFreezeRow" onClick={rowClick}>
-      <div className="fg-lab">
-        <div className="fg-t">{label}
-          <em className={checked ? '' : 'off'} id="stFogFreezeState">{checked ? '已冻结' : '流动中'}</em>
-        </div>
-        <div className="fg-d" id="stFogFreezeHint">{hint}</div>
-      </div>
-      <div className="fg-sw" id="stFogFreeze" role="switch" aria-checked={checked}
-        aria-label="冻结雾气" ref={wrapRef}
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+    <label className="fg-freeze" id="stFogFreezeRow" htmlFor="stFogFreeze">
+      <span className="fg-lab">
+        <span className="fg-t">{label}
+          <em className={checked ? '' : 'off'} id="stFogFreezeState">
+            {checked ? '已冻结' : reduced ? '已暂停' : '流动中'}
+          </em>
+        </span>
+        <span className="fg-d" id="stFogFreezeHint">{hint}</span>
+      </span>
+      <button type="button" className="fg-sw" id="stFogFreeze" role="switch"
+        aria-checked={checked} aria-label={label} aria-describedby="stFogFreezeHint"
+        data-dragging={drag == null ? undefined : ''}
+        style={drag == null ? undefined : { '--position': drag }}
+        onPointerDown={down} onPointerMove={move} onPointerUp={finish}
+        onPointerCancel={(e) => finish(e, true)} onLostPointerCapture={(e) => finish(e, true)}
         onClick={(e) => {
-          /* 脚本 / 键盘的 click：指针松手后浏览器补的那一次由 lastUp 挡掉 */
-          if (Date.now() - lastUp.current < 300) { e.stopPropagation(); return; }
-          e.stopPropagation();
-          onChange(!checked);
+          if (!suppressClick.current || !e.detail) onChange(!checked);
+          suppressClick.current = false;
         }}>
-        <span className="fg-sw-track"></span>
-        <span className="fg-sw-on" ref={onRef} style={{ opacity: checked ? 0.58 : 0 }}></span>
-        <span className="fg-sw-knob" ref={knobRef}></span>
-      </div>
-    </div>
+        <span className="fg-sw-track" />
+        <span className="fg-sw-on" />
+        <span className="fg-sw-knob" ref={knob} />
+      </button>
+    </label>
   );
 }

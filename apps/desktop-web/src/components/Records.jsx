@@ -32,39 +32,16 @@
  *   ② `[data-ask]`（接着问）—— **仍未接**：早期版本由 `26-script.txt` L762-763 的 document 委托 → `openRecAsk`
  *      出网追问；外壳在捕获阶段吞掉这次点击（登记 **变更记录**），本批不动。
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RecordsStore } from '../data/recordsStore.js';
 import SafeZone from './SafeZone.jsx';
 import RecordsTrash, { RecordGlyph } from './RecordsTrash.jsx';
+import { containTab, useOverlayFocus } from './useOverlayFocus.js';
 import windowsRecordsCss from '../styles/windowsRecords.css?inline';
 /* 桌面壳的组装链只带 shell.js；CSS 随组件内联而非生成独立文件。 */
 import { ReviewCore } from '../review/reviewCore.js';
 import { recAskHtml } from '../data/modelAskCore.js';   /* ★ 记录行「接着问」区（原先只读 window.recAskHtml ⇒ 渲染成空） */
-import { htmlEsc as esc } from '../data/docRender.js';   /* ★ 收敛到唯一一份转义实现（原先降级成不转义的 String()） */
-
-/* legacy 全局取值（装载顺序：classic 脚本段在前、外壳 module 在后 ⇒ 渲染期一定已在） */
-const g = (k) => (typeof window !== 'undefined' ? window[k] : undefined);
-/* ★ `esc` 不再本地降级——已改为上面从 docRender.js 导入的唯一一份 `htmlEsc`。 */
-
-/* 上游的详情断辞回退；当前桌面壳不一定提供 window.renderDoc。 */
-const htmlEsc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m]);
-const boldStr = (s) => String(s == null ? '' : s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-const renderDoc = (t) => {
-  if (typeof g('renderDoc') === 'function') return g('renderDoc')(t);
-  let out = '';
-  htmlEsc(t).split('\n').forEach((ln) => {
-    const s = ln.trim();
-    if (!s) { out += '<div style="height:7px"></div>'; return; }
-    const m = s.match(/^【(.+?)】\s*(.*)$/);
-    if (m) {
-      out += '<h4>【' + m[1] + '】</h4>';
-      if (m[2]) out += '<div>' + boldStr(m[2]) + '</div>';
-      return;
-    }
-    out += '<div>' + boldStr(s) + '</div>';
-  });
-  return out;
-};
+import { htmlEsc as esc, renderDoc } from '../data/docRender.js';
 
 /* 读数据（①：改走 React 侧存储层；语义与 legacy 同名函数逐字相同 —— `loadCases()` = 未删的，
    `loadCasesRaw()` = 全量含回收站） */
@@ -98,14 +75,14 @@ function Foot({ n, deadCount, armed, onTrashEnter }) {
 }
 
 /* 卦例列表仅显示所问；反馈、实际情况、断辞、追问与删除留在详情。 */
-function CaseRow({ r }) {
+const CaseRow = memo(function CaseRow({ r }) {
   return (
     <button type="button" className="case-row case-row-question" data-row={r.id}>
       <span className="cr-q">{String(r.q ?? '') || '未命名卦例'}</span>
       <span className="cr-enter" aria-hidden="true"><RecordGlyph kind="chevron" /></span>
     </button>
   );
-}
+});
 
 /* 复盘区（`rvHtml` L409–424）：本批**不出网** ⇒ `!r.rv` 时停在既有「准备中…」分支（登记见 §39.4） */
 function Rv({ r }) {
@@ -133,6 +110,7 @@ function RecordsEmpty({ kind, onAction }) {
   const [title, detail, action] = {
     cases: ['还没有卦例', '起卦后，卦例会自动记在这里。'],
     rules: ['还没有准则', '只有你确认的复盘，才会写入准则。', '返回卦例'],
+    trash: ['回收站是空的', '删掉的卦例会先放在这里。'],
     search: ['没找到匹配的卦例', '换个关键词，或查看全部卦例。', '清除搜索'],
   }[kind];
   return (
@@ -161,26 +139,27 @@ function RuleRow({ r }) {
   const [open, setOpen] = useState(false);
   return (
     <div className={'rule-row' + (open ? ' open' : '')}>
-      <div className="rr-h"><span className="rr-t">{esc(r.at)}</span>
-        <span className="cr-g">{esc(r.gua || '')}</span>
+      <div className="rr-h"><span className="rr-t">{r.at}</span>
+        <span className="cr-g">{r.gua || ''}</span>
         <span className="sp" /><button type="button" className="btn sm" data-delrule={r.id}>删</button></div>
       <div className="rr-b"
            onClick={() => setOpen(!open)}
            style={open ? undefined : { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
            dangerouslySetInnerHTML={{ __html: r.rule || '' }} />
       {open && r.why ? <div className="rr-w" dangerouslySetInnerHTML={{ __html: '依据：' + r.why }} /> : null}
-      {open && r.q ? <div className="mini">{'来自卦例：' + esc(r.q)}</div> : null}
-      <div className="mini" style={{ cursor: 'pointer', opacity: 0.75 }} onClick={() => setOpen(!open)}>
+      {open && r.q ? <div className="mini">{'来自卦例：' + r.q}</div> : null}
+      <button type="button" className="rt-control rt-rule-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? '收起 ›' : '展开看依据与来源 ›'}
-      </div>
+      </button>
     </div>
   );
 }
 
 export default function Records({ open = false, onClose }) {
-  const [cases, setCases] = useState(() => readCases());
-  const [dead, setDead] = useState(() => readCasesRaw().filter((r) => r.deleted));
-  const [rules, setRules] = useState(() => readRules());
+  // 只在打开时读取。开屏和后台流式写入不需要挂载整本记录。
+  const [cases, setCases] = useState([]);
+  const [dead, setDead] = useState([]);
+  const [rules, setRules] = useState([]);
   const [tab, setTab] = useState('cases');
   const [q, setQ] = useState(() => String((typeof window !== 'undefined' && window.__sdbQ) || ''));
   const [detailId, setDetailId] = useState('');   /* ⇔ 早期版本 `window.__sdbDetail`（bindCaseBox L458 / L464-465） */
@@ -197,9 +176,10 @@ export default function Records({ open = false, onClose }) {
      那一刻 `#rv-<id>` 还没渲染出来；早期版本是 setFb → renderSdb 同步重建 DOM 后再调）。
      所以先记下 id，等下面那个 effect（跑在渲染提交之后）再跑 ⇒ 与早期版本的先后顺序一致。 */
   const [rvPending, setRvPending] = useState('');
-  const alive = useRef(true);
+  const closedTop = useRef(null);
   const rootRef = useRef(null);
   const scrollRef = useRef(null);
+  const ruleScrollRef = useRef(null);
   const listLocation = useRef(null);
   const returnToList = useRef(null);
   const detailIdRef = useRef('');                 /* 给 `refresh()` 用（那个 effect 的 deps 是 []，读不到最新 state） */
@@ -207,13 +187,15 @@ export default function Records({ open = false, onClose }) {
   const everOnRef = useRef(false);                /* 抽屉**开过一次**之后，关闭态的 `class` 属性要**留着空串**（见渲染处注释） */
   useEffect(() => { detailIdRef.current = detailId; }, [detailId]);
 
+  useOverlayFocus(open, rootRef, '.stab.on, [data-back]');
+
   // 用同一滚动容器打开详情；返回时恢复列表的滚动与键盘焦点。
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (!open || tab !== 'cases' || !scroller) return;
     if (detailId) {
       scroller.scrollTop = 0;
-      scroller.querySelector('[data-back]')?.focus({ preventScroll: true });
+      rootRef.current.querySelector('[data-back]')?.focus({ preventScroll: true });
       return;
     }
     const previous = returnToList.current;
@@ -222,7 +204,11 @@ export default function Records({ open = false, onClose }) {
     scroller.scrollTop = previous.top;
     const row = Array.from(scroller.querySelectorAll('.case-row-question[data-row]'))
       .find((item) => item.dataset.row === previous.id);
-    row?.focus({ preventScroll: true });
+    (row || rootRef.current.querySelector('.stab.on'))?.focus({ preventScroll: true });
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      scroller.animate([{ opacity: 0.65, transform: 'translateX(-8px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 190, easing: 'cubic-bezier(.22,1,.36,1)' });
+    }
   }, [open, tab, detailId]);
 
   const changeQuery = (value) => {
@@ -241,7 +227,8 @@ export default function Records({ open = false, onClose }) {
   }, [searchOpen]);
 
   const enterTrash = (event) => {
-    trashLocation.current = { trigger: event.currentTarget, top: scrollRef.current?.scrollTop || 0 };
+    const scroller = tab === 'rules' ? ruleScrollRef.current : scrollRef.current;
+    trashLocation.current = { trigger: event.currentTarget, scroller, top: scroller.scrollTop };
     setArmed(false);
     setTrashReturning(false);
     setTrashOpen(true);
@@ -251,7 +238,7 @@ export default function Records({ open = false, onClose }) {
     if (trashOpen || !trashReturning || !trashLocation.current) return;
     const location = trashLocation.current;
     trashLocation.current = null;
-    if (scrollRef.current) scrollRef.current.scrollTop = location.top;
+    location.scroller.scrollTop = location.top;
     location.trigger.focus({ preventScroll: true });
   }, [trashOpen, trashReturning]);
   useEffect(() => {
@@ -266,33 +253,46 @@ export default function Records({ open = false, onClose }) {
   const delNow = (id) => { RecordsStore.delCase(id); };   /* L101 `delCase` = markCase(id,true)；A4② 起走 store */
   const close = () => { if (typeof onClose === 'function') onClose(); };                   /* `sdbClose` L133-137 的 React 等价物（外壳摘 `.on` + `sdb-lock`） */
 
-  /* 唯一刷新源（§39.6.5）：重读 legacy 数据 ⇒ `#sdbN`/`#ruleN` 两个计数与两个列表全部由 state 派生。
-     外壳把 legacy 的 `window.renderSdb` 重定向到这里（§39.6.4）；未注册时 legacy 侧静默早退。 */
-  useEffect(() => {
-    alive.current = true;
+  useLayoutEffect(() => {
+    if (!open) return;
     const refresh = () => {
-      if (!alive.current) return;
-      setCases(readCases());
-      setDead(readCasesRaw().filter((r) => r.deleted));
+      const records = readCasesRaw();
+      setCases(records.filter(r => !r.deleted));
+      setDead(records.filter(r => r.deleted));
       setRules(readRules());
       if (!detailIdRef.current) setArmed(false);
     };
     window.__xlrRecordsRefresh = refresh;
+    setTab('cases');
     refresh();
     return () => {
-      alive.current = false;
       if (window.__xlrRecordsRefresh === refresh) delete window.__xlrRecordsRefresh;
     };
-  }, []);
-
-  /* 打开抽屉：早期版本入口是 `sdbOpen('cases')`（22-script L177）⇒ `sdbTab('cases')` + 末尾一次 `renderSdb()`（20 L126-132）*/
-  useEffect(() => {
-    if (!open) return;
-    setTab('cases');
-    setCases(readCases());
-    setDead(readCasesRaw().filter((r) => r.deleted));
-    setRules(readRules());
   }, [open]);
+
+  // 退场结束再释放长列表，重开时恢复原位置。详情页保留尚未提交的输入与选区。
+  useEffect(() => {
+    if (open || detailId || (!cases.length && !dead.length)) return;
+    let cancelled = false;
+    const release = () => {
+      if (cancelled || rootRef.current?.classList.contains('on')) return;
+      closedTop.current = scrollRef.current?.scrollTop ?? 0;
+      setCases([]);
+      setDead([]);
+    };
+    const panel = rootRef.current?.querySelector('.sdb-p');
+    const slide = panel?.getAnimations?.().find(a => a.transitionProperty === 'transform');
+    const timer = slide ? null : setTimeout(release, 360);
+    if (slide) slide.finished.then(release, release);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [open, detailId, cases, dead]);
+
+  useLayoutEffect(() => {
+    if (open && closedTop.current !== null && cases.length && scrollRef.current) {
+      scrollRef.current.scrollTop = closedTop.current;
+      closedTop.current = null;
+    }
+  }, [open, cases]);
 
   /* `[data-clear]` 第二段的 4 秒回退（L272-277 的 setTimeout 4000） */
   useEffect(() => {
@@ -418,13 +418,12 @@ export default function Records({ open = false, onClose }) {
     }
   };
 
-  const done = cases.filter((r) => r.fb).length;
+  const done = useMemo(() => cases.filter(r => r.fb).length, [cases]);
+  const ordered = useMemo(() => cases.slice().sort((a, b) => String(b.t).localeCompare(String(a.t))), [cases]);
   const kw = String(q || '').trim().toLowerCase();
-  const rows = cases.slice().sort((x, y) => String(y.t).localeCompare(String(x.t))).filter((r) => {
-    if (!r || typeof r !== 'object') return false;
-    if (!kw) return true;
-    return ((r.q || '') + ' ' + (r.gua || '') + ' ' + (r.note || '') + ' ' + (r.cat || '')).toLowerCase().indexOf(kw) >= 0;
-  });
+  const rows = useMemo(() => !kw ? ordered : ordered.filter(r =>
+    ((r.q || '') + ' ' + (r.gua || '') + ' ' + (r.note || '') + ' ' + (r.cat || '')).toLowerCase().includes(kw)
+  ), [ordered, kw]);
 
   const detail = detailId ? cases.find((r) => r.id === detailId) : null;
   const listFootN = rows.length;
@@ -440,10 +439,13 @@ export default function Records({ open = false, onClose }) {
   const rootCls = open ? { className: 'on' } : (everOnRef.current ? { className: '' } : {});
 
   return (
-    <div id="sdb" data-tab={tab} ref={rootRef} onClick={onClick}
+    <div id="sdb" data-tab={tab} ref={rootRef} onClick={onClick} inert={!open}
+      role="dialog" aria-label="记录" aria-modal={open}
       onKeyDown={(e) => {
+        if (!trashDialog) containTab(e);
         if (e.key !== 'Escape') return;
         const layer = rootRef.current?.querySelector('[data-trash-esc]')
+          || rootRef.current?.querySelector('[data-back]')
           || rootRef.current?.querySelector('[data-search-esc]');
         if (layer) { e.preventDefault(); e.stopPropagation(); layer.click(); }
         else close();
@@ -452,7 +454,9 @@ export default function Records({ open = false, onClose }) {
       <div className="sdb-mask" id="sdbMask" onClick={() => { if (!trashDialog) close(); }} />
       <aside className="sdb-p">
       <div className={'rt-main' + (trashReturning ? ' rt-returning' : '')} hidden={trashOpen}>
-        <div className="sdb-h rt-main-header" data-search-open={!detail && tab === 'cases' && searchOpen ? 'true' : 'false'}>
+        <div className={'sdb-h rt-main-header' + (detail ? ' rt-detail-header' : '')} data-search-open={!detail && tab === 'cases' && searchOpen ? 'true' : 'false'}>
+          {detail && <button type="button" className="rt-back rt-control rt-detail-back" data-back="1">
+            <RecordGlyph kind="back" />返回列表</button>}
           <b>{detail ? '卦例详情' : '记录'}</b>
           <div className="rt-header-mid">
             <span className="sp" />
@@ -479,8 +483,9 @@ export default function Records({ open = false, onClose }) {
           <button className={'stab' + (tab === 'cases' ? ' on' : '')} type="button" data-tab="cases" aria-pressed={tab === 'cases'} onClick={() => changeTab('cases')}>卦例</button>
           <button className={'stab' + (tab === 'rules' ? ' on' : '')} type="button" data-tab="rules" aria-pressed={tab === 'rules'} onClick={() => changeTab('rules')}>准则 <b id="ruleN">{rules.length}</b></button>
         </div>}
-        <div className="sdb-b" ref={scrollRef}>
-          <div id="sdbCases" hidden={tab !== 'cases'}>
+        <div className="sdb-b">
+          {/* 组装器将滚动交给两个列表，外层只负责裁切。 */}
+          <div id="sdbCases" ref={scrollRef} hidden={tab !== 'cases'}>
             {/* ★ 抽屉里的内容套一层 SafeZone —— 数据出问题时**只废掉这一块**，
                 抽屉壳（标题/页签/底栏/遮罩）照旧在，里面显示一句「记录出错了」而不是整片失灵。 */}
             <SafeZone what="记录">
@@ -494,7 +499,7 @@ export default function Records({ open = false, onClose }) {
                 : <RecordsEmpty kind="cases" />)}
             </SafeZone>
           </div>
-          <div id="sdbRules" hidden={tab !== 'rules'}>
+          <div id="sdbRules" ref={ruleScrollRef} hidden={tab !== 'rules'}>
             <SafeZone what="准则">
               {rules.length
                 ? <div className="rt-record-list">{rules.slice().reverse().map((r) => <RuleRow r={r} key={r.id} />)}</div>
@@ -509,6 +514,7 @@ export default function Records({ open = false, onClose }) {
         {!detail && cases.length > 0 && <div className="sdb-f">记下来 → 标准不准 → 没应验就复盘 → <b>你确认了才写进准则</b></div>}
       </div>
       {trashOpen && <RecordsTrash dead={dead} onBack={leaveTrash} onClose={close}
+        emptyState={<RecordsEmpty kind="trash" />}
         onDialogChange={setTrashDialog} renderDetail={(record) => <Detail r={record} readOnly />} />}
       </aside>
       <style>{windowsRecordsCss}</style>
@@ -517,7 +523,7 @@ export default function Records({ open = false, onClose }) {
 }
 
 /* 分组 + 条目（`renderCases` L328–357 的分组分支；**底栏不在这里** —— 见上面"底栏的位置"注释） */
-function CaseList({ rows }) {
+const CaseList = memo(function CaseList({ rows }) {
   let curGrp = '';
   const out = [];
   rows.forEach((r, idx) => {
@@ -526,26 +532,24 @@ function CaseList({ rows }) {
     out.push(<CaseRow r={r} key={r.id} />);
   });
   return <div className="rt-record-list">{out}</div>;
-}
+});
 
 /* 复盘详情（`caseDetailHtml` L365–406，逐字） */
 function Detail({ r, readOnly = false }) {
-  const rd = (h) => (h ? <div className="cd-d" dangerouslySetInnerHTML={{ __html: renderDoc(String(h)) }} /> : null);
   return (
     <div className="cd">
-      {!readOnly && <div className="cd-bar"><button type="button" className="btn sm rt-detail-back" data-back="1">
-        <RecordGlyph kind="back" /> 返回列表</button>
-        <span className="sp" /><span className="mini">复盘</span></div>}
       <div className="cd-sec"><div className="cd-k">所问</div><div className="cd-q">{String(r.q ?? '')}</div></div>
-      {r.bg ? <div className="cd-sec"><div className="cd-k">背景</div><div className="cd-q">{esc(r.bg)}</div></div> : null}
-      <div className="cd-sec"><div className="cd-k">起卦</div><div className="cd-gua">{esc(r.gua || '')}</div>
-        <div className="mini">{'事类：' + esc(r.cat || '通用') + ' · 记于 ' + esc(r.t || '')}</div></div>
+      {r.bg ? <div className="cd-sec"><div className="cd-k">背景</div><div className="cd-q">{String(r.bg)}</div></div> : null}
+      <div className="cd-sec"><div className="cd-k">起卦</div><div className="cd-gua">{String(r.gua || '')}</div>
+        <div className="mini">{'事类：' + (r.cat || '通用') + ' · 记于 ' + (r.t || '')}</div></div>
       <div className="cd-sec"><div className="cd-k">当时的断辞</div>
-        {r.duanci ? rd(r.duanci) : <div className="mini">这一卦没出过断辞。</div>}</div>
+        {r.duanci
+          ? <div className="cd-d" dangerouslySetInnerHTML={{ __html: renderDoc(String(r.duanci), r.ans === 'model') }} />
+          : <div className="mini">这一卦没出过断辞。</div>}</div>
       {Array.isArray(r.thread) && r.thread.length ? (
         <div className="cd-sec"><div className="cd-k">{'在这卦里的追问（' + r.thread.length + '）'}</div>
           {r.thread.map((it, i) => (it ? (
-            <div className="ask-item" key={i}><div className="ask-q">{esc(it.q)}</div>
+            <div className="ask-item" key={i}><div className="ask-q">{String(it.q ?? '')}</div>
               <div className="ask-a" dangerouslySetInnerHTML={{ __html: renderDoc(it.a || '') }} /></div>
           ) : null))}
         </div>
@@ -554,13 +558,13 @@ function Detail({ r, readOnly = false }) {
       {!readOnly && <>
         <div className="cd-sec"><div className="cd-k">准不准 · 实际情况</div>
           <div className="cr-a" style={{ marginBottom: '8px' }}>
-            <button type="button" className={'btn sm' + (r.fb === '对' ? ' on' : '')} data-fb="对" data-id={esc(r.id)}>应验</button>
-            <button type="button" className={'btn sm dang' + (r.fb === '错' ? ' on' : '')} data-fb="错" data-id={esc(r.id)}>没应验</button>
+            <button type="button" className={'btn sm' + (r.fb === '对' ? ' on' : '')} aria-pressed={r.fb === '对'} data-fb="对" data-id={esc(r.id)}>应验</button>
+            <button type="button" className={'btn sm dang' + (r.fb === '错' ? ' on' : '')} aria-pressed={r.fb === '错'} data-fb="错" data-id={esc(r.id)}>没应验</button>
             <span className="sp" />
             <button type="button" className="btn sm" data-del={esc(r.id)}>删掉这则</button>
           </div>
-          <div className="cr-note"><span>实际情况</span>
-            <input type="text" data-note={esc(r.id)} defaultValue={r.note} placeholder="后来到底怎么着了？写一句，复盘要用它" /></div>
+          <label className="cr-note"><span>实际情况</span>
+            <input type="text" data-note={esc(r.id)} defaultValue={r.note} placeholder="后来到底怎么着了？写一句，复盘要用它" /></label>
         </div>
         {r.fb === '错' ? <div style={{ padding: '0' }}><Rv r={r} /></div> : null}
         {r.ans === 'model'

@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.tencent.kuikly.compose.animation.core.Animatable
-import com.tencent.kuikly.compose.animation.core.animateFloatAsState
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.border
@@ -25,11 +24,11 @@ import com.tencent.kuikly.compose.foundation.layout.height
 import com.tencent.kuikly.compose.foundation.layout.padding
 import com.tencent.kuikly.compose.foundation.layout.width
 import com.tencent.kuikly.compose.foundation.lazy.LazyColumn
+import com.tencent.kuikly.compose.foundation.lazy.rememberLazyListState
 import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
-import com.tencent.kuikly.compose.ui.draw.drawBehind
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
 import com.tencent.kuikly.compose.ui.platform.LocalDensity
@@ -49,64 +48,79 @@ import com.tencent.kuikly.compose.ui.unit.dp
 @Composable
 internal fun GuideOverlay() {
     /* 开/关都要有过渡（「点开之后出现得太过突然」）：
-       底色 340ms 淡入、卡片同时从下方 46dp 浮上来并微放大到 1（ease-out）；
-       关是 220ms ease-in 反向，播完才卸 —— 只写 `if (!on) return` 会硬消失。 */
+       底色 300ms 淡入，卡片从下方 20dp 浮上来并微放大到 1，
+       关是 200ms 反向，播完才卸 —— 只写 `if (!on) return` 会硬消失。 */
     var mounted by remember { mutableStateOf(false) }
     val p = remember { Animatable(0f) }
-    LaunchedEffect(Session.guideOn) {
+    val reduced = UiMotion.reduced
+    LaunchedEffect(Session.guideOn, reduced) {
         if (Session.guideOn) {
             mounted = true
-            p.snapTo(0f)
-            p.animateTo(1f, tween(340, easing = KY_EASE_OUT))
+            if (reduced) p.snapTo(1f) else p.animateTo(1f, tween(300, easing = KY_EASE_OUT))
         } else if (mounted) {
-            p.animateTo(0f, tween(220, easing = KY_EASE_IN))
+            if (reduced) p.snapTo(0f) else p.animateTo(0f, tween(200, easing = KY_EASE_IO))
             mounted = false
         }
     }
     if (!mounted) return
     val dens = LocalDensity.current
-    val risePx = with(dens) { 46.dp.toPx() }
+    val risePx = with(dens) { 20.dp.toPx() }
 
     /* 步切换：内容整块换页要有过渡（同样 2026-10-29 点名「八步之间没有过渡」）。
-       方向按前后决定，260ms 从那一侧 30dp 滑进来 + 淡入；顶行 N/8 与按钮不参与，点了立刻响应。 */
+       方向按前后决定，260ms 从那一侧 18dp 滑进来 + 淡入；顶行进度与按钮不参与，点了立刻响应。 */
     var shownStep by remember { mutableStateOf(Session.guideStep) }
     val sp = remember { Animatable(1f) }
     var dir by remember { mutableStateOf(1f) }
-    LaunchedEffect(Session.guideStep) {
+    LaunchedEffect(Session.guideStep, reduced) {
+        if (reduced) {
+            shownStep = Session.guideStep
+            sp.snapTo(1f)
+            return@LaunchedEffect
+        }
         if (Session.guideStep == shownStep) return@LaunchedEffect
         dir = if (Session.guideStep > shownStep) 1f else -1f
         shownStep = Session.guideStep
         sp.snapTo(0f)
         sp.animateTo(1f, tween(260, easing = KY_EASE_OUT))
     }
-    val slidePx = with(dens) { 30.dp.toPx() }
+    val slidePx = with(dens) { 18.dp.toPx() }
+    val presence = p.value
+    val stepProgress = sp.value
 
     /* 卡片高度上限 —— 3~7 步（正文长 + 那张配图）整块比屏幕还高，
+       外层又是「整块居中」⇒ 卡片被撑出窗口后，上半截（标题那行）就跑到屏幕外面去了。
        给个上限，超出的部分交给卡内那个 LazyColumn 自己滚；短的步骤还是原来的样子。 */
     val cardMaxDp = (if (Platform.screenH > 0) Platform.screenH else 2400) / dens.density - 44f
 
     val step = shownStep
     val s = GUIDE_STEPS.getOrElse(step) { GUIDE_STEPS[0] }
-    val last = Session.guideStep >= GUIDE_STEPS.size - 1
+    // 「去配置」会直接转入设置。只把本轮能走到的页面计入进度。
+    val config = GUIDE_STEPS.indexOfFirst { it.go }
+    val total = if (config >= step) config + 1 else GUIDE_STEPS.size
+    val last = step >= total - 1
+    val scroll = androidx.compose.runtime.key(step) { rememberLazyListState() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = p.value }
+            .graphicsLayer { alpha = presence }
             .background(KY_BG)
             /* 点卡片外面 = 跳过（早期版本：d.addEventListener → target === d 就 close('skip')） */
-            .tapNoIndication { closeGuide("skip") },
+            .tapSwallow { closeGuide("skip") },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    translationY = risePx * (1f - p.value)
-                    val k = 0.975f + 0.025f * p.value
+                    translationY = risePx * (1f - presence)
+                    val k = 0.975f + 0.025f * presence
                     scaleX = k
                     scaleY = k
                 }
-                .padding(horizontal = 16.dp, vertical = 22.dp),
+                .padding(
+                    start = 16.dp, end = 16.dp, top = SystemBarSpace.top.dp,
+                    bottom = maxOf(22f, SystemBarSpace.bottom + 8f).dp,
+                ),
             verticalArrangement = Arrangement.Center,
         ) {
             Column(
@@ -114,16 +128,16 @@ internal fun GuideOverlay() {
                     .fillMaxWidth()
                     .heightIn(max = cardMaxDp.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color.White)
+                    .background(KY_SURFACE)
                     .border(Skin.borderW, KY_LINE, RoundedCornerShape(18.dp))
                     /* 卡片自己吃掉点击，别把「点外面跳过」传上去 */
-                    .tapNoIndication { }
+                    .tapSwallow { }
                     .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp),
             ) {
-                /* 顶行：1 / 8 ＋ 跳过 */
+                /* 顶行：进度与跳过 */
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text_(
-                        text = "${Session.guideStep + 1} / ${GUIDE_STEPS.size}",
+                        text = "${step + 1} / $total",
                         fontSize = 11f,
                         letterSpacing = 1.8f,
                         color = KY_DIM2,
@@ -131,10 +145,12 @@ internal fun GuideOverlay() {
                     Spacer(modifier = Modifier.weight(1f))
                     Box(
                         modifier = Modifier
+                            .height(44.dp)
                             .tapNoIndication { closeGuide("skip") }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text_(text = "跳过", fontSize = 12f, letterSpacing = 1.2f, color = KY_DIM2)
+                        Text_(text = "跳过", fontSize = 12f, letterSpacing = 1.2f, color = KY_DIM)
                     }
                 }
                 /* 标题 + 正文 + 地址 + 配图 = 一步的内容，整块吃换页过渡（分别挂 graphicsLayer，
@@ -148,8 +164,8 @@ internal fun GuideOverlay() {
                     letterSpacing = 1.5f,
                     color = KY_INK,
                     modifier = Modifier.graphicsLayer {
-                        alpha = sp.value
-                        translationX = dir * slidePx * (1f - sp.value)
+                        alpha = stepProgress
+                        translationX = dir * slidePx * (1f - stepProgress)
                     },
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -158,11 +174,12 @@ internal fun GuideOverlay() {
                    ⚠ 别把其中某一块挪到 LazyColumn 外面 —— 一旦 LazyColumn 拿了 weight(1f)，
                    它会占满剩余高度，后面那些兄弟就被顶到卡外（画得出来但点不到，实测）。 */
                 LazyColumn(
+                    state = scroll,
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .graphicsLayer {
-                            alpha = sp.value
-                            translationX = dir * slidePx * (1f - sp.value)
+                            alpha = stepProgress
+                            translationX = dir * slidePx * (1f - stepProgress)
                         }
                 ) {
                     item {
@@ -254,14 +271,14 @@ internal fun GuideOverlay() {
         val zoom = Session.guideZoom
         if (zoom != null) {
             val za = remember { Animatable(0f) }
-            LaunchedEffect(zoom) {
-                za.snapTo(0f)
-                za.animateTo(1f, tween(200, easing = KY_EASE_OUT))
+            LaunchedEffect(zoom, reduced) {
+                if (reduced) za.snapTo(1f) else za.animateTo(1f, tween(180, easing = KY_EASE_OUT))
             }
+            val zoomOpacity = za.value
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = za.value }
+                    .graphicsLayer { alpha = zoomOpacity }
                     .background(Color(0f, 0f, 0f, 0.92f))
                     .tapSwallow { Session.guideZoom = null },
                 contentAlignment = Alignment.Center,

@@ -41,10 +41,18 @@ kotlin {
             dependencies {
                 implementation("io.ktor:ktor-client-core:2.3.10")
                 implementation("io.ktor:ktor-client-darwin:2.3.10")
+                implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
             }
         }
         val iosArm64Main by getting { dependsOn(iosMain) }
         val iosSimulatorArm64Main by getting { dependsOn(iosMain) }
+        val iosSimulatorArm64Test by getting {
+            dependencies {
+                implementation(kotlin("test"))
+                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.0")
+                implementation("io.ktor:ktor-client-mock:2.3.10")
+            }
+        }
     }
 }
 

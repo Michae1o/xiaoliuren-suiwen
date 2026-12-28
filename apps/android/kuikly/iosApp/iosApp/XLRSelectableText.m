@@ -32,6 +32,7 @@
 @property (nonatomic, assign) BOOL metricsPending;
 @property (nonatomic, assign) CGFloat reportedHeight;
 @property (nonatomic, assign) CGFloat reportedWidth;
+// ★ 选区必须有**确定的退场路径**，否则页面手势一直锁着（现象：「选择器出来一次就钉死」）：
 //   ① 在自己窗口上挂一个"点别处"的 tap（不抢别的触摸）→ 清选区
 //   ② 文本视图失焦（点别处 / 菜单收起 / 切页）→ 清选区
 //   这两条都走 clearSelection → reportSelection(false) → Compose 侧 CardSelection.end 解锁。

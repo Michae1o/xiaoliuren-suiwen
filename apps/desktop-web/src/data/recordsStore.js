@@ -84,12 +84,13 @@ function addCase() {
   var a = loadCasesRaw(); a.push(rec); saveCases(a);
   window.__recId = rec.id;   /* 之后在原卦上「接着问」、解完的断辞，都记进这一条 */
 }
-function updateCaseDuanci() {
+function updateCaseDuanci(fromModel = false) {
   var id = window.__recId;
   if (!id) return;
   var a = loadCasesRaw();
   for (var i = 0; i < a.length; i++) if (a[i].id === id) {
     a[i].duanci = window.__md || '';
+    if (fromModel === true) a[i].ans = 'model';
     saveCases(a);
     return;
   }

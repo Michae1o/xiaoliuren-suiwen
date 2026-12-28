@@ -3,7 +3,6 @@ package com.xlr.k.pages
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /* 模型解卦 · 配置与请求（旧实现：apps/mobile-web/src/data/{settingsCore.js, llmEndpoint.js}）
@@ -14,12 +13,10 @@ import kotlinx.coroutines.withContext
 object Platform {
     var get: ((String) -> String?)? = null
     var put: ((String, String) -> Unit)? = null
+    internal var remove: ((String) -> Unit)? = null
     var chat: ((String, Map<String, String>, String) -> String)? = null
     /** GET 一个 json，返回模型清单里的 id（宿主负责解析）；出错抛异常 */
     var list: ((String, Map<String, String>) -> List<String>)? = null
-    /** 流式：起一个后台请求，返回句柄；之后用 streamRead 轮询已收到的正文 */
-    var streamStart: ((String, Map<String, String>, String) -> Int)? = null
-    var streamRead: ((Int) -> StreamSnap)? = null
     /** 宿主的版本号（BuildConfig.VERSION_NAME），设置页「关于」显示用 */
     var version: String? = null
     /** 当前皮肤是不是深色（黑夜 / 莫高窟）——皮肤一变就回调。
@@ -40,6 +37,7 @@ object Platform {
      *  记录行的长按菜单走它 —— Kuikly 自绘弹层在 iOS 上不如系统 sheet 有质感。 */
     var showActionSheet: ((List<String>, Int, (Int) -> Unit) -> Unit)? = null
     /** 原生选择器（iOS）：kind / 标题 / 选项值 / 选项标签 / 当前值 / 回调（取消给 null）。
+     *  为什么要原生：自绘弹层把所有选项一次性铺开、不是可滚动的系统控件，
      *  而且它是页面里的一层 —— 点它的空白处会漏到后面那颗按钮上。
      *  系统 sheet（滚轮）天然模态、天然滚动、天然跟系统动效。 */
     var showPicker: ((String, String, List<String>, List<String>, String, (String?) -> Unit) -> Unit)? = null
@@ -53,7 +51,7 @@ object Platform {
     var nativeAsk: Boolean = false
     /** 原生卡该不该露出来：只有壹页、且没有开屏/引导/设置/皮肤菜单/抽屉/取证时才露。 */
     var askVisible: ((Boolean) -> Unit)? = null
-    /** true = 记录抽屉由原生画（iOS）：Kuikly 不再画自己的抽屉，数据/动作走 DrawerFeed。 */
+    /** true = 记录抽屉由原生画（iOS）：Kuikly 不再画自己的抽屉，数据/动作走 drawerPush 与 xlrDrawerAct。 */
     var nativeDrawer: Boolean = false
     /** Kotlin → Swift：整份抽屉数据 JSON */
     var drawerPush: ((String) -> Unit)? = null
@@ -139,9 +137,6 @@ class UpdItem(
     val sha256: String = "",
 )
 
-/** 流式请求的当前快照：已收到的正文 / 是否结束 / 错误（空串表示没出错） */
-class StreamSnap(val text: String, val done: Boolean, val err: String)
-
 internal data class LlmCfg(
     var wire: String = "direct",
     var base: String = "https://api.deepseek.com",
@@ -149,6 +144,7 @@ internal data class LlmCfg(
     var key: String = "",
     var temp: Double = 0.5,
     var proxy: String = "http://127.0.0.1:8080",
+    var preferAsync: Boolean = true,
 )
 
 internal data class Prov(
@@ -185,6 +181,7 @@ internal object LlmStore {
     private const val K_WIRE = "llm.wire"
     private const val K_TEMP = "llm.temp"
     private const val K_PROXY = "llm.proxy"
+    private const val K_ASYNC = "llm.preferAsync"
 
     fun load(): LlmCfg {
         val d = LlmCfg()
@@ -196,6 +193,7 @@ internal object LlmStore {
             key = g(K_KEY) ?: d.key,
             temp = g(K_TEMP)?.toDoubleOrNull() ?: d.temp,
             proxy = g(K_PROXY)?.ifEmpty { null } ?: d.proxy,
+            preferAsync = g(K_ASYNC) != "0",
         )
     }
 
@@ -207,11 +205,12 @@ internal object LlmStore {
         p(K_WIRE, c.wire)
         p(K_TEMP, c.temp.toString())
         p(K_PROXY, c.proxy)
+        p(K_ASYNC, if (c.preferAsync) "1" else "0")
     }
 
     fun clear() {
         val p = Platform.put ?: return
-        listOf(K_BASE, K_MODEL, K_KEY, K_WIRE, K_TEMP, K_PROXY).forEach { p(it, "") }
+        listOf(K_BASE, K_MODEL, K_KEY, K_WIRE, K_TEMP, K_PROXY, K_ASYNC).forEach { p(it, "") }
     }
 
     /* ---------- 自定义服务商（旧 SettingsScreen 的 #stCustomGo / prov-del） ----------
@@ -331,20 +330,20 @@ internal fun jstr(s: String): String = buildString {
 
 /* ⚠ 早期版本 OpenAI 那套**不加** max_tokens（各家上限不一，写大了直接报错）；Anthropic 必填。
    ⚠ 温度 Anthropic 只收 0–1，要夹。 */
-internal fun payloadOf(c: LlmCfg, sys: String, user: String, stream: Boolean = false): String {
+internal fun payloadOf(c: LlmCfg, sys: String, user: String, stream: Boolean? = false): String {
     val anth = isAnth(c.base)
-    val st = if (stream) "true" else "false"
+    val st = if (stream == null) "" else ",\"stream\":" + stream
     val body = if (anth) {
         val t = c.temp.coerceIn(0.0, 1.0)
         "{\"model\":" + jstr(c.model) +
             ",\"messages\":[{\"role\":\"user\",\"content\":" + jstr(user) + "}]" +
-            ",\"stream\":" + st + ",\"max_tokens\":4096,\"system\":" + jstr(sys) +
+            st + ",\"max_tokens\":4096,\"system\":" + jstr(sys) +
             ",\"temperature\":" + t + "}"
     } else {
         "{\"model\":" + jstr(c.model) +
             ",\"messages\":[{\"role\":\"system\",\"content\":" + jstr(sys) +
             "},{\"role\":\"user\",\"content\":" + jstr(user) + "}]" +
-            ",\"temperature\":" + c.temp + ",\"stream\":" + st + "}"
+            ",\"temperature\":" + c.temp + st + "}"
     }
     return if (c.wire == "proxy") {
         "{\"base\":" + jstr(c.base) + ",\"key\":" + jstr(c.key) + ",\"payload\":" + body + "}"
@@ -358,35 +357,13 @@ internal suspend fun askModel(c: LlmCfg, sys: String, user: String): String {
     return withContext(Dispatchers.Default) { f(ep.url, headersOf(c, ep), payloadOf(c, sys, user)) }
 }
 
-/** 流式解卦：每收到一段就回调 onText（已累计的全文）。
-    ⚠ 早期版本就是这个行为（SSE 增量）；宿主负责读流、把增量拼进缓冲区，这边只轮询缓冲区。 */
+/** 解卦、追问、复盘共用。同一协程持有连接，任务取消时不留下独立的读流协程。 */
 internal suspend fun askModelStream(
     c: LlmCfg,
     sys: String,
     user: String,
     onText: (String) -> Unit,
-): String {
-    val start = Platform.streamStart ?: return askModel(c, sys, user)
-    val read = Platform.streamRead ?: return askModel(c, sys, user)
-    val ep = endpointOf(c)
-    val h = withContext(Dispatchers.Default) {
-        start(ep.url, headersOf(c, ep), payloadOf(c, sys, user, stream = true))
-    }
-    var last = ""
-    while (true) {
-        delay(110)
-        val s = withContext(Dispatchers.Default) { read(h) }
-        if (s.text != last) {
-            last = s.text
-            onText(last)
-        }
-        if (s.err.isNotEmpty()) throw RuntimeException(s.err)
-        if (s.done) {
-            if (s.text.isNotEmpty()) onText(s.text)
-            return s.text
-        }
-    }
-}
+): String = ModelRequests.stream(c, sys, user, onText)
 
 /* ---------- 拉取可用模型（旧 SettingsScreen 的 pull()，同一条路） ---------- */
 

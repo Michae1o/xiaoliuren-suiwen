@@ -12,11 +12,10 @@ import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.foundation.Canvas
 import com.tencent.kuikly.compose.foundation.Image
 import com.tencent.kuikly.compose.ui.geometry.Offset
-import com.tencent.kuikly.compose.ui.geometry.Size
-import com.tencent.kuikly.compose.ui.graphics.drawscope.Stroke
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.layout.Box
+import com.tencent.kuikly.compose.foundation.layout.BoxWithConstraints
 import com.tencent.kuikly.compose.foundation.layout.Column
 import com.tencent.kuikly.compose.foundation.layout.Row
 import com.tencent.kuikly.compose.foundation.layout.Spacer
@@ -42,6 +41,7 @@ import kotlinx.coroutines.launch
 
 /* 开屏（手机版）。抄 apps/mobile-web/src/data/splashCore.js 的**手机那一支**
 
+   ⚠ 别去画太极：明确「太极取消」，CSS 里 .sl-taiji / .sl-orbwrap 是
      display:none !important（legacy.css L3336-3337）。现在开屏＝竖轴 + 标题 + 副题 + 分隔线 +
      箴言 + 三条提示 + 一枚 58dp 液态玻璃圆按钮 + 「点击进入」。
 
@@ -101,6 +101,13 @@ private fun bezier(b: FloatArray, t: Float): Float {
 @Composable
 internal fun SplashOverlay() {
     if (!Session.splashOn) return
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        SplashContent(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+    }
+}
+
+@Composable
+private fun SplashContent(screenW: Float, screenH: Float) {
     val dens = LocalDensity.current
     val scope = rememberCoroutineScope()
     val den = dens.density
@@ -108,14 +115,37 @@ internal fun SplashOverlay() {
     var t by remember { mutableStateOf(-1f) }        /* <0 = 还没点 */
     var base by remember { mutableStateOf<Base?>(null) }
 
-    /* 入场（旧 slUp：0.7s / 延迟 .5s）＋ 呼吸（旧 slBreath：4.2s 一循环 ±3px，1.6s 后开始） */
-    val enterA = remember { Animatable(0f) }
-    val enterY = remember { Animatable(8f) }
+    fun startEnter() {
+        if (t >= 0f) return
+        t = 0f
+        scope.launch {
+            playUiTimeline(T_END) { elapsed ->
+                t = elapsed
+                if (elapsed >= 920f) Session.cardReveal = true
+                if (elapsed >= 990f) Session.chromeReveal = true
+                if (elapsed >= 1346f) Session.cardShellOn = true
+            }
+            Session.splashOn = false
+        }
+    }
+
+    val reduced = UiMotion.reduced
+    val enterA = remember { Animatable(if (reduced) 1f else 0f) }
+    val enterY = remember { Animatable(if (reduced) 0f else 8f * den) }
     val breath = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        delay(500)
-        launch { enterA.animateTo(1f, tween(700, easing = KY_EASE_OUT)) }
-        enterY.animateTo(0f, tween(700, easing = KY_EASE_OUT))
+    val waiting = t < 0f
+    LaunchedEffect(reduced, waiting, UiMotion.active) {
+        if (!waiting || reduced || !UiMotion.active) {
+            enterA.snapTo(1f)
+            enterY.snapTo(0f)
+            breath.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (enterA.value < 1f) {
+            delay(500)
+            launch { enterA.animateTo(1f, tween(700, easing = KY_EASE_OUT)) }
+            enterY.animateTo(0f, tween(700, easing = KY_EASE_OUT))
+        }
         delay(900)
         while (true) {
             breath.animateTo(-3f * den, tween(2100, easing = KY_EASE_OUT))
@@ -124,10 +154,15 @@ internal fun SplashOverlay() {
     }
 
     val tapped = t >= 0f
+    val enterOpacity = enterA.value
+    val enterShift = enterY.value + breath.value
     val pm = if (!tapped) 0f else (t / MS_MOTION).coerceIn(0f, 1f)
     val mm = if (!tapped) 0f else ((t - MS_MOTION) / MS_MORPH).coerceIn(0f, 1f)
 
-    val screenH = (if (Platform.screenH > 0) Platform.screenH else 2400).toFloat()
+    val availableHeight = screenH / den
+    // 中间轴线到提示下沿共 384dp。矮屏先收顶部留白，星图再按剩余高度等比缩放。
+    val headRoom = minOf(availableHeight * 0.18f, availableHeight * 0.72f - 400f).coerceAtLeast(40f)
+    val artStartPx = (headRoom + 400f) * den
     val rise = minOf(104f * den, screenH * 0.12f)
     val bounce = rise * 0.46f
     val card = Session.cardRect
@@ -222,13 +257,13 @@ internal fun SplashOverlay() {
         /* 开屏的「画」：二十八宿沿倾斜椭圆环绕北斗
            只在没点之前挂载 —— 点下去整层卸载（飞行动画期间每秒重绘几十笔会掉帧，与旧星图同一口径） */
         if (!tapped) {
-            SplashOrbit(alphaProvider = { textA })
+            SplashOrbit(screenW, screenH, artStartPx)
         }
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(modifier = Modifier.height((screenH * 0.18f / den).dp))
+            Spacer(modifier = Modifier.height(headRoom.dp))
             Box(
                 modifier = Modifier
                     .width(1.dp)
@@ -257,7 +292,7 @@ internal fun SplashOverlay() {
                 lineHeight = 20f,
                 letterSpacing = 0.75f,
                 serif = true,
-                color = KY_DIM2,
+                color = KY_DIM,
                 modifier = Modifier.padding(top = 11.dp).graphicsLayer { alpha = textA },
             )
             Box(
@@ -291,7 +326,7 @@ internal fun SplashOverlay() {
                         fontSize = 12f,
                         lineHeight = 24f,
                         serif = true,
-                        color = KY_DIM2,
+                        color = KY_DIM,
                         modifier = Modifier.graphicsLayer { alpha = textA },
                     )
                 }
@@ -306,8 +341,8 @@ internal fun SplashOverlay() {
                         modifier = Modifier
                             .size(58.dp)
                             .graphicsLayer {
-                                alpha = enterA.value
-                                translationY = enterY.value + breath.value + my
+                                alpha = enterOpacity
+                                translationY = enterShift + my
                                 translationX = mx
                                 scaleX = msx
                                 scaleY = msy
@@ -318,30 +353,7 @@ internal fun SplashOverlay() {
                                     base = Base(p.x, p.y, it.size.width.toFloat())
                                 }
                             }
-                            .tapNoIndication {
-                                if (!tapped) {
-                                    t = 0f
-                                    scope.launch {
-                                        /* ★
-                                           原来时间轴是**按帧累加**的（每帧 +16ms）—— 只要某几帧画得慢，
-                                           时间轴就比真实时间走得慢，720ms 的起飞能拖成两三秒。
-                                           改成**按真实时钟走**（早期版本那几条 setTimeout 本来也是墙钟）：
-                                           不管掉不掉帧，节奏都是 720 / 620 / 1340 / 1620。 */
-                                        val t0 = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()
-                                        while (true) {
-                                            val el = (kotlinx.datetime.Clock.System.now().toEpochMilliseconds() - t0).toFloat()
-                                            t = el
-                                            /* 早期版本那几条 setTimeout 的里程碑，统一在这条时间轴上判 */
-                                            if (el >= 920f && !Session.cardReveal) Session.cardReveal = true
-                                            if (el >= 990f && !Session.chromeReveal) Session.chromeReveal = true
-                                            if (el >= 1346f && !Session.cardShellOn) Session.cardShellOn = true
-                                            if (el > T_END) break
-                                            delay(16)
-                                        }
-                                        Session.splashOn = false
-                                    }
-                                }
-                            },
+                            .tapNoIndication { startEnter() },
                         contentAlignment = Alignment.Center,
                     ) {
                         /* 面：早期版本 linear-gradient(168deg, rgba(255,255,255,.56), rgba(255,255,255,.22))
@@ -392,21 +404,21 @@ internal fun SplashOverlay() {
                     modifier = Modifier
                         .padding(top = 18.dp)
                         .graphicsLayer {
-                            alpha = enterA.value * textA
+                            alpha = enterOpacity * textA
                             translationY = enterY.value
                         },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(modifier = Modifier.width(40.dp).height(1.dp).background(Color(0.86f, 0.73f, 0.47f, 0.30f)))
+                    Box(modifier = Modifier.width(40.dp).height(1.dp).background(KY_ACCENT.copy(alpha = 0.24f)))
                     Text_(
                         text = "点击进入",
                         fontSize = 11.5f,
                         lineHeight = 18f,
                         letterSpacing = 3.2f,
-                        color = Color(0.60f, 0.57f, 0.50f),
+                        color = KY_DIM,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
-                    Box(modifier = Modifier.width(40.dp).height(1.dp).background(Color(0.86f, 0.73f, 0.47f, 0.30f)))
+                    Box(modifier = Modifier.width(40.dp).height(1.dp).background(KY_ACCENT.copy(alpha = 0.24f)))
                 }
             }
             Spacer(modifier = Modifier.weight(1f))

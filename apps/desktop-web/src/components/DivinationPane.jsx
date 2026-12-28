@@ -55,10 +55,13 @@ export default function DivinationPane({ c }) {
      ⚠ 逐字 = 连那句 `.vstep button[data-k="q"]` 也照旧（早前的版本同样带 `if (st)` 守卫）。 */
   const onNew = function () {
     var q = document.getElementById('q'), bg = document.getElementById('bg');
-    if (q) q.value = '';
+    if (q) {
+      q.value = '';
+      // 与手动清空共用输入监听，同步灰掉起卦箭头并收起上一卦的提示。
+      q.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     if (bg) bg.value = '';
     ['n1', 'n2', 'n3'].forEach(function (id) { var el = document.getElementById(id); if (el) el.value = ''; });
-    try { if (typeof clearErr === 'function') clearErr(); } catch (e) { }
     var st = document.querySelector('.vstep button[data-k="q"]');
     if (st) st.click();
     if (q) { try { q.focus({ preventScroll: true }); } catch (e2) { } }
@@ -71,7 +74,7 @@ export default function DivinationPane({ c }) {
         <span className="sp"></span>
         <span className="d" id="llmWho">未接模型</span>
         <button className={'doc-copy' + (copyState ? ' ' + copyState : '')} id="btnCopyIco" type="button"
-          title="复制这一卦（问题＋卦＋断辞）" aria-label="复制" onClick={onCopy}>
+          title="复制这一卦（问题＋卦＋断辞）" aria-label={copyState === 'ok' ? '已复制' : '复制'} onClick={onCopy}>
           {copyState === 'ok' ? (
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path className="ico-check" d="M20 6L9 17l-5-5"></path>

@@ -1,7 +1,5 @@
 package com.xlr.k.pages
 
-import android.animation.ValueAnimator
-import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -10,11 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.tencent.kuikly.compose.animation.AnimatedVisibility
-import com.tencent.kuikly.compose.animation.fadeIn
-import com.tencent.kuikly.compose.animation.fadeOut
-import com.tencent.kuikly.compose.animation.slideInVertically
-import com.tencent.kuikly.compose.animation.slideOutVertically
 import com.tencent.kuikly.compose.animation.core.Animatable
 import com.tencent.kuikly.compose.animation.core.animateDpAsState
 import com.tencent.kuikly.compose.animation.core.animateFloatAsState
@@ -57,37 +50,36 @@ internal object RecallScreen {
 
     var period: RecallReminderPeriod? = null
         private set
-    private var backToAbout = false
+    var closing by mutableStateOf(false)
+        private set
 
     fun enterFromAbout() {
+        if (open) return
         dismissIme()
         CardSelection.cancel()
-        backToAbout = true
+        // 和提醒入口一样保留来源页，退出时直接露出原来的滚动位置。
         period = null
-        Session.settingsOpen = false
         open = true
     }
 
     fun enterReminder(target: RecallReminderPeriod) {
-        backToAbout = false
+        if (open) return
         period = target
         open = true
     }
 
-    fun dismiss() {
-        open = false
-        period = null
-        if (backToAbout) {
-            backToAbout = false
-            Session.settingsTab = "about"
-            Session.settingsOpen = true
-        }
-    }
-
     fun back(): Boolean {
         if (!open) return false
-        dismiss()
+        // 按钮与系统返回共用一次退场，连续按返回不能再关掉底页。
+        closing = true
         return true
+    }
+
+    fun finishClose() {
+        if (!closing) return
+        open = false
+        closing = false
+        period = null
     }
 }
 
@@ -98,19 +90,24 @@ private val paper = Color(0xFFF4F1E8)
 /** Read-only local report, with no model request. */
 @Composable
 internal fun RecallOverlay() {
-    val reducedMotion = Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()
-    if (reducedMotion) {
-        if (RecallScreen.open) RecallOverlayContent()
-        return
+    if (!RecallScreen.open) return
+    val reduced = UiMotion.reduced
+    val closing = RecallScreen.closing
+    val slide = remember { Animatable(if (reduced) 0f else 1f) }
+    LaunchedEffect(closing, reduced) {
+        val target = if (closing) 1f else 0f
+        if (reduced) slide.snapTo(target)
+        else if (closing) slide.animateTo(target, tween(230, easing = KY_EASE_IO))
+        else slide.animateTo(target, tween(300, easing = KY_EASE_OUT))
+        if (closing) RecallScreen.finishClose()
     }
-    AnimatedVisibility(
-        visible = RecallScreen.open,
-        enter = fadeIn(tween(275, easing = KY_EASE_OUT)) +
-            slideInVertically(tween(305, easing = KY_EASE_OUT)) { it / 30 },
-        exit = fadeOut(tween(210, easing = KY_EASE_IN)) +
-            slideOutVertically(tween(235, easing = KY_EASE_IN)) { it / 40 },
-    ) {
-        RecallOverlayContent()
+    // 只移动回观整页，星空和文字共用同一坐标，内部的三页横滑保持独立。
+    val offset = slide.value
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = size.width * offset }) {
+            RecallOverlayContent()
+        }
+        if (closing || offset > 0f) Box(Modifier.fillMaxSize().tapSwallow { })
     }
 }
 
@@ -139,7 +136,7 @@ private fun RecallOverlayContent() {
         month -> RecallInk(Color(season.ink), Color(season.accent), Color(season.second), Color(season.glow))
         else -> fixedInk
     }
-    val reducedMotion = Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()
+    val reducedMotion = UiMotion.reduced
     val scope = rememberCoroutineScope()
     var width by remember { mutableStateOf(0f) }
     var dragPosition by remember { mutableStateOf(0f) }
