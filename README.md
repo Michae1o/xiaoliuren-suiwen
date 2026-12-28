@@ -62,7 +62,7 @@
 |---|---|---|
 | **桌面（Windows / macOS / Linux）** | `apps/desktop-web/` + `apps/desktop-shell/`（Tauri 2 壳） | `npx --yes @tauri-apps/cli@^2 build`；macOS 用 `bash mac/build-desktop.sh`，Linux 用 `bash linux/build-desktop.sh`（出 deb / AppImage） |
 | **安卓** | `apps/android/`（Kotlin Multiplatform + Kuikly + Compose） | `gradlew :androidApp:assembleRelease` |
-| **iOS** | `apps/android/kuikly/iosApp/` + `.github/workflows/ios-sim.yml` | 推到 GitHub 由 macOS runner 编，出未签名 ipa |
+| **iOS** | `apps/ios/` + `.github/workflows/ios-sim.yml` | 推到 GitHub 由 macOS runner 编，出未签名 ipa |
 
 桌面和安卓**不是同一套界面代码**：布局、动画、交互各写各的，判据两边各一份（语义一致）。
 iOS 与安卓共用同一份 Kotlin（`shared/`），壳是 Swift。
@@ -74,7 +74,8 @@ iOS 与安卓共用同一份 Kotlin（`shared/`），壳是 Swift。
 | 桌面前端 | React 19、Vite 6、Tailwind 4、GSAP / Motion |
 | 桌面外壳 | Tauri 2（Rust），Windows 走 WebView2，macOS 走 WKWebView，Linux 走 WebKitGTK |
 | 判据 | 纯 ES 模块（`apps/shared-judgment`），界面层 import，不含框架依赖 |
-| 安卓 / iOS | Kotlin Multiplatform + Kuikly + Compose（`apps/android`） |
+| 安卓 | Kotlin Multiplatform + Kuikly + Compose（`apps/android`） |
+| iOS | SwiftUI + UIKit + Metal（`apps/ios`） |
 | 产物 | 前端用 `vite-plugin-singlefile` 打成单文件 HTML，再由 `protect.py` 上壳 |
 
 ## 跑起来
@@ -130,8 +131,8 @@ gh workflow run ios-sim.yml
 gh run watch
 ```
 
-产物在 Actions 的 Artifacts 里（模拟器包 + 未签名 ipa）。细节与坑见
-[`apps/android/kuikly/iosApp/README-IOS.md`](apps/android/kuikly/iosApp/README-IOS.md)。
+真机未签名 IPA 在本次 Actions 的 Artifacts。参数 `sim=1` 会同时构建模拟器包。详见
+[`apps/ios/README-IOS.md`](apps/ios/README-IOS.md)。
 
 ## 判据在哪、怎么改
 

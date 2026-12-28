@@ -1,0 +1,12 @@
+*.xcodeproj
+*.xcworkspace
+build/
+build-ipa/
+DerivedData/
+Assets/*
+!Assets/.gitkeep
+.DS_Store
+build-preview.*/
+/PortChecks
+*.ipa
+*.zip

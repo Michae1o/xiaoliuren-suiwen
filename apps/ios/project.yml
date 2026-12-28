@@ -1,0 +1,87 @@
+# XcodeGen 工程描述 —— 纯 Swift 原生 iOS 工程（已彻底移除 Kuikly / KMP shared.framework / CocoaPods）。
+# 由 CI 或 Mac 执行 `xcodegen generate` 生成 iosApp.xcodeproj。
+
+name: iosApp
+
+options:
+  bundleIdPrefix: cn.guatai
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    ENABLE_BITCODE: NO
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    SUIWEN_PRODUCT_BUNDLE_IDENTIFIER: cn.guatai.xiaoliuren.ios
+
+targets:
+  iosApp:
+    type: application
+    platform: iOS
+
+    sources:
+      - path: ReadingShared
+      - path: iosApp
+        excludes:
+          - "Info.plist"
+          - "PrivacyInfo.xcprivacy"
+      # 开屏二十八宿星图素材（由 CI 从 androidApp/src/main/assets 复制到 iosApp/Assets，folder reference 整体打进 bundle）
+      - path: Assets
+        type: folder
+      - path: iosApp/PrivacyInfo.xcprivacy
+        buildPhase: resources
+
+    dependencies:
+      # 实时雾（XLRRealtimeFog.swift + FogShader.metal）与回观氛围着色器（RecallAmbient.metal）
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: ActivityKit.framework
+        weak: true
+      - target: ReadingWidget
+        embed: true
+
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SUIWEN_PRODUCT_BUNDLE_IDENTIFIER)
+        INFOPLIST_FILE: iosApp/Info.plist
+        TARGETED_DEVICE_FAMILY: "1"
+        ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+
+    scheme:
+      testTargets: []
+      gatherCoverageData: false
+
+  ReadingWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: ReadingShared
+      - path: ReadingWidget
+        excludes: ["Info.plist"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SUIWEN_PRODUCT_BUNDLE_IDENTIFIER).ReadingWidget
+        IPHONEOS_DEPLOYMENT_TARGET: "16.2"
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: $(DERIVED_FILE_DIR)/ReadingWidget-Info.plist
+    preBuildScripts:
+      - name: 同步实时活动版本
+        inputFiles:
+          - $(SRCROOT)/iosApp/Info.plist
+          - $(SRCROOT)/ReadingWidget/Info.plist
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/ReadingWidget-Info.plist
+        script: |
+          set -eu
+          cp "$SCRIPT_INPUT_FILE_1" "$SCRIPT_OUTPUT_FILE_0"
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            version=$(plutil -extract "$key" raw -o - "$SCRIPT_INPUT_FILE_0")
+            plutil -replace "$key" -string "$version" "$SCRIPT_OUTPUT_FILE_0"
+          done

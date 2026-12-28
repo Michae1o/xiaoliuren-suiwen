@@ -68,9 +68,9 @@ gh run list --workflow=ios-sim.yml --limit 3
 gh run watch
 ```
 
-Artifacts 里会有模拟器包（`.app`）和未签名 ipa。公开仓库的 macOS runner 不计费。
+Artifacts 里会有未签名 IPA。选 `sim=1` 时也会构建模拟器包。
 怎么装到 iPhone（免费 Apple ID 自签、7 天有效期）见
-[`apps/android/kuikly/iosApp/README-IOS.md`](apps/android/kuikly/iosApp/README-IOS.md)。
+[`apps/ios/README-IOS.md`](apps/ios/README-IOS.md)。
 
 ---
 
@@ -132,7 +132,8 @@ cd ../desktop-shell && npx --yes @tauri-apps/cli@^2 build   # → exe / .app
 |---|---|
 | `apps/desktop-web/` | 桌面前端（React 19 + Vite 6 + Tailwind 4） |
 | `apps/shared-judgment/` | 起卦 / 排盘 / 六宫 / 断辞 / 提示词 / MCP 内核 / 九份语料 |
-| `apps/android/` | 安卓与 iOS 整链（Kotlin Multiplatform + Kuikly；`kuikly/` 是 Gradle 工程） |
+| `apps/android/` | 安卓工程（Kotlin Multiplatform + Kuikly；`kuikly/` 是 Gradle 工程） |
+| `apps/ios/` | 原生 Swift iOS 工程及实时活动扩展 |
 | `apps/desktop-shell/` | Tauri 2 壳；`web/` 是入库的加密壳，`pkg/` 是 Windows 启动器 |
 | `apps/desktop-web/build/` | 加密脚本（`protect.py` / `prep_tauri_web.py`）；适配层 `shim.js` 在 `desktop-shell/web/` |
 | `tools/` | 组装器、文档入口生成、语料打包 |

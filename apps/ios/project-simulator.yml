@@ -1,0 +1,27 @@
+include:
+  - project.yml
+
+targets:
+  PortFlowTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/UI
+    dependencies:
+      - target: iosApp
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: cn.guatai.xiaoliuren.ios.PortFlowTests
+        TEST_TARGET_NAME: iosApp
+        TARGETED_DEVICE_FAMILY: "1"
+
+schemes:
+  PortFlow:
+    build:
+      targets:
+        iosApp: all
+        PortFlowTests: [test]
+    test:
+      targets:
+        - PortFlowTests
