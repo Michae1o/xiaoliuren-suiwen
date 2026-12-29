@@ -1,1 +1,1 @@
-{"batch": 4, "actions": [["swipe", 913, 1920, 913, 1370, 420], ["wait", 2], ["shot"], ["swipe", 913, 1920, 913, 1000, 470], ["wait", 2], ["shot"], ["swipe", 913, 1920, 913, 1400, 420], ["wait", 2], ["shot"], ["tap", 540, 1450], ["wait", 2], ["shot"]]}
+{"batch": 5, "actions": [["tap", 540, 2172], ["wait", 6], ["shot"], ["tap", 540, 2203], ["wait", 5], ["shot"], ["tap", 547, 2245], ["wait", 4], ["keyevent", 3], ["wait", 3], ["shot"]]}
