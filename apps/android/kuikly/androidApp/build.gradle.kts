@@ -23,8 +23,8 @@ android {
         applicationId = "cn.guatai.xiaoliuren"
         minSdk = 24
         targetSdk = 34
-        versionCode = 12612291
-        versionName = "2.261229.1"
+        versionCode = 12612293
+        versionName = "2.261229.3"
     }
 
     buildFeatures {

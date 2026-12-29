@@ -57,11 +57,11 @@ private fun orbitBob(id: Int, turn: Float): Float {
     return amplitude * sin(turn * ORBIT_TURN_MS * TWO_PI / BOB_PERIOD_MS[id % 4] + phase)
 }
 
-/** 内容最长边占屏宽的比例：旧静态星图是「画布 0.74 屏宽 × 内容 1130/1254」≈ 0.6668 */
-private const val ORBIT_CONTENT_W = 0.6668f
+/** 内容最长边占屏宽的比例：破框放大为全幅星穹舞台（原 0.6668 被挤在底部缝隙里） */
+private const val ORBIT_CONTENT_W = 0.90f
 
-/** 内容底边落在屏高的 0.90（与旧静态星图同一摆位口径） */
-private const val ORBIT_CONTENT_BOTTOM = 0.90f
+/** 内容高度占屏高的上限：防止极矮屏或分屏把星图撑出安全可视区 */
+private const val ORBIT_MAX_H_RATIO = 0.56f
 
 private fun pad2(n: Int) = if (n < 10) "0$n" else "$n"
 
@@ -125,21 +125,18 @@ private class OrbitPath(val s: OrbitSet) {
 
 private class OrbitTile(val placement: Modifier, val stars: String, val light: String)
 
-/** 在进入提示下方排布星图。进入动画开始时，调用方卸载星图并停止时钟。 */
+/** 将二十八宿星图居中锚定在阵眼圆钮视觉重心（centerYPx）。进入动画开始时，调用方卸载星图并停止时钟。 */
 @Composable
-internal fun SplashOrbit(sw: Float, sh: Float, artStartPx: Float) {
+internal fun SplashOrbit(sw: Float, sh: Float, centerYPx: Float, orbitAlpha: Float = 1f) {
     val set = ORBIT_SETS[Skin.cur] ?: return
     val dens = LocalDensity.current.density
     /* 1254 画布 → 屏幕像素的缩放：九套各自按自己的静止内容 bbox 归一化，视觉大小一致 */
-    val contentW = set.bx1 - set.bx0
-    val contentH = set.by1 - set.by0
-    val bottomLimit = sh - 42f * dens
-    val space = bottomLimit - artStartPx
-    if (space < 56f * dens) return
-    val k = minOf(ORBIT_CONTENT_W * sw / maxOf(contentW, contentH), space / contentH)
+    val contentW = (set.bx1 - set.bx0).coerceAtLeast(1f)
+    val contentH = (set.by1 - set.by0).coerceAtLeast(1f)
+    val k = minOf(ORBIT_CONTENT_W * sw / maxOf(contentW, contentH), ORBIT_MAX_H_RATIO * sh / contentH)
     val left = sw / 2f - (set.bx0 + set.bx1) / 2f * k
-    val bottom = maxOf(sh * ORBIT_CONTENT_BOTTOM, artStartPx + contentH * k).coerceAtMost(bottomLimit)
-    val top = bottom - set.by1 * k
+    val top = centerYPx - (set.by0 + set.by1) / 2f * k
+    val baseAlpha = (if (Skin.dark) 0.64f else 0.50f) * orbitAlpha.coerceIn(0f, 1f)
 
     val path = remember(set.key) { OrbitPath(set) }
 
@@ -182,7 +179,7 @@ internal fun SplashOrbit(sw: Float, sh: Float, artStartPx: Float) {
        屏幕上零位移）。读在这里 ⇒ 每帧重组本组件 ⇒ Modifier 重建 ⇒ 位移才真的落到 layer 上。 */
     val progress = turn.value
 
-    Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.9f }) {
+    Box(modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = baseAlpha }) {
         /* 每个独立宿组：原生裁片框 + 唯一一份位移；size/offset 不逐帧变化。 */
         for (gi in 0 until gn) {
             val i = gi * 7

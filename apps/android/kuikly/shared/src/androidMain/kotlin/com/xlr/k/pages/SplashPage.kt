@@ -17,9 +17,9 @@ import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.layout.Box
 import com.tencent.kuikly.compose.foundation.layout.BoxWithConstraints
 import com.tencent.kuikly.compose.foundation.layout.Column
-import com.tencent.kuikly.compose.foundation.layout.Row
 import com.tencent.kuikly.compose.foundation.layout.Spacer
 import com.tencent.kuikly.compose.foundation.layout.fillMaxSize
+import com.tencent.kuikly.compose.foundation.layout.fillMaxWidth
 import com.tencent.kuikly.compose.foundation.layout.height
 import com.tencent.kuikly.compose.foundation.layout.offset
 import com.tencent.kuikly.compose.foundation.layout.padding
@@ -129,23 +129,44 @@ private fun SplashContent(screenW: Float, screenH: Float) {
     }
 
     val reduced = UiMotion.reduced
+    val orbitA = remember { Animatable(if (reduced) 1f else 0f) }
+    val brandA = remember { Animatable(if (reduced) 1f else 0f) }
+    val brandY = remember { Animatable(if (reduced) 0f else 6f * den) }
+    val mottoA = remember { Animatable(if (reduced) 1f else 0f) }
+    val mottoY = remember { Animatable(if (reduced) 0f else 4f * den) }
     val enterA = remember { Animatable(if (reduced) 1f else 0f) }
     val enterY = remember { Animatable(if (reduced) 0f else 8f * den) }
     val breath = remember { Animatable(0f) }
     val waiting = t < 0f
     LaunchedEffect(reduced, waiting, UiMotion.active) {
         if (!waiting || reduced || !UiMotion.active) {
+            orbitA.snapTo(1f)
+            brandA.snapTo(1f)
+            brandY.snapTo(0f)
+            mottoA.snapTo(1f)
+            mottoY.snapTo(0f)
             enterA.snapTo(1f)
             enterY.snapTo(0f)
             breath.snapTo(0f)
             return@LaunchedEffect
         }
         if (enterA.value < 1f) {
-            delay(500)
-            launch { enterA.animateTo(1f, tween(700, easing = KY_EASE_OUT)) }
-            enterY.animateTo(0f, tween(700, easing = KY_EASE_OUT))
+            launch { orbitA.animateTo(1f, tween(480, easing = KY_EASE_OUT)) }
+            launch {
+                delay(100)
+                launch { brandA.animateTo(1f, tween(520, easing = KY_EASE_OUT)) }
+                brandY.animateTo(0f, tween(520, easing = KY_EASE_OUT))
+            }
+            launch {
+                delay(240)
+                launch { mottoA.animateTo(1f, tween(480, easing = KY_EASE_OUT)) }
+                mottoY.animateTo(0f, tween(480, easing = KY_EASE_OUT))
+            }
+            delay(420)
+            launch { enterA.animateTo(1f, tween(640, easing = KY_EASE_OUT)) }
+            enterY.animateTo(0f, tween(640, easing = KY_EASE_OUT))
         }
-        delay(900)
+        delay(340)
         while (true) {
             breath.animateTo(-3f * den, tween(2100, easing = KY_EASE_OUT))
             breath.animateTo(0f, tween(2100, easing = KY_EASE_IN))
@@ -155,13 +176,25 @@ private fun SplashContent(screenW: Float, screenH: Float) {
     val tapped = t >= 0f
     val enterOpacity = enterA.value
     val enterShift = enterY.value + breath.value
+    val breathNorm = (-breath.value / (3f * den).coerceAtLeast(1f)).coerceIn(0f, 1f)
     val pm = if (!tapped) 0f else (t / MS_MOTION).coerceIn(0f, 1f)
     val mm = if (!tapped) 0f else ((t - MS_MOTION) / MS_MORPH).coerceIn(0f, 1f)
 
     val availableHeight = screenH / den
-    // 中间轴线到提示下沿共 384dp。矮屏先收顶部留白，星图再按剩余高度等比缩放。
-    val headRoom = minOf(availableHeight * 0.18f, availableHeight * 0.72f - 400f).coerceAtLeast(40f)
-    val artStartPx = (headRoom + 400f) * den
+    val shortScreen = availableHeight < 700f
+    // 大疏小密构图：上部留白承托品牌区，底部留白将 58dp 阵眼圆钮稳锁在屏高 58%~65% 安全抛物线带内
+    val headRoom = if (shortScreen) {
+        (availableHeight * 0.10f).coerceAtLeast(36f)
+    } else {
+        (availableHeight * 0.145f).coerceIn(84f, 136f)
+    }
+    val bottomRoom = if (shortScreen) {
+        (availableHeight * 0.24f).coerceAtLeast(144f)
+    } else {
+        (availableHeight * 0.285f).coerceIn(188f, 256f)
+    }
+    // 阵眼圆钮视觉中心 Y：bottomRoom + 提示字高度(38dp) + 圆钮半径(29dp)
+    val orbitCenterY = screenH - (bottomRoom + 67f) * den
     val rise = minOf(104f * den, screenH * 0.12f)
     val bounce = rise * 0.46f
     val card = Session.cardRect
@@ -221,16 +254,12 @@ private fun SplashContent(screenW: Float, screenH: Float) {
     val layerA = if (!tapped) 1f else
         (1f - bezier(floatArrayOf(0.2f, 0.75f, 0.25f, 1f), (t - MS_MOTION).coerceAtLeast(0f) / 560f)).coerceIn(0f, 1f)
     val arrowA = if (!tapped) 1f else (1f - t / 220f).coerceIn(0f, 1f)
+    val haloExitE = if (!tapped) 0f else bezier(floatArrayOf(0.22f, 1f, 0.36f, 1f), (t / 220f).coerceIn(0f, 1f))
 
-    /* 此前为九套皮肤各画了一张星图（out-ref\星图各态）⇒ 开屏底色回到皮肤自己：
-       底色＝该皮肤的 bg，星图按 Skin.cur 取 splash-stars-<key>.png，文字/金线/圆钮全部走皮肤令牌。
-       （他那九张图就是按各自底色画的，脱离底色会串味。） */
     val bg = Skin.def.bg
 
     Box(modifier = Modifier.fillMaxSize()
-        /* ★
-           开屏整层吃掉点击。子控件（那枚圆钮）先命中、照旧可用；其余位置的点击落在这里被吞掉。
-           ⚠ 必须用 tapSwallow：tapNoIndication 的按下反馈会把整层压到 0.82（长按整屏变透明）。 */
+        /* ★ 开屏整层吃掉点击，防止穿透到下层输入框弹出键盘；子控件圆钮先命中、照旧可用。 */
         .tapSwallow { }
     ) {
         /* 只是「底色」这一层跟着 layerA 渐隐；飞的那块和文字各自管自己的透明度 */
@@ -239,102 +268,172 @@ private fun SplashContent(screenW: Float, screenH: Float) {
                 .fillMaxSize()
                 .graphicsLayer { alpha = layerA }
                 .background(bg)
+                .drawBehind {
+                    /* 以阵眼星图中心铺一层极淡氛围微光，打破纯色平板感 */
+                    val glowAlpha = (if (Skin.dark) 0.11f else 0.065f) * orbitA.value
+                    if (glowAlpha > 0.002f) {
+                        softGlow(
+                            size.width * 0.5f,
+                            orbitCenterY,
+                            size.width * 0.72f,
+                            KY_ACCENT,
+                            glowAlpha,
+                            24,
+                        )
+                    }
+                }
         )
-        /* 开屏的「画」：水墨晕染圆 + 香槟金细线与节点
-           只在没点之前画（飞行动画期间每秒重绘上千笔会掉帧），随文字一起淡出 */
-        /* ⚠ 此前报「点击后飞起来极其慢、像卡住」：这幅水墨每帧上千笔（160 弧 + 900 点 + 200 笔触），
-           我上一版把它挂在「t < 720ms」里 ⇒ 恰好盖住了整个起飞段，每帧都被这堆绘制拖住，动画看起来像在爬。
-           ⇒ 改成**只在没点之前挂载**：点下去的瞬间它就撤掉（文字本来也在 150ms 后开始淡出，看不出断）。 */
         /* 背景星点：固定种子、静态，只作气氛；跟着底色一起淡出 */
-        /* 背景星点：固定种子、静态，只作气氛；颜色跟皮肤（深色＝白点、浅色＝墨点），约两成用该皮肤的 accent 点睛 */
         StarField(
-            alphaProvider = { layerA },
+            alphaProvider = { layerA * orbitA.value * 0.85f },
             dot = if (Skin.dark) Color(1f, 1f, 1f) else Skin.def.ink,
             accent = Skin.def.accent,
         )
 
-        /* 开屏的「画」：二十八宿沿倾斜椭圆环绕北斗
-           只在没点之前挂载 —— 点下去整层卸载（飞行动画期间每秒重绘几十笔会掉帧，与旧星图同一口径） */
+        /* 开屏的「画」：二十八宿破框放大居中锚定在阵眼圆钮视觉重心；
+           只在没点之前挂载 —— 点下去整层卸载，避免飞行动画掉帧 */
         if (!tapped) {
-            SplashOrbit(screenW, screenH, artStartPx)
+            SplashOrbit(screenW, screenH, orbitCenterY, orbitA.value)
+            /* 上部文字区背后的极柔底色羽化，确保星宿转过上沿时标题依然锐利 */
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((availableHeight * 0.44f).dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to bg.copy(alpha = 0.86f),
+                            0.65f to bg.copy(alpha = 0.42f),
+                            1f to bg.copy(alpha = 0f),
+                        )
+                    )
+            )
         }
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(modifier = Modifier.height(headRoom.dp))
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(18.dp)
-                    .background(KY_ACCENT_LINE)
-                    .graphicsLayer { alpha = textA }
-            )
-            Box(
-                modifier = Modifier
-                    .size(4.dp)
-                    .background(KY_ACCENT, CircleShape)
-                    .graphicsLayer { alpha = textA }
-            )
-            Text_(
-                text = "道家小六壬",
-                fontSize = 34f,
-                lineHeight = 46f,
-                letterSpacing = 10.2f,
-                serif = true,
-                color = KY_INK,
-                modifier = Modifier.padding(top = 18.dp).graphicsLayer { alpha = textA },
-            )
-            Text_(
-                text = "基于邵一尘老师 · 道家小六壬所作",
-                fontSize = 12.5f,
-                lineHeight = 20f,
-                letterSpacing = 0.75f,
-                serif = true,
-                color = KY_DIM,
-                modifier = Modifier.padding(top = 11.dp).graphicsLayer { alpha = textA },
-            )
-            Box(
-                modifier = Modifier
-                    .padding(top = 18.dp)
-                    .width(44.dp)
-                    .height(1.dp)
-                    .background(KY_ACCENT_LINE)
-                    .graphicsLayer { alpha = textA }
-            )
-            Text_(
-                text = "无事不卦 · 心动即卦 · 一事不二卦",
-                fontSize = 16f,
-                lineHeight = 26f,
-                letterSpacing = 2.6f,
-                serif = true,
-                color = KY_INK,
-                modifier = Modifier.padding(top = 16.dp).graphicsLayer { alpha = textA },
-            )
+            /* 上部品牌区：渐隐天轴线 + 星点 + 光学居中标题 + 克制副题 */
             Column(
-                modifier = Modifier.padding(top = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    alpha = brandA.value * textA
+                    translationY = brandY.value
+                },
             ) {
-                listOf(
-                    "问题要具体：问什么，卦就答什么",
-                    "越拆细越容易错 —— 够用即止",
-                    "结果只到「参考」层级，决定权在你",
-                ).forEach { line ->
-                    Text_(
-                        text = line,
-                        fontSize = 12f,
-                        lineHeight = 24f,
-                        serif = true,
-                        color = KY_DIM,
-                        modifier = Modifier.graphicsLayer { alpha = textA },
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(26.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                1f to KY_ACCENT_LINE,
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(top = 1.dp)
+                        .size(3.5.dp)
+                        .background(KY_ACCENT, CircleShape)
+                )
+                Text_(
+                    text = "道家小六壬",
+                    fontSize = 36f,
+                    lineHeight = 48f,
+                    letterSpacing = 10.5f,
+                    serif = true,
+                    color = KY_INK,
+                    /* 末字自带一个字距留白，左补半个字距实现光学居中 */
+                    modifier = Modifier.padding(start = 5.25.dp, top = 18.dp),
+                )
+                Text_(
+                    text = "基于邵一尘老师 · 道家小六壬所作",
+                    fontSize = 11.5f,
+                    lineHeight = 19f,
+                    letterSpacing = 1.2f,
+                    serif = true,
+                    color = KY_DIM2,
+                    modifier = Modifier.padding(top = 10.dp).graphicsLayer { alpha = 0.82f },
+                )
+            }
+            /* 短渐隐分隔线 + 品牌收束箴言（方案 A：三条操作说明移出开屏） */
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    alpha = mottoA.value * textA
+                    translationY = mottoY.value
+                },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 20.dp)
+                        .width(34.dp)
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                0f to Color.Transparent,
+                                0.5f to KY_ACCENT_LINE,
+                                1f to Color.Transparent,
+                            )
+                        )
+                )
+                Text_(
+                    text = "无事不卦 · 心动即卦 · 一事不二卦",
+                    fontSize = 14.5f,
+                    lineHeight = 24f,
+                    letterSpacing = 2.4f,
+                    serif = true,
+                    color = KY_INK,
+                    modifier = Modifier.padding(start = 1.2.dp, top = 16.dp),
+                )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.weight(1f))
 
-            /* 飞行前：按钮就在版面上（玻璃面 + 呼吸）；飞起来以后这里留空位 */
-            Box(modifier = Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+            /* 阵眼交互区：78dp 容器居中承载外围同心呼吸星轨环 + 58dp 液态玻璃玄珠圆钮 */
+            Box(modifier = Modifier.size(78.dp), contentAlignment = Alignment.Center) {
+                /* 外围星轨环与极淡聚光：待机时随圆钮轻呼吸，点击瞬间 220ms 向外扩散淡出 */
+                if (!tapped || t <= 220f) {
+                    val haloAlpha = if (!tapped) {
+                        enterOpacity * (0.65f + 0.35f * breathNorm)
+                    } else {
+                        (1f - haloExitE).coerceIn(0f, 1f)
+                    }
+                    val haloScale = if (!tapped) {
+                        (0.92f + 0.08f * enterOpacity) * (1f + 0.045f * breathNorm)
+                    } else {
+                        1f + 0.40f * haloExitE
+                    }
+                    val haloShiftY = if (!tapped) enterShift else 0f
+                    Box(
+                        modifier = Modifier
+                            .size(78.dp)
+                            .graphicsLayer {
+                                alpha = haloAlpha
+                                translationY = haloShiftY
+                                scaleX = haloScale
+                                scaleY = haloScale
+                            }
+                            .drawBehind {
+                                softGlow(
+                                    size.width / 2f,
+                                    size.height / 2f,
+                                    size.width * 0.62f,
+                                    KY_ACCENT,
+                                    if (Skin.dark) 0.16f else 0.10f,
+                                    12,
+                                )
+                            }
+                            .border(
+                                0.85.dp,
+                                KY_ACCENT.copy(alpha = if (Skin.dark) 0.26f else 0.22f),
+                                CircleShape,
+                            )
+                    )
+                }
+
                 if (t <= MS_MOTION) {
                     Box(
                         modifier = Modifier
@@ -355,11 +454,16 @@ private fun SplashContent(screenW: Float, screenH: Float) {
                             .tapNoIndication { startEnter() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        /* 面：早期版本 linear-gradient(168deg, rgba(255,255,255,.56), rgba(255,255,255,.22))
-                           → 点下去先变成主题色（旧 .sl-go.ink），形变时再褪回玻璃（旧 .sl-go.glass） */
+                        /* 面：通透液态玻璃 → 点下去瞬切主题色，形变时再褪回玻璃 */
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .drawBehind {
+                                    if (!tapped && !Skin.dark) {
+                                        /* 浅底垫一层极淡暗晕，让玻璃边缘立得住 */
+                                        softGlow(size.width / 2f, size.height * 0.56f, size.width * 0.72f, Color(0f, 0f, 0f), 0.10f, 10)
+                                    }
+                                }
                                 .background(
                                     if (tapped) KY_ACCENT else veil(0f),
                                     CircleShape,
@@ -371,23 +475,33 @@ private fun SplashContent(screenW: Float, screenH: Float) {
                                     .fillMaxSize()
                                     .background(
                                         Brush.linearGradient(
-                                            listOf(veil(0.56f), veil(0.22f))
+                                            listOf(veil(0.58f), veil(0.22f))
+                                        ),
+                                        CircleShape,
+                                    )
+                            )
+                            /* 顶部柔和反光高光层 */
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0f to Color(1f, 1f, 1f, if (Skin.dark) 0.18f else 0.65f),
+                                            0.42f to Color.Transparent,
                                         ),
                                         CircleShape,
                                     )
                             )
                         }
-                        /* 边：1px 白 .55；内受光：顶上一条很细的高光（旧 inset 0 1px 0 rgba(255,255,255,.92)） */
+                        /* 去掉双层硬实线，保留单层精致外描边 */
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .border(Skin.borderW, KY_CARD_LINE, CircleShape)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(1.5.dp)
-                                .border(Skin.borderW, KY_CARD_LINE, CircleShape)
+                                .border(
+                                    Skin.borderW,
+                                    if (Skin.dark) Color(1f, 1f, 1f, 0.28f) else Color(1f, 1f, 1f, 0.85f),
+                                    CircleShape,
+                                )
                         )
                         if (arrowA > 0f) {
                             Box(modifier = Modifier.graphicsLayer { alpha = arrowA }) {
@@ -398,29 +512,29 @@ private fun SplashContent(screenW: Float, screenH: Float) {
                 }
             }
 
-            if (!tapped) {
-                Row(
-                    modifier = Modifier
-                        .padding(top = 18.dp)
-                        .graphicsLayer {
-                            alpha = enterOpacity * textA
-                            translationY = enterY.value
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(modifier = Modifier.width(40.dp).height(1.dp).background(KY_ACCENT.copy(alpha = 0.24f)))
-                    Text_(
-                        text = "点击进入",
-                        fontSize = 11.5f,
-                        lineHeight = 18f,
-                        letterSpacing = 3.2f,
-                        color = KY_DIM,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                    Box(modifier = Modifier.width(40.dp).height(1.dp).background(KY_ACCENT.copy(alpha = 0.24f)))
-                }
+            /* 去掉生硬左右 40dp 实线，改为极克制宽字距纯字提示 */
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp)
+                    .height(18.dp)
+                    .graphicsLayer {
+                        alpha = if (tapped) 0f else enterOpacity * textA
+                        translationY = enterY.value
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text_(
+                    text = "点击进入",
+                    fontSize = 11.5f,
+                    lineHeight = 18f,
+                    letterSpacing = 4.2f,
+                    serif = true,
+                    color = KY_DIM2,
+                    modifier = Modifier.padding(start = 4.2.dp),
+                )
             }
-            Spacer(modifier = Modifier.weight(1f))
+
+            Spacer(modifier = Modifier.height(bottomRoom.dp))
         }
 
         /* 形变段：同一块东西从天上长到输入卡的位置。底层主题色按 glassMix 褪掉，
@@ -462,14 +576,24 @@ private fun SplashContent(screenW: Float, screenH: Float) {
            位移用「极慢起手」的 cubic-bezier(.62,.02,.28,1)，**透明度另走一条 ease-out**
            （早先提过：透明度若也走那条曲线，方框成形时小球还是全透明的，等于没淡入）。 */
         if (tapped && t >= 860f && t <= 1600f) {
-            val seedW = 42f * den
+            /* 与 YiParts.GoButton 真正的玻璃圆尺寸（36dp）完全一致；Session.sendRect 是外层 48dp 热区，
+               按中心对齐换算左上角，保证落地时与真正提交按钮 1:1 完美重合。 */
+            val seedW = 36f * den
             val p = ((t - 860f) / MS_SEED).coerceIn(0f, 1f)
             val eS = bezier(floatArrayOf(0.62f, 0.02f, 0.28f, 1f), p)
-            val sx0 = cardX + cardW / 2f - seedW / 2f
-            val sy0 = cardY + cardH - seedW - 9f * den
             val sTarget = Session.sendRect
-            val txT = (sTarget?.get(0) ?: (cardX + cardW - seedW - 16f * den))
-            val tyT = (sTarget?.get(1) ?: (cardY + cardH - seedW - 13f * den))
+            val txT = if (sTarget != null && sTarget.size >= 4) {
+                sTarget[0] + (sTarget[2] - seedW) / 2f
+            } else {
+                cardX + cardW - seedW - 22f * den
+            }
+            val tyT = if (sTarget != null && sTarget.size >= 4) {
+                sTarget[1] + (sTarget[3] - seedW) / 2f
+            } else {
+                cardY + cardH - seedW - 19f * den
+            }
+            val sx0 = cardX + cardW / 2f - seedW / 2f
+            val sy0 = tyT
             val sLeft = sx0 + (txT - sx0) * eS
             val sTop = sy0 + (tyT - sy0) * eS
             val op0 = 1f
@@ -486,16 +610,16 @@ private fun SplashContent(screenW: Float, screenH: Float) {
                     .graphicsLayer { alpha = sOp }
                     .drawBehind {
                         /* 浅底上白球边界会糊掉：底下垫一圈很淡的暗晕，边才立得住（早期版本靠投影） */
-                        softGlow(size.width / 2f, size.height / 2f, size.width * 0.82f, Color(0f, 0f, 0f), 0.16f, 10)
+                        softGlow(size.width / 2f, size.height / 2f, size.width * 0.82f, Color(0f, 0f, 0f), 0.14f, 10)
                     }
                     .background(
-                        Brush.linearGradient(listOf(veil(0.96f), veil(0.74f))),
+                        Brush.linearGradient(listOf(veil(0.92f), veil(0.68f))),
                         CircleShape,
                     )
-                    .border(1.2.dp, KY_CARD_LINE, CircleShape),
+                    .border(Skin.borderW, KY_CARD_LINE, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                ArrowGlyph(Color(0.06f, 0.06f, 0.07f, 0.5f))
+                ArrowGlyph(KY_INK.copy(alpha = 0.72f))
             }
         }
     }

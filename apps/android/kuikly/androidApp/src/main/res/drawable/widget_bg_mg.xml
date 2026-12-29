@@ -4,8 +4,8 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="315"
-                android:endColor="#C9140C08"
-                android:startColor="#BA2B1C14" />
+                android:endColor="#140C08"
+                android:startColor="#2B1C14" />
             <corners android:radius="24dp" />
         </shape>
     </item>

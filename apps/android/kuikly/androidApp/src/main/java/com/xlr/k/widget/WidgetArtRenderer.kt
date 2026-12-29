@@ -165,7 +165,7 @@ internal object WidgetArtRenderer {
         pal: WidgetPalette,
     ) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        // 右下极柔和尾韵漫射（主体透光与左上高光由 XML layer-list 负责，不重洗底色）
+        // 右下加一层柔和漫射，避免盖住底板和左上高光。
         val rBR = maxOf(w, h) * 0.72f
         p.shader = RadialGradient(
             w * 0.92f, h * 0.92f, rBR.coerceAtLeast(16f),
@@ -505,10 +505,10 @@ internal object WidgetArtRenderer {
         pal: WidgetPalette,
     ) {
         val chart = WidgetSongAtlas.load(ctx)
-        // 圆心略上提并微收半径，确保外环「井」「斗」上下都与眉栏、断辞行留出干净呼吸空白
+        // 外环占短边约七成，顶部留给时辰，底部留给问事入口。
         val cx = w * 0.51f
-        val cy = h * 0.482f
-        val radius = min(w, h) * 0.200f
+        val cy = h * 0.49f
+        val radius = min(w, h) * 0.30f
 
         val rot = (zi.coerceIn(1, 12) - 9) * (Math.PI / 6.0) - 0.14
         val cosR = cos(rot)
