@@ -1,1 +1,1 @@
-{"batch": 3, "actions": [["tap", 160, 810], ["tap", 539, 2214], ["wait", 8], ["shot"], ["wait", 3], ["shot"]]}
+{"batch": 4, "actions": [["keyevent", 4], ["wait", 3], ["shot"]]}
