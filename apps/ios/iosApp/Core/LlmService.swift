@@ -214,6 +214,7 @@ enum LlmService {
         cfg: LlmConfig,
         sys: String,
         user: String,
+        onAccepted: (@MainActor () -> Void)? = nil,
         onText: @escaping @MainActor (String) -> Void
     ) async throws -> String {
         let req = try makeRequest(cfg: cfg, sys: sys, user: user, stream: true)
@@ -227,6 +228,8 @@ enum LlmService {
             throw NSError(domain: "XLR", code: http.statusCode,
                           userInfo: [NSLocalizedDescriptionKey: "接口返回 HTTP \(http.statusCode)：\(errBody.prefix(200))"])
         }
+        try Task.checkCancellation()
+        await onAccepted?()
         var stream = ReadingStream()
         var lastEmit = Date.distantPast
         do {
@@ -250,8 +253,9 @@ enum LlmService {
         }
     }
 
-    static func chatOnce(cfg: LlmConfig, sys: String, user: String) async throws -> String {
-        let req = try makeRequest(cfg: cfg, sys: sys, user: user, stream: false)
+    static func chatOnce(cfg: LlmConfig, sys: String, user: String, timeout: TimeInterval = 120) async throws -> String {
+        var req = try makeRequest(cfg: cfg, sys: sys, user: user, stream: false)
+        req.timeoutInterval = timeout
         let (data, response) = try await URLSession.shared.data(for: req)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             let body = String(data: data, encoding: .utf8) ?? ""

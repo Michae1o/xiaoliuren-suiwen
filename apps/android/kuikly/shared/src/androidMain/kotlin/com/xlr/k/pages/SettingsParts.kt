@@ -43,7 +43,6 @@ import kotlinx.coroutines.launch
 
 /* 设置（旧 apps/mobile-web/src/components/SettingsScreen.jsx）
    早期版本是一页式：左栏点哪一栏、右栏 scrollIntoView 滚到那一段。
-   ★ 口径（第二次改）：**顶上横排几个栏位，点到哪个就切哪个**，
      要丝滑过渡，**不要总览页**。所以这里是「顶栏 tab + 内容切换」，六个栏各自一份内容。 */
 
 internal data class SetPage(val k: String, val n: String)
@@ -140,7 +139,6 @@ internal fun SettingsOverlay() {
     var swipeVel by remember { mutableStateOf(0f) }
 
     /* 邻栏预挂：每次切栏后隔一拍再挂（别跟淡入/换主体抢同一帧）。
-       ⚠ ——那是新栏**第一次组合**
        挡了一帧。提前把左右邻栏挂在屏外一格，滑的时候它已经画好了，翻过去是现成的。
        ⚠ 这里**不要先置 null**：滑动切栏刚用完邻栏，立刻清掉会让居中那格在换主体前消失一帧
          ⇒ 屏幕上闪一下上一页。直接覆盖成新邻栏即可。 */
@@ -218,7 +216,7 @@ internal fun SettingsOverlay() {
         /* 顶栏 tab：一行六格，选中项下面一条强调色细条（滑过去） */
         Column(modifier = Modifier.fillMaxWidth()) {
             /* ⚠ 指示条位置**别用坐标反推**：Kuikly 里 positionInRoot/positionInParent 拿到的是相对
-               各自父容器的值，Row 的 8dp 内边距一掺进来就整体偏 7dp。
+               没和上面的字对齐」，实测中心差 21px ≈ 7dp）。
                改成：六格等宽（weight 1f，行内不留边距）⇒ 第 i 格的中心 = 行宽/6*(i+0.5)，
                指示条宽取**文字实测宽**、按这个中心摆，天然压在字下方。 */
             var rowW by remember { mutableStateOf(0f) }
@@ -260,7 +258,6 @@ internal fun SettingsOverlay() {
                 }
             }
             /* 指示条：第 i 格中心 − 文字半宽 ⇒ 压在这格文字正下方。
-               ★
                  ⇒ 不做「当帧瞬移」，也不做原来那 280ms 慢悠悠：**短时长 + 强 ease-out**
                     （KY_EASE_OUT = cubic-bezier(.22,1,.36,1)：起手就把大部分路走完，尾巴轻轻收住），
                     看上去是被手带过去、拖一下停稳，而不是「等页面切完才慢慢挪」。 */
@@ -456,7 +453,6 @@ internal fun SetField(value: String, onChange: (String) -> Unit, hint: String = 
             .padding(horizontal = 12.dp, vertical = 9.dp)
     ) {
         /* 占位文字得自己画：Kuikly 的 BasicTextField 没有 placeholder 参数。
-           ★ 此前报「输入框里的字显示不全」：框高固定 42 - 上下各 9 = 内容只有 24dp，
             占位字一换行就被 .clip() 切掉第二行（截图上是「复盘要用它」的「它」只露上半截）。
             口径＝任何时候都只显示一行 ⇒ 占位字 maxLines=1、输入本身 singleLine=true。 */
         if (value.isEmpty() && ph.isNotEmpty()) {

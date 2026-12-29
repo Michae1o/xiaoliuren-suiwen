@@ -103,6 +103,8 @@ final class AppSession: ObservableObject {
         ask.refreshClock()
         refreshGreeting()
         skin.sync(to: ask)
+        syncFromWidgetIfNeeded()
+        syncLatestCaseToWidget()
 
         readingJobs.onChange = { [weak self] id, progress in self?.readingChanged(id, progress) }
         installObservers()
@@ -242,6 +244,7 @@ final class AppSession: ObservableObject {
 
     func refreshDrawer() {
         drawer.load(noModel: !hasModelConfigured)
+        syncLatestCaseToWidget()
     }
 
     func openDrawer() {
@@ -260,21 +263,153 @@ final class AppSession: ObservableObject {
     func openReading(_ url: URL) {
         guard let id = ReadingLink.recordID(url), let record = RecStore.record(id: id),
               (record["deleted"] ?? "").isEmpty else { return }
+        if currentRecId != id || currentCast == nil || currentCtx == nil {
+            guard let reading = ReadingPrompt.castAndContextFromRecord(record) else {
+                showToast("这一卦的排盘资料不完整。")
+                return
+            }
+            restoreReading(record, id: id, cast: reading.cast, context: reading.context)
+        }
+
+        xlrEndEditing()
         showSplash = false
+        splashExiting = false
         showGuide = false
         cardReveal = true
         showSettings = false
-        drawer.trashPage = false
-        drawer.exitSelect()
-        drawer.tab = "cases"
-        drawer.ruleId = ""
-        drawer.q = ""
-        openDrawer()
-        drawer.detailId = id
+        castFxPlaying = false
+        skinMenu.open = false
+        drawer.open = false
+        recall.report = nil
+        PickerCenter.shared.finish(cancelled: true)
+        swipeUnlocked = true
+        page = 2
+        pushTopBar()
+        if UIApplication.shared.applicationState == .active {
+            generateFollowSuggestionsIfNeeded()
+        }
+    }
+
+    private func restoreReading(_ record: RawRec, id: String, cast: CastResult, context: JudgeContext) {
+        clearReading()
+        currentRecId = id
+        currentCast = cast
+        currentCtx = context
+        currentBlocks = JudgeEngine.buildBlocks(context)
+
+        let savedAnswer = record["duanci"] ?? ""
+        if record["ans"] == "model" {
+            output.modelText = savedAnswer
+            modelDone = true
+            modelStatus = "模型已解"
+        } else {
+            quickText = savedAnswer
+            let progress = readingJobs.progress(id)
+            if let draft = progress?.draft ?? ReadingDraft.load(id) {
+                output.modelText = draft.text
+                modelError = draft.note
+                readingPending = !draft.ticket.isEmpty
+                if progress == nil && !draft.text.isEmpty {
+                    modelStatus = "解卦尚未完成"
+                }
+            }
+            if progress?.phase.running == true { readingPhase = .start() }
+        }
+
+        output.followItems = RecStore.decodeThread(record["thread"]).map { (q: $0[0], a: $0[1]) }
+        if let pending = drawer.activity.pending[id] {
+            output.followItems.append((q: pending.question, a: pending.answer))
+            followBusy = true
+        } else if let error = drawer.activity.followErrors[id] {
+            followNote = error.message
+            output.followInput = error.question
+        }
+    }
+
+    // MARK: - 小组件同步与 Deep Link
+
+    func syncLatestCaseToWidget() {
+        guard let latest = RecStore.load().last else {
+            WidgetSharedStore.saveLatestCase(nil)
+            return
+        }
+        let guaRaw = latest["gua"] ?? ""
+        let palaces = guaRaw
+            .components(separatedBy: CharacterSet(charactersIn: "·　 "))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { JudgeData.gong.contains($0) }
+        guard palaces.count >= 3 else { return }
+        let zi = max(1, min(12, Int(latest["zi"] ?? "") ?? JudgeEngine.ziOf(hour: Calendar.current.component(.hour, from: Date()))))
+        let ziName = JudgeData.zhi[zi - 1]
+        let hasModel = !(latest["ans"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        WidgetSharedStore.saveLatestCase(WidgetCaseSnapshot(
+            id: latest["id"] ?? "",
+            q: latest["q"] ?? "",
+            gua: guaRaw,
+            g1: palaces[0],
+            g2: palaces[1],
+            g3: palaces[2],
+            zi: zi,
+            ziName: ziName,
+            cat: latest["cat"] ?? "",
+            quickBrief: WidgetDivination.cleanQuickBrief(latest["duanci"] ?? "", maxChars: 36),
+            stamp: latest["t"] ?? "",
+            jxGrade: WidgetJxGrade.of(palace: palaces[2]),
+            statusBadge: hasModel ? "模型已解" : "本机速断"
+        ))
+    }
+
+    /// 回到前台或打开深链时：双向承接用户在小组件上切换的皮肤。
+    func syncFromWidgetIfNeeded() {
+        if let changedSkin = WidgetSharedStore.consumeWidgetSkinChange(),
+           changedSkin != skin.cur,
+           SkinDef.all.contains(where: { $0.key == changedSkin }) {
+            applySkin(changedSkin)
+        }
+    }
+
+    func handleWidgetURL(_ url: URL) {
+        guard let route = WidgetDeepLink.parse(url) else { return }
+        syncFromWidgetIfNeeded()
+        xlrEndEditing()
+        showSplash = false
+        splashExiting = false
+        cardReveal = true
+        showGuide = false
+        showSettings = false
+        drawer.open = false
+
+        switch route {
+        case .now:
+            ask.resetToClockMode()
+            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.28)) {
+                page = 0
+            }
+            pushTopBar()
+
+        case .ask:
+            ask.resetToClockMode()
+            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) {
+                page = 0
+            }
+            pushTopBar()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in
+                self?.ask.requestAskFocus()
+            }
+
+        case let .recent(id):
+            openDrawer()
+            if !id.isEmpty, RecStore.record(id: id) != nil {
+                drawer.detailId = id
+            }
+        }
     }
 
     func readingEnteredBackground() { readingJobs.enteredBackground() }
-    func readingBecameActive() { readingJobs.becameActive(cfg: llmCfg) }
+    func readingBecameActive() {
+        readingJobs.becameActive(cfg: llmCfg)
+        if page == 2 { generateFollowSuggestionsIfNeeded() }
+    }
 
     // MARK: - 起卦主流程（1:1 对齐 RootPage.kt tryCast + CastFx + doCast）
 
@@ -359,10 +494,9 @@ final class AppSession: ObservableObject {
     }
 
     private func clearReading() {
-        suggestionTask?.cancel()
+        resetFollowSuggestions()
         readingPhase = .idle
         readingPending = false
-        suggesting = false
         followBusy = false
         currentRecId = ""
         currentCtx = nil
@@ -376,7 +510,6 @@ final class AppSession: ObservableObject {
         output.followInput = ""
         followNote = ""
         output.followItems = []
-        followSuggestions = []
     }
 
     func resetToAsk() {
@@ -470,8 +603,8 @@ final class AppSession: ObservableObject {
             readingPhase = .idle
             modelDone = progress.phase == .completed
             modelStatus = progress.summary
-            if modelDone, let ctx = currentCtx, UIApplication.shared.applicationState == .active {
-                generateFollowSuggestions(ctx: ctx, duanci: progress.draft.text)
+            if UIApplication.shared.applicationState == .active {
+                generateFollowSuggestionsIfNeeded()
             }
         }
     }
@@ -487,15 +620,31 @@ final class AppSession: ObservableObject {
         }
     }
 
-    private func generateFollowSuggestions(ctx: JudgeContext, duanci: String) {
+    private func resetFollowSuggestions() {
+        suggestionTask?.cancel()
+        suggestionTask = nil
+        suggesting = false
+        followSuggestions = []
+    }
+
+    private func generateFollowSuggestionsIfNeeded() {
         let cfg = llmCfg
-        guard LlmService.missing(cfg).isEmpty else { return }
+        let duanci = output.modelText
+        guard modelDone, let ctx = currentCtx, !currentRecId.isEmpty,
+              !duanci.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              output.followItems.isEmpty, followSuggestions.isEmpty, suggestionTask == nil,
+              LlmService.missing(cfg).isEmpty else { return }
         let bg = ctx.bg.isEmpty ? "" : "背景：\(ctx.bg)\n"
         let prompt = "所问：\(ctx.q)\n\(bg)卦象：\(ctx.g1) · \(ctx.g2) · \(ctx.g3)\n断辞摘要：\n\(duanci.prefix(700))"
         let recId = currentRecId
         suggesting = true
         suggestionTask = Task {
-            defer { if self.currentRecId == recId { self.suggesting = false } }
+            defer {
+                if !Task.isCancelled && self.currentRecId == recId {
+                    self.suggestionTask = nil
+                    self.suggesting = false
+                }
+            }
             guard let raw = try? await LlmService.chatOnce(cfg: cfg, sys: LlmService.followSuggestSys, user: prompt) else { return }
             guard !Task.isCancelled, self.currentRecId == recId, self.output.followItems.isEmpty else { return }
             self.followSuggestions = ModelReply.suggestions(raw)
@@ -553,9 +702,7 @@ final class AppSession: ObservableObject {
         drawer.activity.pending[recId] = .init(question: q)
         drawer.activity.followErrors[recId] = nil
         if recId == currentRecId {
-            suggestionTask?.cancel()
-            suggesting = false
-            followSuggestions = []
+            resetFollowSuggestions()
             if source == .reading { xlrEndEditing(); output.followInput = "" }
             followNote = ""
             followBusy = true

@@ -49,7 +49,6 @@ internal val KY_SURFACE2: Color get() = Skin.def.surface2
 internal val KY_ON_ACCENT: Color get() = Skin.def.onAccent
 
 /* 主按钮（贰页「看断辞」／叁页「让模型解卦」）上的字色。
-   这两颗按钮的面是玻璃底（渲染出来≈页面底色，截图实测：
    黑白是 #EFEFEF 上压白字、黑夜是 #131316 上压 #131316 的字，两处都沉进背景看不清），
    所以字要跟着「压在底色上的墨色」走。
    ★ 卡通那支「实心 accent ⇒ onAccent」随 2026-11-09 下架一起没了，现在恒为墨色。 */

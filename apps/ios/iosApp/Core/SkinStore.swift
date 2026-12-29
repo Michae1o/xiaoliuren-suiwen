@@ -195,6 +195,7 @@ final class SkinStore: ObservableObject {
            !Self.darkSkins.contains(p) {
             prevLight = p
         }
+        WidgetSharedStore.saveSkin(cur)
     }
 
     func apply(_ key: String) {
@@ -205,6 +206,7 @@ final class SkinStore: ObservableObject {
         if !isDark { prevLight = key }
         KVStore.put(Self.keySkin, key)
         KVStore.put(Self.keyPrevLight, prevLight)
+        WidgetSharedStore.saveSkin(key)
     }
 
     func toggleDayNight() {

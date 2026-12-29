@@ -56,7 +56,7 @@ import com.tencent.kuikly.compose.ui.platform.LocalDensity
 import com.tencent.kuikly.compose.ui.unit.dp
 
 /* 判定词色 = 主题强调色的 180° 补色（明度按卡片底调到可读）。
- * 黑白皮肤没有色相（口径「一个色相都不要」）⇒ 补色转回它自己 ⇒ 直接返回 accent 本身。 */
+ * 黑白皮肤没有色相⇒ 补色转回它自己 ⇒ 直接返回 accent 本身。 */
 internal fun jycOf(accent: Color): Color {
     val r = accent.red
     val g = accent.green
@@ -502,33 +502,52 @@ internal suspend fun askNow(ctx: Context, blocks: List<Block>) {
     Session.followReady = false      /* 早期版本是答完才 show:true；重解一次先收回 */
     Session.askStat = ""             /* 免得「解卦中」时还挂着上一轮的用时 */
     val t0 = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()
+    var writingReported = false
+    var finishedCleanly = false
+    Platform.readingLiveUpdate?.invoke(recordId, "started", t0)
     try {
         val user = "请按格式解这一卦：\n\n" + com.xlr.k.judge.plainAll(ctx, blocks)
+        Platform.readingLiveUpdate?.invoke(recordId, "submitted", t0)
         /* 流式：每来一段就把「已累计全文」写回界面（早期版本就是这个观感） */
+        var streamedText = ""
         val out = askModelStream(cfg, com.xlr.k.judge.SYS, user) { t ->
+            streamedText = t
+            if (!writingReported && t.isNotBlank()) {
+                writingReported = true
+                Platform.readingLiveUpdate?.invoke(recordId, "writing", t0)
+            }
             if (isCurrent()) Session.askAnswer = t
         }
-        /* 解卦途中换了卦：这一趟的文字与落款都不算当前这一卦的，丢掉 */
-        if (!isCurrent()) return
-        val answer = out.trim().ifEmpty { Session.askAnswer.trim() }
+        val answer = out.trim().ifEmpty { streamedText.trim() }.ifEmpty { if (isCurrent()) Session.askAnswer.trim() else "" }
         if (answer.isBlank()) {
-            Session.askErr = "模型没有返回断辞。"
+            if (isCurrent()) Session.askErr = "模型没有返回断辞。"
+            Platform.readingLiveUpdate?.invoke(recordId, "interrupted", t0)
+            finishedCleanly = true
             return
         }
+        /* 哪怕途中换了新卦，上一卦的断辞也照常写回原记录，并在通知/胶囊里提示「断辞已保存」 */
+        RecStore.updateDuanci(recordId, answer, model = true)
+        Platform.readingLiveUpdate?.invoke(recordId, "completed", t0)
+        finishedCleanly = true
+        if (!isCurrent()) return
         Session.askAnswer = answer
         Session.askModelLabel = cfg.model
         /* 旧 modelAskCore L137：`模型 <model> · 用时 <sec> 秒 · 连接方式：<直连/本地中转>` */
         val sec = ((kotlinx.datetime.Clock.System.now().toEpochMilliseconds() - t0) / 100.0).toInt() / 10.0
         Session.askStat = "模型 " + cfg.model + " · 用时 " + sec + " 秒 · 连接方式：" +
             (if (cfg.wire == "proxy") "本地中转" else "浏览器直连")
-        /* 断辞写回卦例本那一条（早期版本 updateCaseDuanci + markModelAnswered） */
-        RecStore.updateDuanci(recordId, answer, model = true)
         Session.followReady = true     /* 答完 ⇒ 「接着问」出现 */
     } catch (e: Throwable) {
-        if (e is kotlinx.coroutines.CancellationException) throw e
+        if (e is kotlinx.coroutines.CancellationException) {
+            if (!finishedCleanly) Platform.readingLiveUpdate?.invoke(recordId, "interrupted", t0)
+            throw e
+        }
+        Platform.readingLiveUpdate?.invoke(recordId, "interrupted", t0)
+        finishedCleanly = true
         if (!isCurrent()) return       /* 换卦了：别把上一趟的错贴到新卦上 */
         if (Session.askAnswer.isBlank()) Session.askErr = e.message ?: "解卦失败" else Session.askErr = e.message ?: ""
     } finally {
+        if (!finishedCleanly) Platform.readingLiveUpdate?.invoke(recordId, "dismissed", t0)
         if (isCurrent()) Session.askBusy = false
     }
 }
@@ -601,7 +620,7 @@ private fun Recap(ctx: Context, cast: Cast, onCopy: (() -> Unit)? = null) {
         ) {
             /* 标签 → 值 的间距照早期版本 CSS：`.recap-q{gap:10px}`、`.recap-row{gap:6px 20px}`、
                `.rw{gap:6px}` —— 也就是**标签紧贴自己的值**（6dp），两个「卦 / 时」小段之间空 20dp，
-               不再用 42dp 的固定标签槽。 */
+               而时字紧挨着当前时辰，布局都不统一」）。 */
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text_(text = "所问", fontSize = 11f, lineHeight = 19f, letterSpacing = 1.54f, color = KY_DIM2)
                 Spacer(modifier = Modifier.width(10.dp))
@@ -671,7 +690,7 @@ private fun GhostSmall(label: String, onClick: () -> Unit = {}, modifier: Modifi
 }
 
 /* 断卦依据：**一张卡**，点表头 ⇒ 卡片整体拉长，里面的各组排下来（每组再单独展开）。
-   ⇒ 表头与内容放进同一个 Column 的同一张卡里，
+   然后各种依据展开的动画也没跟上」⇒ 表头与内容放进同一个 Column 的同一张卡里，
    高度变化走 AnimatedVisibility 的 expandVertically / shrinkVertically。 */
 @Composable
 private fun EvidenceCard(blocks: List<Block>, onHeaderH: (Int) -> Unit) {
@@ -815,7 +834,7 @@ private fun EvGroup(b: com.xlr.k.judge.Block) {
 
 
 /* ════════════════════════════════════════════════════════════════════════════════
-   断辞的滚动条
+   滚动条你都不会了？那种非线性的，丝滑的。」）
 
    早期版本真源：apps/mobile-web/src/data/phoneAnim.js → initScrollHint()
      · 3px 宽圆角墨条，颜色取 `--ink`（30%→19% 竖向渐变），跟九套皮肤走；

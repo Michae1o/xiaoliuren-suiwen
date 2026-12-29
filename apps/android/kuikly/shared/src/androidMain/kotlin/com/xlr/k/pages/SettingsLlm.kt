@@ -201,7 +201,6 @@ private fun LazyListScope.modelEditItem(open: Boolean, reducedMotion: Boolean, c
 }
 
 /* 设置 · 大模型（旧 SettingsScreen.jsx 的 #s-llm，五步向导）
-   ★ 口径：预设**不要列表**，要早期版本那种「一格一家」的贴片（legacy.css .provs/.prov：
      grid auto-fill minmax(148px,1fr) / gap 10px；名字 13.5px 600、注 11px dim2）；
      并且补上「拉取可用模型」。 */
 

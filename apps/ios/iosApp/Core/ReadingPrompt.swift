@@ -38,17 +38,30 @@ enum ReadingPrompt {
         return lines.joined(separator: "\n")
     }
 
-    static func contextFromRecord(_ rec: RawRec) -> JudgeContext? {
+    static func castAndContextFromRecord(_ rec: RawRec) -> (cast: CastResult, context: JudgeContext)? {
         guard let gua = rec["gua"], !gua.isEmpty else { return nil }
         let seg = gua.components(separatedBy: "　")
         let g = seg[0].components(separatedBy: "·").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard g.count >= 3, let zi = Int(rec["zi"] ?? ""), (1...12).contains(zi) else { return nil }
+        let palaces = Array(g.prefix(3))
+        let gi = palaces.compactMap { JudgeData.gong.firstIndex(of: $0) }
+        let storedHour = seg.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hourFromGua = storedHour.flatMap { hour in
+            JudgeData.zhi.firstIndex { hour == $0 || hour == $0 + "时" }.map { $0 + 1 }
+        }
+        guard gi.count == 3, let zi = Int(rec["zi"] ?? "") ?? hourFromGua,
+              (1...JudgeData.zhi.count).contains(zi) else { return nil }
         let cast = CastResult(
-            steps: [], zi: zi, gi: [], g: Array(g.prefix(3)),
-            ziName: seg.count > 1 ? seg[1].trimmingCharacters(in: .whitespaces) : "",
+            steps: [], zi: zi, gi: gi, g: palaces, ziName: JudgeData.zhi[zi - 1],
             mode: "clock", src: rec["src"] ?? "", clock: nil, lunar: nil
         )
-        return JudgeEngine.buildContext(q: rec["q"] ?? "", bg: rec["bg"] ?? "", catKey: rec["catKey"] ?? "general", cast: cast)
+        let context = JudgeEngine.buildContext(
+            q: rec["q"] ?? "", bg: rec["bg"] ?? "", catKey: rec["catKey"] ?? "general", cast: cast
+        )
+        return (cast, context)
+    }
+
+    static func contextFromRecord(_ rec: RawRec) -> JudgeContext? {
+        castAndContextFromRecord(rec)?.context
     }
 
     static func buildReviewUserPrompt(_ rec: RawRec) -> String {

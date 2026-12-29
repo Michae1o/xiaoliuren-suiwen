@@ -53,6 +53,8 @@ class MainActivity : AppCompatActivity() {
         }
         syncRecallNotificationSwitch()
         handleRecallNotificationIntent(intent)
+        handleWidgetIntent(intent)
+        com.xlr.k.widget.SuiwenWidgetUpdater.ensureDynamicShortcuts(applicationContext)
         com.xlr.k.pages.Platform.hourCycle = { detectAndroidHourCycle(applicationContext) }
         com.xlr.k.UpdHost.install(applicationContext)
         val container = findViewById<ViewGroup>(R.id.hr_container)
@@ -579,6 +581,8 @@ class MainActivity : AppCompatActivity() {
         com.xlr.k.pages.setRecallReminderForeground(true)
         RecallSystemReminder.refresh(this)
         syncRecallNotificationSwitch()
+        /* 小组件原地换肤后，主 App 回前台同步最新皮肤 */
+        com.xlr.k.pages.widgetSyncSkinFromHost(com.xlr.k.pages.widgetCurrentSkin())
         if (::delegator.isInitialized) delegator.onResume()
     }
 
@@ -596,6 +600,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleRecallNotificationIntent(intent)
+        handleWidgetIntent(intent)
     }
 
     private fun handleRecallNotificationIntent(intent: android.content.Intent?) {
@@ -604,6 +609,19 @@ class MainActivity : AppCompatActivity() {
             intent.removeExtra("xlr_recall_tap")
             com.xlr.k.pages.requestRecallReminderFromNotification(monthly)
         }
+    }
+
+    private fun handleWidgetIntent(intent: android.content.Intent?) {
+        val uri = intent?.data ?: return
+        if (!uri.scheme.equals("suiwen", ignoreCase = true)) return
+        val host = uri.host.orEmpty().lowercase()
+        when (host) {
+            "now", "" -> com.xlr.k.pages.requestWidgetRoute("now")
+            "ask" -> com.xlr.k.pages.requestWidgetRoute("ask")
+            "recent" -> com.xlr.k.pages.requestWidgetRoute("recent", uri.getQueryParameter("id").orEmpty())
+            else -> return
+        }
+        intent.data = null
     }
 
     internal fun syncRecallNotificationSwitch() {

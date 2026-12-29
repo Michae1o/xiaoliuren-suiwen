@@ -131,7 +131,7 @@ gh workflow run ios-sim.yml
 gh run watch
 ```
 
-真机未签名 IPA 在本次 Actions 的 Artifacts。参数 `sim=1` 会同时构建模拟器包。详见
+实机未签名 IPA 在本次 Actions 的 Artifacts。参数 `sim=1` 会同时构建模拟器包。详见
 [`apps/ios/README-IOS.md`](apps/ios/README-IOS.md)。
 
 ## 判据在哪、怎么改

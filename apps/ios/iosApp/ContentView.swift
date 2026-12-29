@@ -44,6 +44,7 @@ struct ContentView: View {
         .task(id: phase) { @MainActor in
             guard phase == .active else { return }
             session.readingBecameActive()
+            session.syncFromWidgetIfNeeded()
             do {
                 while !Task.isCancelled {
                     session.ask.refreshClock()
@@ -54,7 +55,13 @@ struct ContentView: View {
         .onChange(of: phase) { value in
             if value == .background { session.readingEnteredBackground() }
         }
-        .onOpenURL { session.openReading($0) }
+        .onOpenURL { url in
+            if WidgetDeepLink.parse(url) != nil {
+                session.handleWidgetURL(url)
+            } else {
+                session.openReading(url)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             if phase == .active { session.ask.refreshClock() }
         }

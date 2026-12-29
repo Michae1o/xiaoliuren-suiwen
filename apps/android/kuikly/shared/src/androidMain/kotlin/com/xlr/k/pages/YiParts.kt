@@ -408,7 +408,7 @@ internal fun AskCard(onCast: () -> Unit) {
                 .graphicsLayer { alpha = revOp }
                 .padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 8.dp)
         ) {
-            /* ★ （口径：第一行时卡片高度不变，到第二行才长高一行）：
+            /* ★
                字段高度 = 30dp + (行数-1) × 27.2dp，最多 4 行；下面是 30dp 的老空档，所以单行时总高仍是 60dp，
                与改动前完全一致，多一行就真长一行。
                ⚠ 更正 2026-10-31：之前记的「字段一高、下面整排按钮点不动」是**测量错误**——

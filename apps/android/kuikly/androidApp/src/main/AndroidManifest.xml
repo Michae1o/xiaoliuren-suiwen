@@ -4,6 +4,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16+ 实时更新（类灵动岛胶囊）非运行时权限；低版本系统自动忽略，不影响安装 -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- 后台解卦短时保活（Android 14+ shortService，低版本自动忽略） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SHORT_SERVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- app 内更新：要装自己下好的 APK（安卓 8+ 需显式声明，用户首次会看到系统「允许安装未知应用」） -->
@@ -45,7 +50,78 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="suiwen" />
+            </intent-filter>
         </activity>
+
+        <activity
+            android:name=".widget.SuiwenWidgetConfigActivity"
+            android:exported="true"
+            android:theme="@style/AppTheme">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".widget.SuiwenSmallWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_suiwen_small_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/suiwen_widget_info_small" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SuiwenWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_suiwen_medium_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.xlr.k.widget.ACTION_CYCLE_SKIN" />
+                <action android:name="com.xlr.k.widget.ACTION_SHICHEN_TICK" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/suiwen_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SuiwenLargeWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_suiwen_large_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/suiwen_widget_info_large" />
+        </receiver>
+
+        <service
+            android:name=".live.ReadingLiveService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
+        <receiver
+            android:name=".live.ReadingLiveDismissReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.xlr.k.live.ACTION_DISMISSED" />
+            </intent-filter>
+        </receiver>
 
         <!-- app 内更新：把 cacheDir/upd 里下好的 APK 以 content:// 交给系统安装器
              （N+ 用 file:// 会被系统直接拒；authority = 包名 + .upd，UpdHost 里同名） -->

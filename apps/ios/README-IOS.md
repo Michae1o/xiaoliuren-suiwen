@@ -20,7 +20,7 @@ gh workflow run ios-sim.yml -f sim=0
 gh run watch
 ```
 
-在当前运行的 Artifacts 下载真机包。参数 `sim=1` 另外构建模拟器包，`sim=2` 跑界面测试。
+在当前运行的 Artifacts 下载实机包。参数 `sim=1` 另外构建模拟器包，`sim=2` 跑界面测试。
 
 ## 开源判据
 

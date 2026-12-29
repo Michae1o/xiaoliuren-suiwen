@@ -3,7 +3,7 @@
 手机上的那一版。和桌面前端**不是**同一套代码：界面、动画、交互各写各的，判据逻辑另有一份 Kotlin 实现
 （`kuikly/shared/src/commonMain/kotlin/com/xlr/k/judge/`），语义与桌面那份对齐。
 
-iOS 构建说明见 [原生工程](../ios/README-IOS.md)。
+iOS 的 Swift 工程和构建说明在 [apps/ios](../ios/README-IOS.md)。
 
 ## 需要什么
 
@@ -47,13 +47,14 @@ cp keystore.properties.example keystore.properties   # 放在 apps/android/ 下
 
 | 路径 | 内容 |
 |---|---|
-| `kuikly/shared/src/commonMain/kotlin/com/xlr/k/pages/` | 安卓的状态、模型和协议层 |
+| `kuikly/shared/src/commonMain/kotlin/com/xlr/k/pages/` | 安卓状态、模型与协议层 |
 | `kuikly/shared/src/androidMain/kotlin/com/xlr/k/pages/` | 安卓那一套页面与组件（`YiPage` / `JiePage` / `Settings*` / `Splash*` …） |
 | `kuikly/shared/src/commonMain/kotlin/com/xlr/k/judge/` | 判据的 Kotlin 版：`JudgeData` / `Blocks` / `Extras` / `PromptData` |
 | `kuikly/androidApp/src/main/` | Android 宿主：Manifest、图标、`LlmHost`（存储与网络）、`UpdHost`（app 内更新） |
 | `scripts/gen-prompt.mjs` | 从 `apps/shared-judgment/src/prompt.js` 生成 `judge/PromptData.kt` |
 | `scripts/gen-fog.py` · `gen-dunhuang-fold-fog.py` | 生成雾气贴图（素材已在 `assets/` 里，改素材时才用） |
 
+八套皮肤在 `androidMain` / `iosMain` 的 `Skin.kt` 里（黑白、黑夜、梦幻、宣纸、青瓷、豆沙、敦煌、莫高窟）。
 
 ## 需要注意
 

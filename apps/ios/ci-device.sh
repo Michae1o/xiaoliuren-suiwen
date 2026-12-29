@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 主仓与加密备用任务共用的原生真机入口。只在 CI 的独立工作区中执行。
+# 主仓与加密备用任务共用的原生实机入口。只在 CI 的独立工作区中执行。
 set -euo pipefail
 cd "$(dirname "$0")"
 revision=${1:?expected commit}

@@ -7,9 +7,9 @@ import UIKit
 enum ReadingActivity {
     private typealias Live = Activity<ReadingAttributes>
 
-    private static func content(_ phase: ReadingActivityPhase) -> ActivityContent<ReadingAttributes.ContentState> {
+    private static func content(_ phase: ReadingActivityPhase, turn: Int = 0) -> ActivityContent<ReadingAttributes.ContentState> {
         // 进程被挂起后不会继续本地更新。过期后 UI 应引导用户回应用核对。
-        ActivityContent(state: .init(phase: phase),
+        ActivityContent(state: .init(phase: phase, turn: turn),
                         staleDate: phase.running ? Date().addingTimeInterval(60) : nil)
     }
 
@@ -40,16 +40,22 @@ enum ReadingActivity {
             defer { done() }
             switch phase {
             case .completed, .interrupted, .waiting:
-                // end 会立即撤下灵动岛。先展示完成态，再在锁屏短暂保留入口。
-                if phase == .completed && UIApplication.shared.applicationState == .background {
-                    await activity.update(content(phase))
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                let finalContent = content(phase, turn: activity.content.state.turn ?? 0)
+                // end 会立即撤下灵动岛。给用户留出点按时间，也为系统收尾留出一秒。
+                let app = UIApplication.shared
+                let hold = min(phase == .completed ? 5.0 : 2.0, app.backgroundTimeRemaining - 1)
+                if app.applicationState == .background && phase != .waiting && hold > 0 {
+                    await activity.update(finalContent)
+                    try? await Task.sleep(nanoseconds: UInt64(hold * 1_000_000_000))
+                    // 用户可能已回到卦例重试，复用了这条实时活动。
+                    guard activity.content.state.phase == phase else { return }
                 }
-                await activity.end(content(phase), dismissalPolicy: .after(Date().addingTimeInterval(30)))
+                await activity.end(finalContent, dismissalPolicy: .after(Date().addingTimeInterval(30)))
             case .dismissed:
                 await activity.end(nil, dismissalPolicy: .immediate)
             default:
-                await activity.update(content(phase))
+                let turn = (activity.content.state.turn ?? 0) + 1
+                await activity.update(content(phase, turn: turn))
             }
         }
     }

@@ -1,7 +1,7 @@
 import ActivityKit
 import Foundation
 
-// 只有本地卦例的入口、开始时间与阶段会离开应用进程。
+// 实时活动只接收本地卦例入口、开始时间和显示状态。
 enum ReadingActivityPhase: String, Codable, Hashable {
     case started, submitted, writing, completed, interrupted, waiting, dismissed
 
@@ -17,6 +17,8 @@ enum ReadingActivityPhase: String, Codable, Hashable {
 struct ReadingAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         let phase: ReadingActivityPhase
+        // 早期版本已在运行的活动没有此字段。它只控制北斗转角，不表示完成百分比。
+        var turn: Int?
     }
 
     let link: URL

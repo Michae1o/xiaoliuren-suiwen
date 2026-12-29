@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// 断辞正文排版 —— 逐条照 Android `DocView.kt` 的 `docBlocks` / `DocBlockView`
-/// （小程序 `pages/yi/yi.js` 也是同一套，三端口径一致）。
+
 ///
 /// 规则：
 ///   · 空行           ⇒ 段距 7
@@ -14,7 +14,7 @@ import UIKit
 ///   判词写法 `**判词**（括注）余下` ⇒ 判词判定色、括注 17/28 降灰、余下照常。
 ///
 /// ⚠ 之前这里是 `Text(r.duanci)` 直接贴原串，所以 `**暴雨**` 这种 markdown 标记原样露出来
-///   （用户 2026-11-10 点名）。
+///   。
 struct DocBlocksView: View {
     @ObservedObject var m: AskCardModel
     let raw: String

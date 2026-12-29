@@ -28,11 +28,17 @@ object LlmHost {
         com.xlr.k.pages.Platform.put = { k, v ->
             sp.edit().putString(k, v).apply()
             BackupHost.markDirty()
+            if (k == "xlr-cases" || k == "K_SKIN") {
+                com.xlr.k.widget.SuiwenWidgetUpdater.refreshAll(ctx.applicationContext)
+            }
         }
         com.xlr.k.pages.Platform.chat = { url, headers, body -> post(url, headers, body) }
         com.xlr.k.pages.Platform.list = { url, headers -> get(url, headers) }
         com.xlr.k.pages.Platform.streamStart = { url, headers, body -> streamStart(url, headers, body) }
         com.xlr.k.pages.Platform.streamRead = { id -> streamRead(id) }
+        com.xlr.k.pages.Platform.readingLiveUpdate = { recordId, phase, startedAt ->
+            com.xlr.k.live.ReadingLiveService.update(ctx.applicationContext, recordId, phase, startedAt)
+        }
         com.xlr.k.pages.Platform.version = BuildConfig.VERSION_NAME
         val dm = ctx.resources.displayMetrics
         com.xlr.k.pages.Platform.screenW = dm.widthPixels
@@ -217,7 +223,7 @@ object LlmHost {
         }
     }
 
-    /* ---------- 导出：让用户自己挑保存位置（系统「保存到…」面板） -------。走 SAF 的 ACTION_CREATE_DOCUMENT，
+    /* ---------- 导出：让用户自己挑保存位置（系统「保存到…」面板） ----------
        存哪儿由用户在系统面板里定（下载 / 文档 / U 盘 / 网盘都行），我们只负责把 JSON 写进去。
        ⚠ 结果回到 onActivityResult，写文件也在那一刻做 —— 内容先攥在这里，别指望 UI 还活着。 */
     private const val CREATE_REQ = 4712

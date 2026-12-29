@@ -16,6 +16,7 @@ settings:
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "15.0"
     SUIWEN_PRODUCT_BUNDLE_IDENTIFIER: cn.guatai.xiaoliuren.ios
+    XLR_APP_GROUP: group.$(SUIWEN_PRODUCT_BUNDLE_IDENTIFIER)
 
 targets:
   iosApp:
@@ -28,6 +29,7 @@ targets:
         excludes:
           - "Info.plist"
           - "PrivacyInfo.xcprivacy"
+          - "*.entitlements"
       # 开屏二十八宿星图素材（由 CI 从 androidApp/src/main/assets 复制到 iosApp/Assets，folder reference 整体打进 bundle）
       - path: Assets
         type: folder
@@ -42,6 +44,12 @@ targets:
         weak: true
       - target: ReadingWidget
         embed: true
+
+    entitlements:
+      path: iosApp/iosApp.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - $(XLR_APP_GROUP)
 
     settings:
       base:
@@ -61,7 +69,22 @@ targets:
     sources:
       - path: ReadingShared
       - path: ReadingWidget
-        excludes: ["Info.plist"]
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      # 判据唯一真源（直接共享 iosApp 纯 Swift 排盘与速断核心，不复制第二份）
+      - path: iosApp/Judge/JudgeData.swift
+      - path: iosApp/Judge/JudgeEngine.swift
+      - path: iosApp/Judge/QuickRead.swift
+      - path: iosApp/Core/WidgetBridge.swift
+      # 宋代二十八宿实测星表（同源唯一真源，含 CC BY-SA 4.0 署名文件，不复制第二份）
+      - path: Assets/huiguan-atlas
+        type: folder
+    entitlements:
+      path: ReadingWidget/ReadingWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - $(XLR_APP_GROUP)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SUIWEN_PRODUCT_BUNDLE_IDENTIFIER).ReadingWidget

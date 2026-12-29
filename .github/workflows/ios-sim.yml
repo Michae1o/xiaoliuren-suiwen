@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       sim:
-        description: '0 = 只编真机包 / 1 = 同时编模拟器包 / 2 = 仅模拟器界面检查'
+        description: '0 = 只编实机包 / 1 = 同时编模拟器包 / 2 = 仅模拟器界面检查'
         type: choice
         options: ['0', '1', '2']
         default: '0'
@@ -105,7 +105,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # ------------------------------------------------------------------ 未签名 ipa（真机）
+  # ------------------------------------------------------------------ 未签名 ipa（实机）
   ipa:
     if: ${{ inputs.sim != '2' }}
     runs-on: macos-26-intel
@@ -130,7 +130,7 @@ jobs:
           unzip -q xcodegen.zip
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
           xcodegen/bin/xcodegen --version
-      - name: 核对开源判据并编译未签名真机包
+      - name: 核对开源判据并编译未签名实机包
         run: |
           bash apps/ios/Tests/check.sh
           bash apps/ios/ci-device.sh "$GITHUB_SHA"

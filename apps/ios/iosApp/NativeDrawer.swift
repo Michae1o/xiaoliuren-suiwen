@@ -1328,7 +1328,7 @@ private struct DetailBottomKey: PreferenceKey {
 
 /// 「点抽屉任意地方收键盘」：挂一个 window 级的 tap。
 /// 为什么不用 SwiftUI 的 onTapGesture：这层是自绘界面，输入控件（UITextView）与面板上的
-/// 手势都会把它吃掉，实测点哪都收不回来（用户 2026-11-11 报的）。
+/// 手势都会把它吃掉，实测点哪都收不回来。
 /// 落在输入框 / 按钮上的那一下直接放过 —— 否则点一下输入框自己就把键盘收了。
 final class TapOutsideToDismiss: NSObject, UIGestureRecognizerDelegate {
     static let shared = TapOutsideToDismiss()
@@ -1695,7 +1695,7 @@ private struct RecDetailView: View {
             }
             /* 键盘起来时把「可视区」底边裁到键盘之上（这块是自绘层，系统不会替我们避让），
                再把「实际情况」那个框滚到可视区底部 ⇒ 输入框跟页面一起抬上来。
-               用户 2026-11-11：键盘弹出来了，输入框却压在键盘底下、页面一动不动。 */
+               ：键盘弹出来了，输入框却压在键盘底下、页面一动不动。 */
             .padding(.bottom, noteFocused ? kbOverlap : 0)
             .onChange(of: noteFocused) { f in
                 if f { scrollNote(sp, after: 0.28) }
@@ -1781,7 +1781,7 @@ private struct RecDetailView: View {
                             )
                             .frame(maxWidth: .infinity).frame(height: 40)
 
-                            /* 问着时只转三点，不写「问着呢」（用户 2026-11-11） */
+                            /* 问着时只转三点，不写「问着呢」 */
                             Group {
                                 if followBusy {
                                     WaitingPhrase(color: m.accent)

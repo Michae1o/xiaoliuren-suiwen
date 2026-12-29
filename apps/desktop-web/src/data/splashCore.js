@@ -528,8 +528,7 @@ let unmountSplash = null;
        只是搬进了本仓 —— 咬断早期实现之后，React 那份开屏的退场动作仍要有人给。 */
     try { OUT = out; KILL = killSplash; } catch (eExp) { }
     if (goBtn) goBtn.addEventListener('click', function (e) { e.stopPropagation(); out(); });
-    /* 层上的点击只做一件事：命中那枚按钮才走（口径：「启动界面，只能通过点击下一步的按键
-       才能进入下一页，点击其他地方无效」）。⛔ 不要再恢复「宽屏点哪儿都退场」那条老口径。 */
+    /* 层上的点击只做一件事：命中那枚按钮才走。⛔ 不要再恢复「宽屏点哪儿都退场」那条老口径。 */
     d.addEventListener('click', function (e) {
       if (goBtn && (e.target === goBtn || goBtn.contains(e.target))) out();
     });

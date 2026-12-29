@@ -65,7 +65,6 @@ private fun c(hex: Long): Color = Color(0xFF000000L or hex)
 private fun rgba(r: Int, g: Int, b: Int, a: Float): Color = Color(r / 255f, g / 255f, b / 255f, a)
 
 /** 八套皮肤（顺序照早期版本菜单：黑白 / 黑夜 / 梦幻 / 宣纸 / 青瓷 / 豆沙 / 敦煌 / 莫高窟）
- *  ★ `bru` 整条下架（桌面端 11-06 已删，两端重新对齐）。
  *    存量用户存的是 `bru` 也不要紧：load()/apply() 都按 SKINS 白名单校验，认不出就回落黑白。 */
 internal val SKINS: List<SkinDef> = listOf(
     /* 黑白 —— 只有黑白灰，一个色相都不要（默认皮肤） */

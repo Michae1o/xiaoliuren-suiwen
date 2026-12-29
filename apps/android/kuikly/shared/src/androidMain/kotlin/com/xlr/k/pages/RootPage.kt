@@ -227,6 +227,25 @@ private fun RootScreen() {
         !Session.splashOn && !Session.guideOn && Session.guideZoom == null && !RecallScreen.open
     val (recallReminder, advanceRecallReminder) = currentRecallReminder(reminderEligible)
     /* 宿主窗口底色跟着皮肤/昼夜变：详情展开时底部内边距让出来的那块是页面色，不是白（） */
+    val widgetRoute = pendingWidgetRoute
+    LaunchedEffect(widgetRoute) {
+        val req = widgetRoute ?: return@LaunchedEffect
+        clearPendingWidgetRoute(req.seq)
+        Session.settingsOpen = false
+        Session.skinMenuOpen = false
+        Session.evidenceOpen = false
+        Session.picker = null
+        when (req.route) {
+            "recent" -> {
+                RecDrawer.pendingDetailId = req.caseId
+                RecDrawer.open(scope)
+            }
+            "ask", "now" -> {
+                if (Session.recordsOpen) RecDrawer.close(scope)
+                step = XlrStep.YI
+            }
+        }
+    }
     val pageBg = KY_BG
     LaunchedEffect(pageBg) { Platform.setPageBg?.invoke(pageBg.red, pageBg.green, pageBg.blue) }
     Box(
@@ -252,7 +271,6 @@ private fun RootScreen() {
                 /* ⚠ 这些标记必须活在 pointerInput 的协程里、跨手势记住：
                    原来只在 onDragStart 里 `return@detectHorizontalDragGestures`，只是**退出了那个回调**，
                    拖动照样继续走 onHorizontalDrag —— 于是在设置页/抽屉打开时横向一拖，
-                   底下这层照样把记录抽屉拉出来。
                    现在用 blocked 一次性把整次手势掐掉。 */
                 var blocked = false
                 /* 抽屉跟手模式：壹页往右拖时进入，拖多少给多少，松手再吸附 */
@@ -450,7 +468,6 @@ private fun RootScreen() {
 }
 
 /* ---------------- 系统返回键 ----------------
-
    次序（从最上层往下收）：
      ① 放大图 / 选择面板 / 皮肤菜单 / 断卦依据浮层
      ② 设置页 ⇒ 收设置，回到「记录抽屉打开」那一态（设置是从抽屉点进来的）

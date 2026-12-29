@@ -18,6 +18,20 @@ final class AskCardModel: ObservableObject {
     @Published var greet1 = ""
     @Published var greet2 = ""
     @Published var err = ""
+    @Published var focusToken = 0
+
+    func requestAskFocus() {
+        focusToken &+= 1
+    }
+
+    func resetToClockMode() {
+        mode = 0
+        manual = false
+        dateZi = nil
+        numberZi = nil
+        err = ""
+        refreshClock()
+    }
 
     private static let categories = [
         ("auto", "事类·自动"), ("marriage", "婚姻 · 感情"), ("preg", "求子 · 孕产"),

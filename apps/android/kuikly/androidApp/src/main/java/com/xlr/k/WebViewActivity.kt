@@ -13,7 +13,6 @@ import android.webkit.WebViewClient
  * 一个极简的内嵌浏览器：给「去哪里拿 Key」「配置引导里的智谱链接」用。
  *
  * 为什么不直接 startActivity(ACTION_VIEW)：很多手机上没装浏览器（模拟器就没有），
- * 或者默认浏览器被禁用 —— 那样点了等于没反应。
  * 这里的策略是：系统有浏览器就交给系统（跟早期版本 <a target=_blank> 一致），
  * 没有就在本 App 里打开，保证「点得开」。
  */

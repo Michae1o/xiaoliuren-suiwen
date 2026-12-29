@@ -17,6 +17,7 @@ final class ReadingJobs {
         var lease: UIBackgroundTaskIdentifier = .invalid
         var draft: ReadingDraft
         var lastCheckpoint: TimeInterval = 0
+        var lastActivityUpdate: TimeInterval = 0
         var phase: ReadingActivityPhase = .started
 
         init(id: String, cfg: LlmConfig, draft: ReadingDraft) {
@@ -81,7 +82,13 @@ final class ReadingJobs {
 
     func enteredBackground() {
         for run in Array(runs.values) {
-            if run.lease == .invalid { expire(run) } else { run.checkpoint() }
+            guard run.lease != .invalid else {
+                expire(run)
+                continue
+            }
+            run.checkpoint()
+            // 切到后台时向系统交接当前状态。北斗只在实时活动中转动。
+            refreshActivity(run, immediately: true)
         }
     }
 
@@ -154,15 +161,17 @@ final class ReadingJobs {
                     run.checkpoint()
                     publish(run)
                 }
-                return try await LlmService.streamChat(cfg: cfg, sys: prompt.sys, user: prompt.user) { [weak self] text in
+                return try await LlmService.streamChat(cfg: cfg, sys: prompt.sys, user: prompt.user, onAccepted: { [weak self] in
+                    guard let self, self.runs[run.id] === run else { return }
+                    self.updatePhase(.submitted, for: run)
+                }) { [weak self] text in
                     self?.receive(text, for: run)
                 }
             default:
                 if let answer = try accept(reply, run: run) { return answer }
             }
         }
-        run.phase = .submitted
-        announce(run)
+        updatePhase(.submitted, for: run)
         if prompt != nil { try await Task.sleep(nanoseconds: 2_000_000_000) }
         var interval: UInt64 = 2
         while ProcessInfo.processInfo.systemUptime - run.started < 600 {
@@ -173,6 +182,7 @@ final class ReadingJobs {
             let reply = try await LlmService.pollReading(cfg: cfg, ticket: run.draft.ticket)
             try Task.checkCancellation()
             if let answer = try accept(reply, run: run) { return answer }
+            refreshActivity(run)
             try await Task.sleep(nanoseconds: interval * 1_000_000_000)
             interval = min(interval + 1, 8)
         }
@@ -201,14 +211,10 @@ final class ReadingJobs {
     private func receive(_ partial: String, for run: Run) {
         guard runs[run.id] === run, !Task.isCancelled else { return }
         run.draft.text = JudgeEngine.tidyDuanci(partial)
-        if run.lastCheckpoint + 0.75 <= ProcessInfo.processInfo.systemUptime { run.checkpoint() }
-        if run.phase == .writing {
-            publish(run)
-        } else {
-            run.phase = .writing
+        if run.phase != .writing || run.lastCheckpoint + 0.75 <= ProcessInfo.processInfo.systemUptime {
             run.checkpoint()
-            announce(run)
         }
+        updatePhase(.writing, for: run)
     }
 
     private func interrupt(_ run: Run, _ reason: String) {
@@ -223,9 +229,20 @@ final class ReadingJobs {
         onChange?(run.id, Progress(phase: run.phase, draft: run.draft, summary: summary))
     }
 
-    private func announce(_ run: Run) {
-        if #available(iOS 16.2, *) { ReadingActivity.change(id: run.id, phase: run.phase) {} }
+    private func updatePhase(_ phase: ReadingActivityPhase, for run: Run) {
+        let changed = run.phase != phase
+        run.phase = phase
+        refreshActivity(run, immediately: changed)
         publish(run)
+    }
+
+    // 限制相同阶段的回执和正文刷新频率，同时延续长请求的有效期。
+    private func refreshActivity(_ run: Run, immediately: Bool = false) {
+        guard #available(iOS 16.2, *) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard immediately || now - run.lastActivityUpdate >= 2 else { return }
+        run.lastActivityUpdate = now
+        ReadingActivity.change(id: run.id, phase: run.phase) {}
     }
 
     private func finish(_ run: Run, phase: ReadingActivityPhase, summary: String = "") {

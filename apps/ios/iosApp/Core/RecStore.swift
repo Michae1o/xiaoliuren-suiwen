@@ -1,6 +1,6 @@
 import Foundation
 
-/// 卦例本与准则库（纯 Swift，键名与 JSON 结构 100% 兼容旧版 `xlr-cases` / `xlr-rules`）。
+/// 卦例本与准则库（纯 Swift，键名与 JSON 结构 100% 兼容早期版本 `xlr-cases` / `xlr-rules`）。
 typealias RawRec = [String: String]
 
 enum RecStore {

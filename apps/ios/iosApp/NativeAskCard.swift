@@ -141,7 +141,7 @@ struct NativeAskCard: View {
                 onHeight: { h in
                     /* 照 Kuikly 的账：文字高 = 30 + (行数-1)×27.2，字段框再垫 30
                        ⇒ 单行 60、两行 87.2……（之前只算到 30，卡片整体矮了 30dp，
-                       用户 2026-11-09：「文本框卡片的高度比以前矮了一点」） */
+                       ） */
                     let rows = min(4, max(1, Int((h / 27.2).rounded())))
                     let box = 30 + CGFloat(rows - 1) * 27.2 + 30
                     if abs(box - fieldH) > 0.5 {
@@ -149,7 +149,8 @@ struct NativeAskCard: View {
                     }
                 },
                 onSubmit: { castNow() },
-                editable: active
+                editable: active,
+                focusToken: m.focusToken
             )
             .frame(height: fieldH - 30)
             .accessibilityIdentifier("ask.question")
@@ -319,8 +320,7 @@ struct NativeAskCard: View {
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        /* 不再写死 204：写死就必然在末尾堆出一块空白（用户 2026-11-09 图二：
-           「红圈那块空白留这么多干什么」）。现在高度跟着内容走。 */
+        /* 不再写死 204：写死就必然在末尾堆出一块空白。现在高度跟着内容走。 */
     }
 
     private func pill(_ label: String, _ w: CGFloat, tap: @escaping () -> Void) -> some View {

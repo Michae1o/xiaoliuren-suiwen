@@ -160,6 +160,8 @@ internal object RecDrawer {
         }
     }
 
+    var pendingDetailId by mutableStateOf("")
+
     fun open(scope: kotlinx.coroutines.CoroutineScope) = anim(scope, 1f)
     fun close(scope: kotlinx.coroutines.CoroutineScope) = anim(scope, 0f)
 }
@@ -303,6 +305,14 @@ private fun RecordsOverlayContent(blurToken: Int) {
         val keyword = q.trim()
         if (keyword.isEmpty()) all else all.filter { r ->
             ((r["q"] ?: "") + (r["duanci"] ?: "")).contains(keyword, ignoreCase = true)
+        }
+    }
+    LaunchedEffect(Session.recordsOpen, RecDrawer.pendingDetailId, all) {
+        val target = RecDrawer.pendingDetailId
+        if (Session.recordsOpen && target.isNotEmpty()) {
+            RecDrawer.pendingDetailId = ""
+            if (settledPage != 0) settlePage(0, fromTap = false)
+            detailId = if (all.any { it["id"] == target }) target else all.firstOrNull()?.get("id").orEmpty()
         }
     }
     LaunchedEffect(all, selecting) {

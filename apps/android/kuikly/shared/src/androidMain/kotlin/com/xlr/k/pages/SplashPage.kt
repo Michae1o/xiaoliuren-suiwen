@@ -41,7 +41,6 @@ import kotlinx.coroutines.launch
 
 /* 开屏（手机版）。抄 apps/mobile-web/src/data/splashCore.js 的**手机那一支**
 
-   ⚠ 别去画太极：明确「太极取消」，CSS 里 .sl-taiji / .sl-orbwrap 是
      display:none !important（legacy.css L3336-3337）。现在开屏＝竖轴 + 标题 + 副题 + 分隔线 +
      箴言 + 三条提示 + 一枚 58dp 液态玻璃圆按钮 + 「点击进入」。
 

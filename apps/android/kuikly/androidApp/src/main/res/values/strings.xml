@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">遂问</string>
+    <string name="widget_suiwen_small_label">遂问 · 方寸 (2×2)</string>
+    <string name="widget_suiwen_medium_label">遂问 · 北斗 (4×2)</string>
+    <string name="widget_suiwen_large_label">遂问 · 浑天 (4×4)</string>
+    <string name="widget_suiwen_small_desc">方寸月相微窗，静候时辰或呈最近一卦。</string>
+    <string name="widget_suiwen_desc">天穹北斗横幅，未占候天时，占后呈最近一卦。</string>
+    <string name="widget_suiwen_large_desc">宋代二十八宿浑天北斗全图，随十二时辰旋周。</string>
+    <string name="shortcut_ask_short">问一事</string>
+    <string name="shortcut_ask_long">打开遂问立刻起卦</string>
 </resources>

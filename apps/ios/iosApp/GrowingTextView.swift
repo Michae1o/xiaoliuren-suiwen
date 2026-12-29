@@ -24,8 +24,10 @@ struct GrowingTextView: UIViewRepresentable {
     /// 开始/结束编辑（记录详情用它决定：写「实际情况」的时候要把底下那根接着问栏收起来）
     var onFocus: ((Bool) -> Void)? = nil
     /// 能不能输入。卡不在壹页时置 false ⇒ 顺手 resign，键盘不可能再挂在这张卡上
-    /// （用户 2026-11-10：「到叁页的时候概率弹出一瞬间键盘然后消失」）
+    ///
     var editable: Bool = true
+    /// 递增时若当前可编辑，自动拉起焦点与键盘（供小组件「问一事…」深链直达输入）。
+    var focusToken: Int = 0
 
     private final class InputView: UITextView {
         var widthChanged: ((UITextView) -> Void)?
@@ -92,6 +94,16 @@ struct GrowingTextView: UIViewRepresentable {
             tv.typingAttributes = attrs()
             context.coordinator.lastLineHeight = lineHeight
         }
+        if editable && focusToken != context.coordinator.lastFocusToken {
+            context.coordinator.lastFocusToken = focusToken
+            if !tv.isFirstResponder {
+                DispatchQueue.main.async {
+                    if tv.isEditable && !tv.isFirstResponder {
+                        tv.becomeFirstResponder()
+                    }
+                }
+            }
+        }
         context.coordinator.measureHeight(tv, deferred: true)
     }
 
@@ -123,6 +135,7 @@ struct GrowingTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: GrowingTextView
         var lastLineHeight: CGFloat?
+        var lastFocusToken: Int = 0
         private struct Measurement: Equatable {
             let text: String
             let width, size, lineHeight: CGFloat

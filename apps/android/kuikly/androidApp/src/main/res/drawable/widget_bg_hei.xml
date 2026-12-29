@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 透光深邃琉璃主体（保留壁纸通透感） -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:endColor="#C70E1320"
+                android:startColor="#B81E273B" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+    <!-- 左上柔和玻璃折射光晕（中下部完全透明，不遮挡壁纸透光） -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:centerColor="#08FFFFFF"
+                android:centerX="0.32"
+                android:centerY="0.32"
+                android:endColor="#00FFFFFF"
+                android:startColor="#26FFFFFF" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+</layer-list>

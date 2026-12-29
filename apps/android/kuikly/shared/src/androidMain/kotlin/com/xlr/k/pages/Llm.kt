@@ -23,6 +23,8 @@ object Platform {
     /** 流式：起一个后台请求，返回句柄；之后用 streamRead 轮询已收到的正文 */
     var streamStart: ((String, Map<String, String>, String) -> Int)? = null
     var streamRead: ((Int) -> StreamSnap)? = null
+    /** 后台解卦实时态（Android 16+ 晋升状态栏胶囊，早期版本降级为常驻进度通知） */
+    var readingLiveUpdate: ((recordId: String, phase: String, startedAtMs: Long) -> Unit)? = null
     /** 宿主的版本号（BuildConfig.VERSION_NAME），设置页「关于」显示用 */
     var version: String? = null
     /** 屏幕物理像素宽 / 高（Kuikly 的 localToRoot 给的是设计坐标，手势是物理像素，换算要用） */
