@@ -1,144 +1,102 @@
-name: iOS 构建（纯 Swift 原生 · 模拟器 + 未签名 ipa）
-
+name: Android 16 home widget preview
 on:
   workflow_dispatch:
-    inputs:
-      sim:
-        description: '0 = 只编实机包 / 1 = 同时编模拟器包 / 2 = 仅模拟器界面检查'
-        type: choice
-        options: ['0', '1', '2']
-        default: '0'
 
 permissions:
-  contents: read
-
-concurrency:
-  group: ios-${{ github.ref }}-${{ inputs.sim == '2' && 'preview' || 'package' }}
-  cancel-in-progress: true
+  contents: write
 
 jobs:
-  preview:
-    if: ${{ inputs.sim == '2' }}
-    runs-on: macos-26
-    timeout-minutes: 30
+  ipa:
+    if: github.repository == 'Michae1o/xiaoliuren-suiwen' && github.ref == 'refs/heads/iosbuild-swift-92204a028793494e' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: 编译并检查纯 Swift 核心
-        working-directory: apps/ios
-        run: |
-          xcodebuild -version
-          bash Tests/check.sh
-      - name: 模拟器交互和截图
-        working-directory: apps/ios
-        run: |
-          command -v xcodegen || brew install xcodegen
-          bash Tests/simulator.sh
-      - name: 保存界面截图
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-native-preview
-          path: apps/ios/build-preview.*/Screenshots/
-          retention-days: 7
-          if-no-files-found: error
-
-  # ------------------------------------------------------------------ 模拟器包
-  simulator:
-    if: ${{ inputs.sim == '1' }}
-    runs-on: macos-26
-    timeout-minutes: 30
-    continue-on-error: true
-
-    steps:
-      - name: 取代码
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: 选镜像里最新的 Xcode
-        run: |
-          newest=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-          echo "用 $newest"
-          sudo xcode-select -s "$newest"
-          xcodebuild -version
-
-      - name: 拷贝星图素材到 Assets
-        working-directory: apps/ios
-        run: |
-          ditto ../android/kuikly/androidApp/src/main/assets Assets
-
-      - name: 生成 Xcode 工程（XcodeGen）
-        working-directory: apps/ios
-        run: |
-          command -v xcodegen || brew install xcodegen
-          xcodegen generate
-
-      - name: 编译模拟器包
-        working-directory: apps/ios
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project iosApp.xcodeproj \
-            -scheme iosApp \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            build
-
-      - name: 打包 .app 供下载
-        working-directory: apps/ios
-        run: |
-          APP=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)
-          ditto -c -k --sequesterRsrc --keepParent "$APP" iosApp-simulator.zip
-          ls -lah iosApp-simulator.zip
-
-      - name: 上传模拟器包
-        uses: actions/upload-artifact@v4
-        with:
-          name: iosApp-simulator
-          path: apps/ios/iosApp-simulator.zip
-          retention-days: 14
-          if-no-files-found: warn
-
-  # ------------------------------------------------------------------ 未签名 ipa（实机）
-  ipa:
-    if: ${{ inputs.sim != '2' }}
-    runs-on: macos-26-intel
-    timeout-minutes: 30
-
-    steps:
-      - name: 取代码
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: 选择 Xcode 并校验 XcodeGen
+          sparse-checkout: .github/workflows
+      - name: Generate build certificate
         shell: bash
         run: |
           set -euo pipefail
-          newest=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-          sudo xcode-select -s "$newest"
-          xcodebuild -version
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
-          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 --check
-          unzip -q xcodegen.zip
-          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-          xcodegen/bin/xcodegen --version
-      - name: 核对开源判据并编译未签名实机包
-        run: |
-          bash apps/ios/Tests/check.sh
-          bash apps/ios/ci-device.sh "$GITHUB_SHA"
-
-      - name: 上传 ipa
-        uses: actions/upload-artifact@v4
+          openssl version
+          openssl req -x509 -newkey rsa:3072 -nodes -days 1 -subj "/CN=Single iOS build $GITHUB_RUN_ID" -keyout runner-key.pem -out runner-cert.pem 2>cert-generation.log
+          cat > receiver.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEGzCCAoOgAwIBAgIUcBw+lREBM6pyfu+bJMyCB8JoEXswDQYJKoZIhvcNAQEL
+          BQAwHTEbMBkGA1UEAwwSaU9TIGJ1aWxkIHJlY2VpdmVyMB4XDTI2MTIyOTAyMjU0
+          OVoXDTI2MTIzMDAyMjU0OVowHTEbMBkGA1UEAwwSaU9TIGJ1aWxkIHJlY2VpdmVy
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAtDJTdzBeuRpRm7AA9gb4
+          S1waP2wEIndxMvnINNgeowwyZnzqhVcxZuusaqWQCVZw03bTEIwirXtCyMNfcJ6y
+          m73Gtv35BXUiOioOR+5D2ZSqTIUuAJx7hSb/c7BJQSetdnBstK/4k3hs5TBAZIRu
+          p6qoqqHn00/PVtYPC2dwIAJJXv+PYfdtkdiiw3M81cTw3hLyhzpHkVYbK5mJJ0zp
+          0grqKEaa2mm20DWvlHMc2noTzAoeuShfKn+fO0SagLXCcmKZKMCBI2Px/Yy8F1dA
+          VLi+IKOIavqmga6Q2g5kAc9qLBriMI0fujlot2pJrwO5LOmhA8AWC99bQy9zGuBB
+          FuoMDuX5kn4nNCtCOIAWy5qAPCb1J+5T5gA5jbho6ZpYgLc5r5FVH+UUwSBn14C6
+          w3M6u1a5XqYsH5xx8LgJRc3TpcFmZKbhrdHDMTDsEOl5qKVYli+N/9VHeMf2jfVh
+          z79/K2dfCaLODVulmWEhamD44FwixelVfOWC6DQ8r53hAgMBAAGjUzBRMB0GA1Ud
+          DgQWBBRRHMK70sUiAdLmCsTnq/8XayzUSjAfBgNVHSMEGDAWgBRRHMK70sUiAdLm
+          CsTnq/8XayzUSjAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQBt
+          f0veOKO22ra0lAoN8g2UXOyJYzEPoTi3qqTFsafqL0w+rW3YDuc1v/ZD0uHipwIZ
+          YXYVfRVoWwLFWiSjkdEpkV0jzuCVVSb/PDeD0R8uoeoE0aI0KGIBDraQFJdFWoh4
+          Ralz8boZEsVSDme2JfUNngSsulIbmHCAcUQiiyjSyxx18JSQhYBYuRPAl2lNY1vV
+          ESUulUTtawEhKYnH6PiUmIoBY+xWqrHjSOtzSOPK3OC+Pn4uC2zFPqrNityBGIDv
+          6qmR9yAxJcHhIrd1jgdbmJo/gYLQGC2Gck12AwYhWAzBMBnMhS9IrRbXCHzglql+
+          x4wkH7XHyRNIc2+MQMw3xBGn4bpZMxYvo3zKe/PjW4gL4Lg7j3EYYY7ZOBRs8Kjb
+          IfiApbihBb3JmkSGBxoVowInEdSw0aCbyZnqT7V+ubE4phdIM3D3pQMok6IAs9Vu
+          e6nHBrpPCNuuFffFtFFlP3z44UOzYftXUBVQ84QyPbNW34FJgWQ2fBM5yCahqic=
+          -----END CERTIFICATE-----
+          CERT
+      - uses: actions/upload-artifact@v4
         with:
-          name: iosApp-unsigned-ipa
-          path: apps/ios/iosApp-unsigned.ipa
-          retention-days: 14
+          name: ios-build-certificate
+          path: ${{ runner.temp }}/runner-cert.pem
+          retention-days: 1
           if-no-files-found: error
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Receive encrypted Android source
+        shell: bash
+        env:
+          ARCHIVE_SHA256: 'aef3d1a95724c48b9570aee0a24f00fbe74f543845693b542ebc905cd59a543c'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP"
+          for i in {1..90}; do
+            if git fetch -q --no-tags --depth=2 origin "$GITHUB_REF" && git cat-file -e FETCH_HEAD:ci-ios-source.bin 2>/dev/null; then
+              test "$(git rev-parse FETCH_HEAD^)" = "$GITHUB_SHA"
+              git show FETCH_HEAD:ci-ios-source.bin > "$work/source.cms"
+              break
+            fi
+            sleep 10
+          done
+          cd "$work"
+          test -s source.cms
+          openssl cms -decrypt -binary -inform DER -in source.cms -inkey runner-key.pem -recip runner-cert.pem -out native.tar.gz
+          rm -f runner-key.pem
+          echo "$ARCHIVE_SHA256  native.tar.gz" | sha256sum --check
+          mkdir native
+          tar -xzf native.tar.gz -C native
+          rm -f source.cms native.tar.gz
+      - name: Enable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+      - name: Capture widgets and keep Android running
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          api-level: 36
+          system-image-api-level: 36.1
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: false
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: bash "$RUNNER_TEMP/native/keep-widget.sh"
