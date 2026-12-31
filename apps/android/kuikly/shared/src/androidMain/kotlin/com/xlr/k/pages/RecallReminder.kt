@@ -173,7 +173,7 @@ internal fun RecallReminderBanner(phase: RecallBannerPhase, onAction: (RecallBan
         if (start.monthNumber == end.monthNumber) "${start.monthNumber} 月 ${start.dayOfMonth}–${end.dayOfMonth} 日"
         else "${start.monthNumber}/${start.dayOfMonth}–${end.monthNumber}/${end.dayOfMonth}"
     }
-    val subtitle = if (phase.hint) "设置 › 关于 › 开始回观" else "$range · ${summary.total} 则卦例"
+    val subtitle = if (phase.hint) "卦例抽屉 › 回观" else "$range · ${summary.total} 则卦例"
 
     Box(
         modifier = Modifier.widthIn(max = 342.dp).fillMaxWidth()

@@ -18,6 +18,7 @@ struct BackupSettings: View {
     @ObservedObject var session: AppSession
     @ObservedObject var drawer: DrawerModel
     let d: SkinDef
+    let cleanup: Bool
     @State private var document: RecordsFile?
     @State private var filename = ""
     @State private var exporting = false
@@ -28,30 +29,19 @@ struct BackupSettings: View {
     private enum ClearAction: String, Identifiable {
         case cases = "把全部卦例移入回收站？"
         case rules = "永久清空全部准则？"
-        case all = "重置模型配置、主题并永久删除卦例及回收站？"
+        case all = "重置模型配置、主题和震动反馈，并永久删除卦例及回收站？"
         var id: String { rawValue }
     }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                row("卦例本", "记下来的卦。复盘时会用最近六条已反馈的卦例作校准。",
-                    count: "\(drawer.recs.count) 则", action: .cases)
-                row("准则", "复盘里你逐条确认过的修正，复盘和卦例本追问时会交给模型。导得走，换机器不至于从零调教。",
-                    count: "\(drawer.rules.count) 条", action: .rules)
-                row("旧数据导入", "从早期版本或别的机器带来的备份。只往里加，不覆盖本机已有的，重复的自动跳过。")
-                HStack {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("全部重置").font(.system(size: 13.5, weight: .medium))
-                        Text("清掉模型配置、主题选择和卦例本，保留准则。").foregroundColor(d.dim2)
-                    }
-                    Spacer()
-                    SettingsButton("重置", d: d, danger: true) { confirm = .all }
-                }.padding(.vertical, 10)
-                if !message.isEmpty { Text(message).foregroundColor(d.accent).padding(.top, 10) }
-            }.font(.system(size: 11)).lineSpacing(5)
-                .padding(.horizontal, 16).padding(.vertical, 12)
+        Form {
+            if cleanup { storage } else { backup }
+            if !message.isEmpty {
+                Section { Text(message).font(.callout).foregroundStyle(.secondary) }
+                    .listRowBackground(d.settingsFill)
+            }
         }
+        .settingsList(d)
         .onAppear { session.refreshDrawer() }
         .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: filename) { result in
             do { message = "已导出 " + (try result.get()).lastPathComponent }
@@ -73,30 +63,64 @@ struct BackupSettings: View {
         }
     }
 
-    private func row(_ title: String, _ detail: String, count: String = "", action: ClearAction? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(.system(size: 13.5, weight: .medium))
-                    Text(detail).foregroundColor(d.dim2).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
-                Text(count).foregroundColor(d.dim2).fixedSize()
+    @ViewBuilder private var backup: some View {
+        Section {
+            exportRow("卦例本", count: drawer.recs.count, unit: "则", symbol: "book.closed", cases: true)
+            exportRow("准则", count: drawer.rules.count, unit: "条", symbol: "list.bullet", cases: false)
+        } header: { Text("导出本机数据") }
+          footer: { Text("卦例和准则分别保存为 JSON 文件，导出时选择保存位置。") }
+        .listRowBackground(d.settingsFill)
+
+        Section {
+            Button { importing = true } label: {
+                Label("导入", systemImage: "square.and.arrow.down")
             }
-            HStack {
-                if let action {
-                    SettingsButton("导出", d: d) {
-                        filename = "道家小六壬-" + title
-                        document = RecordsFile(action == .cases ? RecStore.exportCasesText() : RecStore.exportRulesText())
-                        exporting = true
-                    }
-                    SettingsButton("清空", d: d, danger: true) { confirm = action }
-                } else {
-                    SettingsButton("导入", d: d) { importing = true }
-                }
-            }
-        }.padding(.vertical, 10)
-            .overlay(alignment: .bottom) { Rectangle().fill(d.line).frame(height: 1) }
+            .accessibilityLabel("导入")
+        } header: { Text("从备份恢复") }
+          footer: { Text("选择备份文件后，只合并新记录。重复项会自动跳过，已有内容会保留。") }
+        .listRowBackground(d.settingsFill)
+    }
+
+    private func exportRow(_ title: String, count: Int, unit: String, symbol: String, cases: Bool) -> some View {
+        HStack(spacing: 12) {
+            Label(title, systemImage: symbol)
+            Spacer(minLength: 4)
+            Text("\(count) \(unit)").foregroundStyle(.secondary).monospacedDigit()
+            Button("导出") {
+                filename = "道家小六壬-" + title
+                document = RecordsFile(cases ? RecStore.exportCasesText() : RecStore.exportRulesText())
+                exporting = true
+            }.accessibilityHint("导出" + title)
+        }
+    }
+
+    @ViewBuilder private var storage: some View {
+        Section("本机记录") {
+            metric("卦例本", drawer.recs.count, "则")
+            metric("回收站", drawer.dead.count, "则")
+            metric("准则", drawer.rules.count, "条")
+        }.listRowBackground(d.settingsFill)
+
+        Section {
+            Button("清空卦例本", role: .destructive) { confirm = .cases }.disabled(drawer.recs.isEmpty)
+            Button("清空准则", role: .destructive) { confirm = .rules }.disabled(drawer.rules.isEmpty)
+        } header: { Text("清理数据") }
+          footer: { Text("清空的卦例可从回收站恢复，清空的准则无法恢复。") }
+        .listRowBackground(d.settingsFill)
+
+        Section {
+            Button("重置", role: .destructive) { confirm = .all }
+        } header: { Text("全部重置") }
+          footer: { Text("永久删除卦例和回收站内容，清空模型配置，重置主题与震动反馈。准则会保留。") }
+        .listRowBackground(d.settingsFill)
+    }
+
+    private func metric(_ title: String, _ count: Int, _ unit: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text("\(count) \(unit)").monospacedDigit().foregroundStyle(.secondary)
+        }
     }
 
     private func clear(_ action: ClearAction) {
@@ -107,11 +131,13 @@ struct BackupSettings: View {
             session.cancelRecordTasks()
             session.modelEditor.clear()
             LlmService.clearConfig()
+            UserDefaults.standard.removeObject(forKey: TouchFeedback.enabledKey)
             RecStore.wipeCases()
             session.llmCfg = LlmConfig()
             session.applySkin("bw")
             session.resetToAsk()
-            session.showSettings = false
+            session.closeDrawer()
+            session.settingsEntry = nil
             session.pushTopBar()
             session.showToast("已重置")
         }

@@ -14,6 +14,7 @@ final class XLRRealtimeFog: UIView, MTKViewDelegate {
     private var queue: MTLCommandQueue?
     private var uniforms: Uniforms?
     private var skin = "bw"
+    var isPreview = false
     private var moving = true
     private var phase = 0.0
     private var seed: Float = 0
@@ -101,7 +102,7 @@ final class XLRRealtimeFog: UIView, MTKViewDelegate {
 
     private func loadPhase() {
         let defaults = UserDefaults.standard
-        if defaults.object(forKey: seedKey) == nil {
+        if !isPreview && defaults.object(forKey: seedKey) == nil {
             defaults.set(Float.random(in: 0...100), forKey: seedKey)
         }
         seed = defaults.float(forKey: seedKey)
@@ -113,7 +114,7 @@ final class XLRRealtimeFog: UIView, MTKViewDelegate {
     }
 
     private func savePhase() {
-        guard surface != nil else { return }
+        guard !isPreview, surface != nil else { return }
         UserDefaults.standard.set(phase, forKey: phaseKey)
     }
 

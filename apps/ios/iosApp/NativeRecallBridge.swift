@@ -205,7 +205,7 @@ struct RecallSystemControls: ViewModifier {
     }
 }
 
-/// 用户在“关于”主动打开时可切换两期，提醒打开时只呈现对应的那一期。
+/// 用户从卦例抽屉主动打开时可切换两期，提醒打开时只呈现对应的那一期。
 @MainActor
 final class RecallState: ObservableObject {
     static let shared = RecallState()
@@ -222,7 +222,7 @@ final class RecallState: ObservableObject {
     }
     private var offeredOn = ""
 
-    func openAbout() {
+    func openFromDrawer() {
         let rows = RecStore.load(), now = Date()
         let lenses = [false, true].map { monthly in
             RecallStats.lens(rows: rows, period: .init(anchor: now, monthly: monthly))

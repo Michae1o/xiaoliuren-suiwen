@@ -39,6 +39,10 @@ import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
 import com.tencent.kuikly.compose.foundation.shape.CircleShape
 import com.tencent.kuikly.compose.foundation.layout.size
 import com.tencent.kuikly.compose.foundation.text.BasicTextField
+import com.tencent.kuikly.compose.ui.semantics.Role
+import com.tencent.kuikly.compose.ui.semantics.onClick
+import com.tencent.kuikly.compose.ui.semantics.role
+import com.tencent.kuikly.compose.ui.semantics.semantics
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
@@ -801,36 +805,9 @@ private fun RecordsOverlayContent(blurToken: Int) {
                                         }
                                     }
                                     Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(KY_LINE.copy(alpha = KY_LINE.alpha * 0.65f)))
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .pressSpring(scale = 0.98f, haptic = true) {
-                                                RecDrawer.close(scope)
-                                                dismissIme()
-                                                Session.settingsOpen = true
-                                            },
-                                        horizontalArrangement = com.tencent.kuikly.compose.foundation.layout.Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        /* ⛔ 别用 "⚙" 这个字符：iOS 会把它渲染成彩色 emoji（安卓是单色），
-                                           两端看起来就是「图标变成 emoji 了」。改成 Canvas 画的齿轮。 */
-                                        GearIcon(color = KY_DIM)
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Text_(text = "设置", fontSize = 12.5f, lineHeight = 20f, color = KY_DIM)
-                                        /* 缺 Key 的小圆点（早期版本 #setDot：`.dot` 空心、配好了 `.dot.on` 变实心绿）
-                                           —— K 里设置入口在抽屉底部，点就挂在这一行右端 */
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        val llmOk = remember(ver, Session.recordsOpen, Session.settingsOpen) {
-                                            LlmStore.missing(LlmStore.load()).isEmpty()
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(if (llmOk) KY_OK else Color.Transparent)
-                                                .border(1.dp, if (llmOk) KY_OK else KY_DIM2, CircleShape),
-                                        )
+                                    DrawerActions {
+                                        menuId = ""
+                                        dismissIme()
                                     }
                                 }
                             }
@@ -1182,12 +1159,58 @@ private fun DrawerEmpty(title: String, detail: String, action: String? = null, o
 }
 
 @Composable
+private fun DrawerActions(prepare: () -> Unit) {
+    val center = com.tencent.kuikly.compose.foundation.layout.Arrangement.Center
+    val recall = {
+        prepare()
+        RecallScreen.enterFromDrawer()
+    }
+    val settings = {
+        prepare()
+        Session.openSettings()
+    }
+    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).height(48.dp)
+                .semantics(mergeDescendants = true) { role = Role.Button; onClick { recall(); true } }
+                .pressSpring(scale = 0.98f, haptic = true, onTap = recall),
+            horizontalArrangement = center, verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RecordDrawerGlyph("recall")
+            Spacer(Modifier.width(6.dp))
+            Text_("回观", fontSize = 13f, lineHeight = 20f, color = KY_DIM)
+        }
+        Box(Modifier.width(1.dp).height(16.dp).background(KY_LINE))
+        Row(
+            Modifier.weight(1f).height(48.dp)
+                .semantics(mergeDescendants = true) { role = Role.Button; onClick { settings(); true } }
+                .pressSpring(scale = 0.98f, haptic = true, onTap = settings),
+            horizontalArrangement = center, verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GearIcon(color = KY_DIM, d = 13.dp)
+            Spacer(Modifier.width(6.dp))
+            Text_("设置", fontSize = 13f, lineHeight = 20f, color = KY_DIM)
+            Spacer(Modifier.width(6.dp))
+            val ready = remember(Session.settingsOpen) { LlmStore.missing(LlmStore.load()).isEmpty() }
+            Box(Modifier.size(6.dp).clip(CircleShape)
+                .background(if (ready) KY_OK else Color.Transparent)
+                .border(1.dp, if (ready) KY_OK else KY_DIM2, CircleShape))
+        }
+    }
+}
+
+@Composable
 private fun RecordDrawerGlyph(kind: String) {
     val ink = KY_DIM
     Canvas(modifier = Modifier.size(16.dp)) {
         fun at(x: Float, y: Float) = Offset(size.width * x, size.height * y)
         fun stroke(a: Offset, b: Offset) = drawLine(ink, a, b, strokeWidth = size.width * .085f, cap = StrokeCap.Round)
-        if (kind == "close") {
+        if (kind == "recall") {
+            stroke(at(.16f, .83f), at(.84f, .83f))
+            stroke(at(.24f, .62f), at(.24f, .44f))
+            stroke(at(.50f, .62f), at(.50f, .16f))
+            stroke(at(.76f, .62f), at(.76f, .31f))
+        } else if (kind == "close") {
             stroke(at(.25f, .25f), at(.75f, .75f))
             stroke(at(.75f, .25f), at(.25f, .75f))
         } else if (kind == "enter") {

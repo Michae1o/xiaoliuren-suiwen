@@ -167,20 +167,24 @@ private final class OrbitPath {
 private struct SplashOrbitView: View {
     @StateObject private var artwork: OrbitArtwork
     let alpha: Double
+    let dark: Bool
     let screenSize: CGSize
+    let centerY: Double
     let elapsed: TimeInterval
 
-    init(set: OrbitSet, alpha: Double, screenSize: CGSize, elapsed: TimeInterval) {
+    init(set: OrbitSet, alpha: Double, dark: Bool, screenSize: CGSize, centerY: Double, elapsed: TimeInterval) {
         _artwork = StateObject(wrappedValue: OrbitArtwork(set))
         self.alpha = alpha
+        self.dark = dark
         self.screenSize = screenSize
+        self.centerY = centerY
         self.elapsed = elapsed
     }
 
     private static let turnSec = 24.0
     private static let bobPeriods: [Double] = [3.0, 4.0, 4.8, 6.0]
-    private static let contentW = 0.6668
-    private static let contentBottom = 0.90
+    private static let contentW = 0.90
+    private static let maxHRatio = 0.56
 
     var body: some View {
         let path = artwork.path
@@ -189,11 +193,11 @@ private struct SplashOrbitView: View {
         let north = artwork.north
         let sw = Double(screenSize.width)
         let sh = Double(screenSize.height)
-        let cw = set.bx1 - set.bx0
-        let ch = set.by1 - set.by0
-        let k = Self.contentW * sw / max(1, max(cw, ch))
+        let cw = max(1.0, set.bx1 - set.bx0)
+        let ch = max(1.0, set.by1 - set.by0)
+        let k = min(Self.contentW * sw / max(cw, ch), Self.maxHRatio * sh / ch)
         let left = sw / 2.0 - (set.bx0 + set.bx1) / 2.0 * k
-        let top = sh * Self.contentBottom - set.by1 * k
+        let top = centerY - (set.by0 + set.by1) / 2.0 * k
         let progress = (elapsed.truncatingRemainder(dividingBy: Self.turnSec)) / Self.turnSec
         let twoPi = Double.pi * 2.0
         Canvas { ctx, _ in
@@ -246,7 +250,7 @@ private struct SplashOrbitView: View {
                 ctx.draw(north, in: nRect)
             }
         }
-        .opacity(alpha * 0.9)
+        .opacity(alpha * (dark ? 0.64 : 0.50))
         .allowsHitTesting(false)
     }
 }
@@ -294,7 +298,11 @@ struct SplashOverlayView: View {
     private struct SplashFrame {
         let t: Double
         let tapped: Bool
-        let enterA, enterY, breathY: Double
+        let orbitA: Double
+        let brandA, brandY: Double
+        let mottoA, mottoY: Double
+        let enterA, enterY, breathY, breathNorm: Double
+        let haloExitE: Double
         let mx, my, msx, msy: Double
         let wPt, hPt, rPt, leftPt, topPt: Double
         let cardX, cardY, cardW, cardH: Double
@@ -306,18 +314,24 @@ struct SplashOverlayView: View {
         let t: Double = tapTime.map { max(0, now.timeIntervalSince($0) * 1000.0) } ?? -1.0
         let tapped = t >= 0
 
-        let enterP = introSettled ? 1 : min(1, max(0, (sinceMount - 500.0) / 700.0))
-        let enterA = kEaseOut(enterP)
+        let staticIntro = reduced || introSettled
+        let orbitA = staticIntro ? 1.0 : kEaseOut(min(1, max(0, sinceMount / 480.0)))
+        let brandA = staticIntro ? 1.0 : kEaseOut(min(1, max(0, (sinceMount - 100.0) / 520.0)))
+        let brandY = 6.0 * (1.0 - brandA)
+        let mottoA = staticIntro ? 1.0 : kEaseOut(min(1, max(0, (sinceMount - 240.0) / 480.0)))
+        let mottoY = 4.0 * (1.0 - mottoA)
+        let enterA = staticIntro ? 1.0 : kEaseOut(min(1, max(0, (sinceMount - 420.0) / 640.0)))
         let enterY = 8.0 * (1.0 - enterA)
-        let breathY: Double = {
-            guard !reduced, !tapped, sinceMount > 2100.0 else { return 0 }
-            let cyc = (sinceMount - 2100.0).truncatingRemainder(dividingBy: 4200.0)
+        let breathWave: Double = {
+            guard !reduced, !tapped, sinceMount > 1400.0 else { return 0 }
+            let cyc = (sinceMount - 1400.0).truncatingRemainder(dividingBy: 4200.0)
             if cyc < 2100.0 {
-                return -3.0 * kEaseOut(cyc / 2100.0)
+                return kEaseOut(cyc / 2100.0)
             } else {
-                return -3.0 * (1.0 - xlrCubicBezier(0.4, 0, 1, 1, (cyc - 2100.0) / 2100.0))
+                return 1.0 - xlrCubicBezier(0.4, 0, 1, 1, (cyc - 2100.0) / 2100.0)
             }
         }()
+        let breathY = -3.0 * breathWave
 
         let pm = tapped ? min(1, max(0, t / msMotion)) : 0
         let mm = tapped ? min(1, max(0, (t - msMotion) / msMorph)) : 0
@@ -328,7 +342,7 @@ struct SplashOverlayView: View {
 
         let bw = buttonRect.width > 1 ? Double(buttonRect.width) : 58.0
         let bx = buttonRect.width > 1 ? Double(buttonRect.minX) : (Double(screenSize.width) - bw) / 2.0
-        let by = buttonRect.width > 1 ? Double(buttonRect.minY) : screenH * 0.56
+        let by = buttonRect.width > 1 ? Double(buttonRect.minY) : screenH * 0.62
 
         let card = session.askCardRect
         let cardW = card.width > 1 ? Double(card.width) : (Double(screenSize.width) - 44.0)
@@ -374,10 +388,15 @@ struct SplashOverlayView: View {
         let textA = tapped ? min(1, max(0, 1.0 - max(0, t - 150.0) / 260.0)) : 1.0
         let layerA = tapped ? min(1, max(0, 1.0 - xlrCubicBezier(0.2, 0.75, 0.25, 1.0, max(0, t - msMotion) / 560.0))) : 1.0
         let arrowA = tapped ? min(1, max(0, 1.0 - t / 220.0)) : 1.0
+        let haloExitE = tapped ? kEaseOut(min(1, max(0, t / 220.0))) : 0
 
         return SplashFrame(
             t: t, tapped: tapped,
-            enterA: enterA, enterY: enterY, breathY: breathY,
+            orbitA: orbitA,
+            brandA: brandA, brandY: brandY,
+            mottoA: mottoA, mottoY: mottoY,
+            enterA: enterA, enterY: enterY, breathY: breathY, breathNorm: breathWave,
+            haloExitE: haloExitE,
             mx: mx, my: my, msx: msx, msy: msy,
             wPt: wPt, hPt: hPt, rPt: rPt, leftPt: leftPt, topPt: topPt,
             cardX: cardX, cardY: cardY, cardW: cardW, cardH: cardH,
@@ -409,77 +428,146 @@ struct SplashOverlayView: View {
 
     @ViewBuilder
     private func splashContent(st: SplashFrame, screenSize: CGSize, now: Date) -> some View {
+        let sh = Double(screenSize.height)
+        let shortScreen = sh < 700.0
+        let headRoom = shortScreen ? max(36.0, sh * 0.10) : min(136.0, max(84.0, sh * 0.145))
+        let bottomRoom = shortScreen ? max(144.0, sh * 0.24) : min(256.0, max(188.0, sh * 0.285))
+        // 阵眼圆钮视觉中心 Y：bottomRoom + 提示字高度(28pt) + 78pt插槽半高(39pt)
+        let orbitCenterY = sh - (bottomRoom + 67.0)
+        let glowUnitY = sh > 1 ? orbitCenterY / sh : 0.62
+
         ZStack(alignment: .topLeading) {
-            d.bg.opacity(st.layerA).ignoresSafeArea()
+            ZStack {
+                d.bg
+                RadialGradient(
+                    colors: [
+                        d.accent.opacity((d.dark ? 0.11 : 0.065) * st.orbitA),
+                        d.accent.opacity((d.dark ? 0.035 : 0.02) * st.orbitA),
+                        .clear
+                    ],
+                    center: UnitPoint(x: 0.5, y: glowUnitY),
+                    startRadius: 8,
+                    endRadius: screenSize.width * 0.72
+                )
+            }
+            .opacity(st.layerA)
+            .ignoresSafeArea()
 
             SplashStarFieldView(
-                alpha: st.layerA,
+                alpha: st.layerA * st.orbitA * 0.85,
                 dot: d.dark ? .white : d.ink,
                 accent: d.accent
             )
 
             if !st.tapped, let set = SplashOrbitData.sets[skinKey] {
-                SplashOrbitView(set: set, alpha: st.textA, screenSize: screenSize,
+                SplashOrbitView(set: set, alpha: st.orbitA * st.textA, dark: d.dark,
+                                screenSize: screenSize, centerY: orbitCenterY,
                                 elapsed: reduced ? 0 : max(0, now.timeIntervalSince(orbitStart)))
                     .id(skinKey)
+
+                // 上部文字区背后的极柔底色羽化，确保星宿转过上沿时标题依然锐利
+                LinearGradient(
+                    stops: [
+                        .init(color: d.bg.opacity(0.86), location: 0.0),
+                        .init(color: d.bg.opacity(0.42), location: 0.65),
+                        .init(color: d.bg.opacity(0.0), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(width: screenSize.width, height: screenSize.height * 0.44)
+                .allowsHitTesting(false)
             }
 
             VStack(spacing: 0) {
-                Spacer().frame(height: screenSize.height * 0.18)
+                Spacer().frame(height: headRoom)
 
-                Rectangle()
-                    .fill(d.accentLine)
-                    .frame(width: 1, height: 18)
-                    .opacity(st.textA)
-
-                Circle()
-                    .fill(d.accent)
-                    .frame(width: 4, height: 4)
-                    .opacity(st.textA)
-
-                Text("道家小六壬")
-                    .font(.system(size: 34, weight: .regular, design: .serif))
-                    .tracking(10.2)
-                    .frame(height: 46)
-                    .foregroundColor(d.ink)
-                    .padding(.top, 18)
-                    .opacity(st.textA)
-
-                Text("基于邵一尘老师 · 道家小六壬所作")
-                    .font(.system(size: 12.5, design: .serif))
-                    .tracking(0.75)
-                    .frame(height: 20)
-                    .foregroundColor(d.dim2)
-                    .padding(.top, 11)
-                    .opacity(st.textA)
-
-                Rectangle()
-                    .fill(d.accentLine)
-                    .frame(width: 44, height: 1)
-                    .padding(.top, 18)
-                    .opacity(st.textA)
-
-                Text("无事不卦 · 心动即卦 · 一事不二卦")
-                    .font(.system(size: 16, design: .serif))
-                    .tracking(2.6)
-                    .lineLimit(1).minimumScaleFactor(0.8).frame(height: 26)
-                    .foregroundColor(d.ink)
-                    .padding(.top, 16)
-                    .opacity(st.textA)
-
+                // 上部品牌区：渐隐天轴线 + 星点 + 光学居中标题 + 克制副题
                 VStack(spacing: 0) {
-                    Text("问题要具体：问什么，卦就答什么").frame(height: 24)
-                    Text("越拆细越容易错 —— 够用即止").frame(height: 24)
-                    Text("结果只到「参考」层级，决定权在你").frame(height: 24)
+                    LinearGradient(
+                        colors: [.clear, d.accentLine],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(width: 1, height: 26)
+
+                    Circle()
+                        .fill(d.accent)
+                        .frame(width: 3.5, height: 3.5)
+                        .padding(.top, 1)
+
+                    Text("道家小六壬")
+                        .font(.system(size: 36, weight: .regular, design: .serif))
+                        .tracking(10.5)
+                        .frame(height: 48)
+                        .foregroundColor(d.ink)
+                        .padding(.leading, 5.25)
+                        .padding(.top, 18)
+
+                    Text("基于邵一尘老师 · 道家小六壬所作")
+                        .font(.system(size: 11.5, design: .serif))
+                        .tracking(1.2)
+                        .frame(height: 19)
+                        .foregroundColor(d.dim2)
+                        .opacity(0.82)
+                        .padding(.top, 10)
                 }
-                .font(.system(size: 12, design: .serif))
-                .foregroundColor(d.dim2)
-                .padding(.top, 16)
-                .opacity(st.textA)
+                .opacity(st.brandA * st.textA)
+                .offset(y: st.brandY)
 
-                Spacer().frame(height: 24)
+                // 短渐隐分隔线 + 品牌收束箴言（方案 A：三条操作说明移出开屏）
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, d.accentLine, .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 34, height: 1)
+                    .padding(.top, 20)
 
+                    Text("无事不卦 · 心动即卦 · 一事不二卦")
+                        .font(.system(size: 14.5, design: .serif))
+                        .tracking(2.4)
+                        .lineLimit(1).minimumScaleFactor(0.8).frame(height: 24)
+                        .foregroundColor(d.ink)
+                        .padding(.leading, 1.2)
+                        .padding(.top, 16)
+                }
+                .opacity(st.mottoA * st.textA)
+                .offset(y: st.mottoY)
+
+                Spacer(minLength: 16)
+
+                // 阵眼交互区：78pt 容器居中承载外围呼吸星轨环 + 58pt 液态玻璃玄珠圆钮
                 ZStack {
+                    if !st.tapped || st.t <= 220.0 {
+                        let haloAlpha = !st.tapped
+                            ? st.enterA * (0.65 + 0.35 * st.breathNorm)
+                            : max(0, 1.0 - st.haloExitE)
+                        let haloScale = !st.tapped
+                            ? (0.92 + 0.08 * st.enterA) * (1.0 + 0.045 * st.breathNorm)
+                            : (1.0 + 0.40 * st.haloExitE)
+                        let haloShiftY = !st.tapped ? (st.enterY + st.breathY) : 0.0
+
+                        ZStack {
+                            Circle()
+                                .fill(RadialGradient(
+                                    colors: [d.accent.opacity(d.dark ? 0.16 : 0.10), .clear],
+                                    center: .center,
+                                    startRadius: 4,
+                                    endRadius: 46
+                                ))
+                                .frame(width: 92, height: 92)
+                            Circle()
+                                .stroke(d.accent.opacity(d.dark ? 0.26 : 0.22), lineWidth: 0.85)
+                                .frame(width: 78, height: 78)
+                        }
+                        .scaleEffect(haloScale)
+                        .offset(y: haloShiftY)
+                        .opacity(haloAlpha)
+                        .allowsHitTesting(false)
+                    }
+
                     if st.t <= msMotion {
                         ZStack {
                             Circle()
@@ -487,22 +575,29 @@ struct SplashOverlayView: View {
                             if !st.tapped {
                                 Circle()
                                     .fill(LinearGradient(
-                                        colors: [d.veil(0.56), d.veil(0.22)],
+                                        colors: [d.veil(0.58), d.veil(0.22)],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     ))
+                                Circle()
+                                    .fill(LinearGradient(
+                                        stops: [
+                                            .init(color: Color.white.opacity(d.dark ? 0.18 : 0.65), location: 0.0),
+                                            .init(color: .clear, location: 0.42)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ))
                             }
                             Circle()
-                                .stroke(d.cardLine, lineWidth: 1)
-                            Circle()
-                                .inset(by: 1.5)
-                                .stroke(d.cardLine, lineWidth: 1)
+                                .stroke(Color.white.opacity(d.dark ? 0.28 : 0.85), lineWidth: 1)
                             if st.arrowA > 0 {
                                 SplashArrowGlyph(color: st.tapped ? d.onAccent : d.ink)
                                     .opacity(st.arrowA)
                             }
                         }
                         .frame(width: 58, height: 58)
+                        .shadow(color: (!st.tapped && !d.dark) ? Color.black.opacity(0.08) : .clear, radius: 9, y: 4)
                         .background(GeometryReader { bg in
                             Color.clear.preference(key: SplashButtonFrameKey.self,
                                                    value: bg.frame(in: .named("askRoot")))
@@ -521,28 +616,20 @@ struct SplashOverlayView: View {
                         .accessibilityAction { if !st.tapped { triggerEnter() } }
                     }
                 }
-                .frame(width: 58, height: 58)
+                .frame(width: 78, height: 78)
 
-                if !st.tapped {
-                    HStack(spacing: 12) {
-                        Rectangle()
-                            .fill(Color(red: 0.86, green: 0.73, blue: 0.47).opacity(0.30))
-                            .frame(width: 40, height: 1)
-                        Text("点击进入")
-                            .font(.system(size: 11.5))
-                            .tracking(3.2)
-                            .frame(height: 18)
-                            .foregroundColor(Color(red: 0.60, green: 0.57, blue: 0.50))
-                        Rectangle()
-                            .fill(Color(red: 0.86, green: 0.73, blue: 0.47).opacity(0.30))
-                            .frame(width: 40, height: 1)
-                    }
-                    .padding(.top, 18)
-                    .opacity(st.enterA * st.textA)
+                // 去掉生硬左右横杠并跟随皮肤色值
+                Text("点击进入")
+                    .font(.system(size: 11.5, design: .serif))
+                    .tracking(4.2)
+                    .padding(.leading, 4.2)
+                    .frame(height: 18)
+                    .foregroundColor(d.dim2)
+                    .padding(.top, 10)
+                    .opacity(st.tapped ? 0 : st.enterA * st.textA)
                     .offset(y: st.enterY)
-                }
 
-                Spacer(minLength: 0)
+                Spacer().frame(height: bottomRoom)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -816,7 +903,7 @@ struct GuideOverlayView: View {
                         guideButton(step.configure ? "去配置" : last ? "开始问卦" : "下一步", primary: true) {
                             if step.configure {
                                 session.revealModelKey = true
-                                session.showSettings = true
+                                if !session.showSettings { session.settingsEntry = .model }
                                 close("done")
                             } else if last { close("done") }
                             else { move(1) }
@@ -901,7 +988,7 @@ struct GuideOverlayView: View {
 
     private func close(_ value: String) {
         KVStore.put("xlr-onboarded-2", value)
-        if last { session.showSettings = false }
+        if last { session.settingsEntry = nil }
         session.guideStart = 0
         withAnimation(.easeOut(duration: 0.22)) { session.showGuide = false }
         session.pushTopBar()

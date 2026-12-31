@@ -7,12 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.tencent.kuikly.compose.animation.AnimatedVisibility
-import com.tencent.kuikly.compose.animation.expandVertically
-import com.tencent.kuikly.compose.animation.shrinkVertically
-import com.tencent.kuikly.compose.animation.core.animateFloatAsState
-import com.tencent.kuikly.compose.animation.core.tween
-import com.tencent.kuikly.compose.foundation.Canvas
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.layout.Box
@@ -22,189 +16,33 @@ import com.tencent.kuikly.compose.foundation.layout.Spacer
 import com.tencent.kuikly.compose.foundation.layout.fillMaxSize
 import com.tencent.kuikly.compose.foundation.layout.fillMaxWidth
 import com.tencent.kuikly.compose.foundation.layout.height
-import com.tencent.kuikly.compose.foundation.layout.heightIn
 import com.tencent.kuikly.compose.foundation.layout.padding
-import com.tencent.kuikly.compose.foundation.layout.size
 import com.tencent.kuikly.compose.foundation.layout.width
-import com.tencent.kuikly.compose.foundation.lazy.LazyColumn
-import com.tencent.kuikly.compose.foundation.lazy.LazyListScope
-import com.tencent.kuikly.compose.foundation.lazy.rememberLazyListState
-import com.tencent.kuikly.compose.foundation.shape.CircleShape
-import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
+import com.tencent.kuikly.compose.foundation.layout.size
+import com.tencent.kuikly.compose.ui.semantics.Role
+import com.tencent.kuikly.compose.ui.semantics.onClick
+import com.tencent.kuikly.compose.ui.text.style.TextOverflow
 import com.tencent.kuikly.compose.material3.Text
+import com.tencent.kuikly.compose.ui.unit.sp
+import com.tencent.kuikly.compose.ui.semantics.role
+import com.tencent.kuikly.compose.ui.semantics.selected
+import com.tencent.kuikly.compose.ui.semantics.semantics
+import com.tencent.kuikly.compose.foundation.lazy.LazyColumn
+import com.tencent.kuikly.compose.foundation.lazy.rememberLazyListState
+import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
 import com.tencent.kuikly.compose.ui.draw.clipToBounds
-import com.tencent.kuikly.compose.ui.geometry.Offset
-import com.tencent.kuikly.compose.ui.graphics.Brush
 import com.tencent.kuikly.compose.ui.graphics.Color
-import com.tencent.kuikly.compose.ui.graphics.StrokeCap
-import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
-import com.tencent.kuikly.compose.ui.semantics.Role
-import com.tencent.kuikly.compose.ui.semantics.clearAndSetSemantics
-import com.tencent.kuikly.compose.ui.semantics.contentDescription
-import com.tencent.kuikly.compose.ui.semantics.onClick
-import com.tencent.kuikly.compose.ui.semantics.role
-import com.tencent.kuikly.compose.ui.semantics.semantics
-import com.tencent.kuikly.compose.ui.semantics.stateDescription
-import com.tencent.kuikly.compose.ui.text.font.FontWeight
-import com.tencent.kuikly.compose.ui.text.style.TextAlign
-import com.tencent.kuikly.compose.ui.text.style.TextOverflow
 import com.tencent.kuikly.compose.ui.unit.dp
-import com.tencent.kuikly.compose.ui.unit.sp
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** A saved-model summary is also the disclosure; the adjacent guide remains a separate control. */
-@Composable
-private fun ModelSettingsSummary(
-    configured: Boolean,
-    model: String,
-    provider: String,
-    open: Boolean,
-    reducedMotion: Boolean,
-    onToggle: () -> Unit,
-) {
-    val pressScope = rememberCoroutineScope()
-    var held by remember { mutableStateOf(false) }
-    var confirmedPulse by remember { mutableStateOf(false) }
-    var pulseReset by remember { mutableStateOf<Job?>(null) }
-    // Preserve a visible beat after a quick successful tap. A canceled drag never starts a pulse.
-    val down = held || confirmedPulse
-    val pressure by animateFloatAsState(
-        if (down) 1f else 0f,
-        tween(if (reducedMotion) 0 else if (down) 48 else 170, easing = KY_EASE_OUT),
-    )
-    val activate = {
-        pulseReset?.cancel()
-        confirmedPulse = true
-        pulseReset = pressScope.launch {
-            delay(96)
-            confirmedPulse = false
-        }
-        onToggle()
-    }
-    val rotation by animateFloatAsState(
-        if (open) 90f else 0f,
-        tween(
-            if (reducedMotion) 0 else if (open) ModelRevealInMs else ModelRevealOutMs,
-            easing = if (open) KY_EASE_OUT else KY_EASE_IN,
-        ),
-    )
-    val state = if (configured) "已配置" else "配置未完成"
-    val modelLabel = if (configured) model else "尚未选择模型"
-    val providerLabel = if (configured) provider else "填写服务商与模型"
-    val ink = KY_DIM
-    // Transform only the glass and its contents, not the full-size input/accessibility bounds.
-    Box(
-        modifier = Modifier.fillMaxWidth()
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = "模型配置，$state，$modelLabel，$providerLabel"
-                stateDescription = if (open) "已展开" else "已收起"
-                onClick(label = if (open) "收起" else "展开") { activate(); true }
-            }
-            .tapPressable(onPress = { held = it }, onTap = activate),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)
-                .graphicsLayer {
-                    if (!reducedMotion) {
-                        scaleX = 1f - .023f * pressure
-                        scaleY = 1f - .055f * pressure
-                    }
-                }
-                .modelSummaryGlass(pressure, open)
-                .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(.43f).clearAndSetSemantics { }) {
-                Text_("模型配置", fontSize = 14f, lineHeight = 20f, weight = 600, maxLines = 1)
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(5.dp).clip(CircleShape).background(if (configured) KY_ACCENT else KY_DIM2))
-                    Spacer(Modifier.width(6.dp))
-                    Text_(state, color = KY_DIM, fontSize = 11.5f, lineHeight = 16f, maxLines = 1)
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(
-                Modifier.weight(.57f).clearAndSetSemantics { },
-                horizontalAlignment = Alignment.End,
-            ) {
-                Text(modelLabel, color = KY_INK, fontSize = 13.5.sp, lineHeight = 19.sp,
-                    fontWeight = FontWeight(600), textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(3.dp))
-                Text(providerLabel, color = KY_DIM, fontSize = 11.5.sp, lineHeight = 16.sp,
-                    textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Spacer(Modifier.width(9.dp))
-            Canvas(Modifier.size(16.dp).graphicsLayer { rotationZ = rotation }) {
-                val tip = Offset(size.width * .64f, size.height * .5f)
-                drawLine(ink, Offset(size.width * .40f, size.height * .27f), tip, strokeWidth = 1.45.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(ink, tip, Offset(size.width * .40f, size.height * .73f), strokeWidth = 1.45.dp.toPx(), cap = StrokeCap.Round)
-            }
-        }
-    }
-}
-
-/** The existing skin glass vocabulary, without a gray face or any external cast shadow. */
-private fun Modifier.modelSummaryGlass(pressure: Float, open: Boolean): Modifier {
-    val specular = (if (open) .025f else 0f) + pressure * .10f
-    val dark = Skin.dark
-    val face = Skin.def.surface
-    val rim = if (dark) Skin.def.ink else Color.White
-    val shape = RoundedCornerShape(12.dp)
-    // Use the Kuikly brush path: unlike a flat translucent background, it renders alpha reliably.
-    return clip(shape)
-        .background(Brush.verticalGradient(
-            0f to rim.copy(alpha = ((if (dark) .40f else .86f) + specular).coerceAtMost(1f)),
-            .026f to rim.copy(alpha = (if (dark) .17f else .46f) + specular),
-            .12f to face.copy(alpha = (if (dark) .25f else .31f) + specular),
-            .78f to face.copy(alpha = (if (dark) .12f else .15f) + specular),
-            .965f to face.copy(alpha = if (dark) .095f else .115f),
-            1f to rim.copy(alpha = if (dark) .10f else .37f),
-        ))
-        .background(Brush.horizontalGradient(
-            0f to rim.copy(alpha = if (dark) .15f else .45f),
-            .045f to rim.copy(alpha = if (dark) .027f else .09f),
-            .18f to Color.Transparent,
-            .965f to Color.Transparent,
-            1f to rim.copy(alpha = if (dark) .085f else .22f),
-        ))
-        .border(.7.dp + .45.dp * pressure, rim.copy(alpha = (if (dark) .18f else .49f) + .28f * pressure), shape)
-}
-
-private const val ModelRevealInMs = 245
-private const val ModelRevealOutMs = 190
-
-/** Stable slots let AnimatedVisibility retain the form through exit and reverse from its current height. */
-private fun LazyListScope.modelEditItem(open: Boolean, reducedMotion: Boolean, content: @Composable () -> Unit) {
-    item {
-        if (reducedMotion) {
-            if (open) Column(content = { content() })
-        } else {
-            Box(Modifier.fillMaxWidth().clipToBounds()) {
-                AnimatedVisibility(
-                    visible = open,
-                    enter = expandVertically(animationSpec = tween(ModelRevealInMs, easing = KY_EASE_OUT), expandFrom = Alignment.Top),
-                    exit = shrinkVertically(animationSpec = tween(ModelRevealOutMs, easing = KY_EASE_IN), shrinkTowards = Alignment.Top),
-                ) {
-                    Column { content() }
-                }
-            }
-        }
-    }
-}
-
-/* 设置 · 大模型（旧 SettingsScreen.jsx 的 #s-llm，五步向导）
+/* 设置 · 大模型配置
      grid auto-fill minmax(148px,1fr) / gap 10px；名字 13.5px 600、注 11px dim2）；
      并且补上「拉取可用模型」。 */
 
-/* 编辑态挂在对象上：切到别的栏再切回来，填了一半的地址/Key 不会丢 */
+/* 离开配置页后再回来，保留尚未保存的草稿。 */
 internal object LlmDraft {
     private var ready = false
     var base by mutableStateOf("")
@@ -234,6 +72,22 @@ internal object LlmDraft {
         ready = true
     }
 
+    fun reset() {
+        val defaults = LlmCfg()
+        base = defaults.base
+        model = defaults.model
+        customK = ""
+        key = ""
+        eye = false
+        wire = defaults.wire
+        proxy = defaults.proxy
+        temp = defaults.temp.toString()
+        models = emptyList()
+        pullHint = ""
+        modelsNote = ""
+        ready = true
+    }
+
     fun cfg() = LlmCfg(
         wire = wire,
         base = base.trim(),
@@ -253,6 +107,13 @@ internal fun LlmPage() {
     var testing by remember { mutableStateOf(false) }
     var pulling by remember { mutableStateOf(false) }
     var advOpen by remember { mutableStateOf(false) }
+    var clearArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(clearArmed) {
+        if (clearArmed) {
+            kotlinx.coroutines.delay(4000)
+            clearArmed = false
+        }
+    }
     val d = LlmDraft
 
     /* 自定义服务商（旧 #stCustomGo / prov-del）：贴片列表来自 xlr-customs，地址/Key 记在 xlr-svcs */
@@ -277,7 +138,7 @@ internal fun LlmPage() {
     }
     val cells: List<PvTile?> = tiles + listOf(null)
 
-    /* 顶部那张卡的状态要跟着「保存 / 清空」变——原来是 remember 一次性快照，保存完还显示旧模型名 */
+    /* 区分已保存的配置与当前草稿。 */
     var cfgSnap by remember { mutableStateOf(LlmStore.load()) }
 
     fun doSave() {
@@ -358,359 +219,300 @@ internal fun LlmPage() {
     }
 
     val configured = LlmStore.missing(cfgSnap).isEmpty()
+    val picked = tiles.firstOrNull {
+        if (d.customK.isNotEmpty()) it.k == d.customK
+        else it.base.isNotBlank() && it.base.trimEnd('/') == d.base.trimEnd('/')
+    }
 
     val requested = Session.modelEditorRequested
     val form = rememberLazyListState()
-    var editOpen by remember { mutableStateOf(requested) }
-    val reducedMotion = UiMotion.reduced
-    var canShowCollapsedStatus by remember { mutableStateOf(!requested) }
     LaunchedEffect(requested) {
-        // 引导也可能从已挂载的配置页进入，不能只靠 remember 的初值。
         if (requested) {
-            editOpen = true
-            canShowCollapsedStatus = false
             form.scrollToItem(0)
             Session.modelEditorRequested = false
         }
     }
-    LaunchedEffect(editOpen, reducedMotion) {
-        if (!editOpen) {
-            if (!reducedMotion && !canShowCollapsedStatus) delay(ModelRevealOutMs.toLong())
-            canShowCollapsedStatus = true
-        }
-    }
-    val providerName = tiles.firstOrNull {
-        it.base.isNotBlank() && it.base.trimEnd('/') == cfgSnap.base.trimEnd('/')
-    }?.n ?: "自定义接口"
 
-    LazyColumn(state = form, modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        item {
-            Column(Modifier.fillMaxWidth()) {
-                Text_("起卦、排盘和断卦依据均在本机计算。配置后可使用「让模型解卦」。",
-                    fontSize = 11.5f, lineHeight = 18f, color = KY_DIM)
-                Spacer(Modifier.height(12.dp))
-                ModelSettingsSummary(configured, cfgSnap.model, providerName, editOpen, reducedMotion) {
-                    if (editOpen) Platform.hideIme?.invoke() else canShowCollapsedStatus = false
-                    editOpen = !editOpen
-                }
-                Spacer(Modifier.height(8.dp))
-                SetBtn(if (configured) "重新看引导" else "查看配置引导", small = true) {
-                    Session.guideStep = 0
-                    Session.guideOn = true
-                }
-                // Do not insert a result above the form midway through its upward collapse.
-                if (!editOpen && (reducedMotion || canShowCollapsedStatus)) {
-                    val status = when {
-                        testing -> "正在测试草稿配置…"
-                        pulling -> d.pullHint
-                        else -> msg
-                    }
-                    if (status.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text_(status, fontSize = 11.5f, lineHeight = 18f, color = KY_DIM2)
+    // 浮栏始终占用自己的布局高度。提示换行或键盘升降时，列表视口跟随剩余空间。
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(state = form, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().padding(horizontal = 14.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text_("1　选择服务商", modifier = Modifier.weight(1f), fontSize = 15.5f,
+                        lineHeight = 23f, letterSpacing = 1f, weight = 500, serif = true)
+                    DetailButton(if (configured) "重新看配置引导" else "查看配置引导", small = true) {
+                        dismissIme()
+                        Session.guideStep = 0
+                        Session.guideOn = true
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
-        }
-        modelEditItem(editOpen, reducedMotion) { SetSecTitle("1　选择服务商", top = 0) }
-
-        /* 两列网格：预设 + 自定义，末尾跟一个「＋ 自定义」 */
-        cells.chunked(2).forEach { pair ->
-            modelEditItem(editOpen, reducedMotion) {
-                Row(modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-                    pair.forEachIndexed { i, t ->
-                        if (i > 0) Spacer(modifier = Modifier.width(10.dp))
-                        if (t == null) {
-                            AddTile(Modifier.weight(1f)) {
-                                adding = true
-                                newName = ""
-                                delArm = ""
-                            }
-                        } else {
-                            TileCard(
-                                name = t.n,
-                                note = t.note,
-                                on = t.base.isNotEmpty() && t.base.trimEnd('/') == d.base.trimEnd('/'),
-                                custom = t.custom,
-                                delArmed = t.custom && delArm == t.k,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    d.base = t.base
-                                    d.model = t.model
-                                    if (t.custom) d.key = LlmStore.svcOf(t.k)?.get("key") ?: ""
-                                    d.customK = if (t.custom) t.k else ""
-                                    msg = ""
-                                    adding = false
-                                },
-                                onDel = if (!t.custom) null else {
-                                    {
-                                        if (delArm == t.k) {
-                                            LlmStore.delCustom(t.k)
-                                            delArm = ""
-                                            if (d.customK == t.k) d.customK = ""
-                                            if (d.base.trimEnd('/') == t.base.trimEnd('/')) {
-                                                d.base = PROVS[0].base
-                                                d.model = PROVS[0].model
-                                            }
-                                            customVer++
-                                            msg = "已删掉自定义服务商「" + t.n + "」"
-                                        } else {
-                                            delArm = t.k
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
-                    if (pair.size == 1) {
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-
-        if (adding) {
-            modelEditItem(editOpen, reducedMotion) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        SetField(newName, { newName = it }, ph = "给它起个名字，比如「公司网关」")
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    SetBtn("添加", primary = true, enabled = newName.isNotBlank()) {
-                        LlmStore.addCustom(newName.trim())
-                        val k = LlmStore.customs().lastOrNull()?.get("k") ?: ""
-                        /* 新增的这家立刻成为当前草稿的目标，并把地址/模型/Key 清空（别把上一家的写进这一家） */
-                        d.customK = k
-                        d.base = ""
-                        d.model = ""
-                        d.key = ""
-                        customVer++
-                        adding = false
-                        newName = ""
-                        msg = if (k.isNotEmpty()) "已添加「" + LlmStore.customs().lastOrNull()?.get("n") + "」—— 下面填地址和 Key，再点保存" else ""
-                    }
-                }
-            }
-        }
-
-
-        modelEditItem(editOpen, reducedMotion) {
-            SetHint("预设会填写接口地址和模型名；再补服务商的 API Key。")
-            Spacer(modifier = Modifier.height(20.dp))
-
-            /* ② 接口地址 */
-            SetSecTitle("2　接口与凭据")
-            SetLabel("接口地址（Base URL）")
-            SetField(d.base, { d.base = it; msg = "" })
-            SetHint("自定义服务商可在这里填写地址。")
-            Spacer(modifier = Modifier.height(10.dp))
-
-            /* API Key */
-            SetLabel("API Key　必填")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.weight(1f)) {
-                    if (d.eye) {
-                        SetField(d.key, { d.key = it; msg = "" })
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(veil(0.55f))
-                                .border(Skin.borderW, KY_CARD_LINE, RoundedCornerShape(10.dp))
-                                .tapNoIndication { d.eye = true }
-                                .padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text_(
-                                text = if (d.key.isEmpty()) "sk-..." else "•".repeat(d.key.length.coerceAtMost(30)),
-                                fontSize = 13f,
-                                lineHeight = 20f,
-                                color = if (d.key.isEmpty()) KY_DIM2 else KY_INK,
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                SetBtn(if (d.eye) "隐藏" else "显示") { d.eye = !d.eye }
-            }
-            val cur = PROVS.firstOrNull { it.base == d.base }
-            if (cur != null && cur.url.isNotEmpty()) {
-                /* 早期版本 SettingsScreen.jsx L1019：`去哪里拿：<a target=_blank>{url 去掉协议}</a>`
-                   ⇒ 这里整段做成可点的，点了走系统浏览器（Platform.openUrl） */
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text_(text = "去哪里拿：", fontSize = 11.5f, lineHeight = 18f, color = KY_DIM2)
-                    Box(
-                        modifier = Modifier
-                            .tapNoIndication { Platform.openUrl?.invoke(cur.url) }
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                    ) {
-                        Text_(
-                            text = cur.url.removePrefix("https://").removePrefix("http://"),
-                            fontSize = 11.5f,
-                            lineHeight = 18f,
-                            weight = 600,
-                            color = KY_ACCENT,
-                        )
-                    }
-                }
-            } else {
-                SetHint("填服务商给你的 API Key，一般以 sk- 开头。")
-            }
-            Spacer(modifier = Modifier.height(20.dp))
-
-            /* ④ 挑模型：拉取 + 清单 + 手填 */
-            SetSecTitle("3　选择模型")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SetBtn(if (pulling) "拉取中…" else "拉取可用模型", primary = true) { if (!pulling) doPull() }
-                Spacer(modifier = Modifier.width(10.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    Text_(text = d.pullHint, fontSize = 11f, lineHeight = 18f, color = KY_DIM2)
-                }
-            }
-            if (d.models.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text_(text = "共 " + d.models.size + " 个", fontSize = 11f, lineHeight = 18f, color = KY_DIM2)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Box(modifier = Modifier.weight(1f)) {
-                        /* ★ 口径：这一格就是「选中的模型」——选中之后它显示模型名，
-                           继续打字就变成过滤（过滤不中时把整份清单放回来，别让人以为清单空了）。 */
-                        SetField(d.model, { d.model = it; msg = "" }, ph = "输入几个字过滤，或直接填模型名")
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                val q = d.model.trim()
-                /* 选中的正好是清单里的某一个 ⇒ 显示整份（那一行打勾），别把别的选项藏掉；
-                   只有「正在打半个名字」时才用它过滤。 */
-                val exact = d.models.any { it.equals(q, true) }
-                val hit = if (q.isEmpty() || exact) d.models else d.models.filter { it.lowercase().contains(q.lowercase()) }
-                val shown = (if (hit.isEmpty()) d.models else hit).take(40)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(veil(0.45f))
-                        .border(Skin.borderW, KY_CARD_LINE, RoundedCornerShape(10.dp))
-                ) {
-                    shown.forEach { m ->
-                        val on = m == d.model
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(38.dp)
-                                .tapNoIndication { d.model = m; msg = "" }
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text_(
-                                    text = m,
-                                    fontSize = 12f,
-                                    lineHeight = 18f,
-                                    color = if (on) KY_ACCENT else KY_INK,
-                                    weight = if (on) 500 else 400,
+            cells.chunked(2).forEach { pair ->
+                item {
+                    Row(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        pair.forEachIndexed { i, t ->
+                            if (i > 0) Spacer(modifier = Modifier.width(10.dp))
+                            if (t == null) {
+                                TileCard("＋ 自定义", "填写自己的接口地址", adding, custom = false, delArmed = false,
+                                    modifier = Modifier.weight(1f), onDel = null) {
+                                    adding = !adding
+                                    newName = ""
+                                    delArm = ""
+                                }
+                            } else {
+                                TileCard(
+                                    name = t.n,
+                                    note = t.note,
+                                    on = picked == t,
+                                    custom = t.custom,
+                                    delArmed = t.custom && delArm == t.k,
                                     modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        dismissIme()
+                                        if (d.base != t.base || d.customK != (if (t.custom) t.k else "")) {
+                                            d.key = if (t.custom) LlmStore.svcOf(t.k)?.get("key").orEmpty()
+                                                    else if (cfgSnap.base == t.base) cfgSnap.key else ""
+                                            d.eye = false
+                                            d.models = emptyList()
+                                            d.modelsNote = ""
+                                            d.pullHint = ""
+                                        }
+                                        d.base = t.base
+                                        d.model = t.model
+                                        d.customK = if (t.custom) t.k else ""
+                                        msg = ""
+                                        adding = false
+                                    },
+                                    onDel = if (!t.custom) null else {
+                                        {
+                                            if (delArm == t.k) {
+                                                LlmStore.delCustom(t.k)
+                                                delArm = ""
+                                                if (picked == t) d.reset()
+                                                customVer++
+                                                msg = "已删掉自定义服务商「" + t.n + "」"
+                                            } else {
+                                                delArm = t.k
+                                            }
+                                        }
+                                    },
                                 )
-                                if (on) Text_(text = "✓", fontSize = 11f, lineHeight = 16f, color = KY_ACCENT)
                             }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
-                if (d.modelsNote.isNotEmpty()) SetHint(d.modelsNote)
-                SetHint("清单里没有就手填，名字照抄。")
-            } else {
-                Spacer(modifier = Modifier.height(10.dp))
-                SetLabel("选中的模型")
-                SetField(d.model, { d.model = it; msg = "" }, hint = "清单里没有就手填，名字照抄。")
-            }
-            Spacer(modifier = Modifier.height(20.dp))
-
-            /* ⑤ 测试 / 保存 */
-            SetSecTitle("4　测试与保存")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SetBtn(if (testing) "测试中…" else "测试连接", enabled = !testing) { if (!testing) doTest() }
-                Spacer(modifier = Modifier.width(8.dp))
-                SetBtn("保存", primary = true) { doSave() }
-
-            }
-            if (msg.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text_(
-                    text = msg,
-                    fontSize = 11.5f,
-                    lineHeight = 19f,
-                    weight = 500,
-                    color = if (good) KY_ACCENT else Color(0.72f, 0.18f, 0.16f),
-                )
             }
 
-            /* 进阶设置 */
-            Spacer(modifier = Modifier.height(22.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .tapNoIndication { advOpen = !advOpen },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text_(
-                    text = (if (advOpen) "▾　" else "▸　") + "进阶设置（温度 / 连接方式）",
-                    fontSize = 12f,
-                    lineHeight = 20f,
-                    color = KY_DIM2,
-                )
-            }
-            if (advOpen) {
-                Spacer(modifier = Modifier.height(6.dp))
-                SetLabel("温度（0.2 更稳、0.8 更活，解卦建议 0.5 左右）")
-                SetField(d.temp, { d.temp = it; msg = "" })
-                Spacer(modifier = Modifier.height(14.dp))
-                SetLabel("连接方式")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SetBtn("直连", primary = d.wire == "direct") { d.wire = "direct" }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    SetBtn("本地中转", primary = d.wire == "proxy") { d.wire = "proxy" }
-                }
-                SetHint("直连最简单，一般不用改。只有这家服务商不让网页调用它、怎么换都连不上时，才需要切到「本地中转」——那要另有一个中转程序在这台电脑上跑着。")
-                if (d.wire == "proxy") {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    SetLabel("中转地址")
-                    SetField(d.proxy, { d.proxy = it; msg = "" })
+            if (adding) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            SetField(newName, { newName = it }, ph = "给它起个名字，比如「公司网关」")
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        DetailButton("添加", primary = true, enabled = newName.isNotBlank()) {
+                            LlmStore.addCustom(newName.trim())
+                            val k = LlmStore.customs().lastOrNull()?.get("k") ?: ""
+                            /* 新增的这家立刻成为当前草稿的目标，并把地址/模型/Key 清空（别把上一家的写进这一家） */
+                            d.customK = k
+                            d.base = ""
+                            d.model = ""
+                            d.key = ""
+                            customVer++
+                            adding = false
+                            newName = ""
+                            msg = if (k.isNotEmpty()) "已添加「" + LlmStore.customs().lastOrNull()?.get("n") + "」—— 下面填地址和 Key，再点保存" else ""
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(20.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
-            Spacer(Modifier.height(12.dp))
-            SetBtn("清空配置", danger = true) {
-                LlmStore.clear()
-                d.base = PROVS[0].base
-                d.model = PROVS[0].model
-                d.customK = ""
-                d.key = ""
-                d.wire = "direct"
-                d.proxy = "http://127.0.0.1:8080"
-                d.temp = "0.5"
-                d.models = emptyList()
-                d.pullHint = ""
-                d.modelsNote = ""
-                msg = "已清空配置"
-                good = true
-                cfgSnap = LlmStore.load()
+
+            item {
+                SetSecTitle("2　接口与凭据", top = 8)
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    SetLabel("接口地址（Base URL）")
+                    SetField(d.base, { d.base = it; msg = "" }, ph = "https://…")
+                    Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text_("API Key", modifier = Modifier.weight(1f), fontSize = 13f, weight = 500)
+                        val cur = PROVS.firstOrNull { it.base == d.base && it.url.isNotEmpty() }
+                        if (cur != null) {
+                            Text_("去哪里拿 ↗", color = KY_ACCENT, weight = 500, fontSize = 13f,
+                                modifier = Modifier.tapNoIndication { Platform.openUrl?.invoke(cur.url) }.padding(vertical = 9.dp))
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (d.eye) {
+                                SetField(d.key, { d.key = it; msg = "" })
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(veil(if (Skin.dark) .18f else .5f))
+                                        .border(.75.dp, settingsLine, RoundedCornerShape(12.dp))
+                                        .tapNoIndication { d.eye = true }
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Text_(
+                                        text = if (d.key.isEmpty()) "输入 API Key" else "•".repeat(d.key.length.coerceAtMost(30)),
+                                        fontSize = 13f,
+                                        lineHeight = 20f,
+                                        color = if (d.key.isEmpty()) KY_DIM2 else KY_INK,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        DetailButton(if (d.eye) "隐藏" else "显示", small = true) { d.eye = !d.eye }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text_("3　选择模型", modifier = Modifier.weight(1f), fontSize = 15.5f, weight = 500, serif = true, letterSpacing = 1f, lineHeight = 24f)
+                    DetailButton(if (pulling) "拉取中…" else "拉取可用模型", small = true, enabled = !pulling) { doPull() }
+                }
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    SetLabel("选中的模型")
+                    SetField(d.model, { d.model = it; msg = "" },
+                        ph = if (d.models.isEmpty()) "模型名称" else "输入关键词筛选，或填写模型名")
+                    if (d.pullHint.isNotEmpty()) SetHint(d.pullHint)
+                    if (d.models.isNotEmpty()) {
+                        SetHint("共 " + d.models.size + " 个")
+                        Spacer(Modifier.height(8.dp))
+                        val q = d.model.trim()
+                        /* 选中的正好是清单里的某一个 ⇒ 显示整份（那一行打勾），别把别的选项藏掉；
+                           只有「正在打半个名字」时才用它过滤。 */
+                        val exact = d.models.any { it.equals(q, true) }
+                        val hit = if (q.isEmpty() || exact) d.models else d.models.filter { it.lowercase().contains(q.lowercase()) }
+                        val shown = (if (hit.isEmpty()) d.models else hit).take(40)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(settingsFill)
+                                .border(Skin.borderW, settingsLine, RoundedCornerShape(8.dp))
+                        ) {
+                            shown.forEach { m ->
+                                val on = m == d.model
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .tapNoIndication { d.model = m; msg = "" }
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text_(
+                                            text = m,
+                                            fontSize = 13f,
+                                            lineHeight = 18f,
+                                            color = if (on) KY_ACCENT else KY_INK,
+                                            weight = if (on) 500 else 400,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (on) Text_(text = "✓", fontSize = 11f, lineHeight = 16f, color = KY_ACCENT)
+                                    }
+                                }
+                            }
+                        }
+                        if (d.modelsNote.isNotEmpty()) SetHint(d.modelsNote)
+                    }
+                    SetHint("也可以按服务商提供的名称手动填写。")
+                }
+                Spacer(Modifier.height(22.dp))
+                Box(Modifier.fillMaxWidth().height(.5.dp).background(settingsLine))
+                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Row(Modifier.fillMaxWidth().height(44.dp).tapNoIndication {
+                        dismissIme()
+                        advOpen = !advOpen
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Text_("进阶设置", modifier = Modifier.weight(1f), fontSize = 15f, weight = 500)
+                        Text_(if (advOpen) "温度与连接方式  −" else "温度与连接方式  ＋", fontSize = 13f, color = KY_DIM)
+                    }
+                    if (advOpen) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        SetLabel("温度（0.2 更稳、0.8 更活，解卦建议 0.5 左右）")
+                        SetField(d.temp, { d.temp = it; msg = "" })
+                        Spacer(modifier = Modifier.height(14.dp))
+                        SetLabel("连接方式")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            DetailButton("直连", primary = d.wire == "direct") { d.wire = "direct" }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            DetailButton("本地中转", primary = d.wire == "proxy") { d.wire = "proxy" }
+                        }
+                        SetHint("通常使用直连。选择本地中转时，请先启动中转服务。")
+                        if (d.wire == "proxy") {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            SetLabel("中转地址")
+                            SetField(d.proxy, { d.proxy = it; msg = "" })
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().padding(vertical = 22.dp), contentAlignment = Alignment.Center) {
+                    DetailButton(if (clearArmed) "确认清空配置" else "清空配置", danger = true) {
+                        if (!clearArmed) {
+                            clearArmed = true
+                        } else {
+                            clearArmed = false
+                            LlmStore.clear()
+                            d.reset()
+                            msg = "已清空配置"
+                            good = true
+                            cfgSnap = LlmStore.load()
+                        }
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(34.dp))
+        }
+        if (!Platform.imeVisible) {
+            val surface = KY_SURFACE.copy(alpha = if (Skin.dark) .86f else .82f)
+            Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp)) {
+                if (msg.isNotBlank()) {
+                    Text_(msg, fontSize = 12f, lineHeight = 19f, color = if (good) KY_ACCENT else settingsWarning,
+                        modifier = Modifier.fillMaxWidth().background(surface, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp), maxLines = 3)
+                    Spacer(Modifier.height(6.dp))
+                }
+                val shape = RoundedCornerShape(18.dp)
+                Row(Modifier.fillMaxWidth().clip(shape).background(surface).border(.85.dp, settingsEdge, shape)
+                    .padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ModelAction(if (testing) "测试中…" else "测试连接", Modifier.weight(1f),
+                        primary = false, enabled = !testing) { doTest() }
+                    Spacer(Modifier.width(4.dp))
+                    ModelAction("保存", Modifier.weight(1f), primary = true) { doSave() }
+                }
+            }
         }
     }
 }
 
-/* 一家的贴片（旧 .prov：细边框方块、名字 13f/500、注 10.5/灰；选中 = 强调色边框 + 浅底 + ✓）
-   custom = 自定义那几家：右上角多一个 ✕（两段式：点一次变「删?」再点才删） */
+@Composable
+private fun ModelAction(label: String, modifier: Modifier, primary: Boolean, enabled: Boolean = true, action: () -> Unit) {
+    Box(modifier.height(44.dp)
+        .clip(RoundedCornerShape(13.dp))
+        .background(if (primary) KY_ACCENT_BG2 else Color.Transparent)
+        .border(.7.dp, if (primary) KY_ACCENT_LINE else Color.Transparent, RoundedCornerShape(13.dp))
+        .semantics(mergeDescendants = true) {
+            role = Role.Button
+            if (enabled) onClick { action(); true }
+        }
+        .pressSpring(scale = .97f, haptic = enabled) { if (enabled) action() },
+        contentAlignment = Alignment.Center) {
+        Text_(label, fontSize = 14f, lineHeight = 21f, letterSpacing = .8f,
+            weight = if (primary) 600 else 500, color = if (primary) KY_ACCENT else KY_DIM)
+    }
+}
+
 private data class PvTile(
     val k: String,
     val n: String,
@@ -728,69 +530,36 @@ private fun TileCard(
     custom: Boolean,
     delArmed: Boolean,
     modifier: Modifier,
-    onClick: () -> Unit,
     onDel: (() -> Unit)?,
+    onClick: () -> Unit,
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (on) veil(0.92f) else veil(0.40f))
-            .border(Skin.borderW, if (on) KY_ACCENT_LINE else veil(0.72f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 9.dp)
+    val corner = RoundedCornerShape(12.dp)
+    Row(
+        modifier.clip(corner).background(if (on) KY_ACCENT_BG2 else settingsFill)
+            .border(if (on) 1.dp else .7.dp, if (on) KY_ACCENT.copy(alpha = .52f) else settingsEdge, corner),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            /* 名字那格可点（✕ 是兄弟节点，别让父层 tap 抢走 —— 同 §五-40） */
-            Box(modifier = Modifier.weight(1f).tapNoIndication { onClick() }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text_(text = name, fontSize = 13f, lineHeight = 19f, weight = 500, maxLines = 1)
-                    if (on) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text_(text = "✓", fontSize = 11f, lineHeight = 16f, color = KY_ACCENT)
-                    }
-                }
+        Column(Modifier.weight(1f).semantics(mergeDescendants = true) {
+            role = Role.RadioButton
+            selected = on
+            onClick { onClick(); true }
+        }.pressSpring(scale = .97f, haptic = true, onTap = onClick)
+            .padding(start = 11.dp, end = if (custom) 0.dp else 10.dp, top = 8.dp, bottom = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, modifier = Modifier.weight(1f), fontSize = 14.sp, lineHeight = 20.sp,
+                    fontWeight = com.tencent.kuikly.compose.ui.text.font.FontWeight.Medium,
+                    color = KY_INK, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (on) Text_("✓", modifier = Modifier.padding(start = 3.dp), fontSize = 12f,
+                    lineHeight = 18f, color = KY_ACCENT, weight = 600)
             }
-            if (custom && onDel != null) {
-                Box(
-                    modifier = Modifier
-                        .width(30.dp)
-                        .height(26.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .tapNoIndication { onDel() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text_(
-                        text = if (delArmed) "删?" else "✕",
-                        fontSize = if (delArmed) 9.5f else 12f,
-                        lineHeight = 16f,
-                        weight = 500,
-                        color = if (delArmed) KY_DANGER else KY_DIM2,
-                    )
-                }
-            }
+            Spacer(Modifier.height(4.dp))
+            Text(note, fontSize = 11.sp, lineHeight = 16.sp, color = KY_DIM,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(modifier = Modifier.height(3.dp))
-        Box(modifier = Modifier.fillMaxWidth().tapNoIndication { onClick() }) {
-            Text_(text = note, fontSize = 10.5f, lineHeight = 16f, color = KY_DIM2, maxLines = 1)
+        if (custom && onDel != null) {
+            Box(Modifier.size(44.dp).tapNoIndication(onDel), contentAlignment = Alignment.Center) {
+                Text_(if (delArmed) "删?" else "✕", fontSize = 12f, color = if (delArmed) settingsWarning else KY_DIM)
+            }
         }
     }
 }
-
-/** 网格末尾那格「＋ 自定义」——排版和别的贴片一样（名字在上、说明在下、都左对齐），
-    只是没有底色，靠一条淡边区分。。 */
-@Composable
-private fun AddTile(modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .border(Skin.borderW, KY_LINE, RoundedCornerShape(10.dp))
-            .tapNoIndication { onClick() }
-            .padding(horizontal = 10.dp, vertical = 9.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text_(text = "＋ 自定义", fontSize = 13f, lineHeight = 19f, weight = 500, color = KY_DIM, maxLines = 1)
-        }
-        Spacer(modifier = Modifier.height(3.dp))
-        Text_(text = "填自己家的地址", fontSize = 10.5f, lineHeight = 16f, color = KY_DIM2, maxLines = 1)
-    }
-}
-

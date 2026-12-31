@@ -56,11 +56,15 @@ enum AskLayout {
         return CGRect(x: target.minX + (card.midX - target.midX) * (1 - t),
                       y: target.minY, width: target.width, height: target.height)
     }
+}
 
-    static func mode(at x: CGFloat, width: CGFloat, count: Int) -> Int? {
-        guard width > 0, count > 0, x.isFinite else { return nil }
+/// 等宽分段控件使用本地坐标。拖动超出边界时取最近的一格。
+enum SegmentLayout {
+    static func index(at x: CGFloat, width: CGFloat, count: Int, rightToLeft: Bool = false) -> Int? {
+        guard width.isFinite, width > 0, count > 0, x.isFinite else { return nil }
         let fraction = min(1, max(0, x / width))
-        return min(count - 1, Int(fraction * CGFloat(count)))
+        let index = min(count - 1, Int(fraction * CGFloat(count)))
+        return rightToLeft ? count - 1 - index : index
     }
 }
 
@@ -189,31 +193,17 @@ struct CastPlayback {
     }
 }
 
-/// 先让表单按自然尺寸排版，下一帧再揭开。折回中途重开时从当前进度反向。
-enum ModelDisclosure {
-    case closed, opening, open, closing
+/// 子页面由原生导航栈负责返回。只有设置根页面的边缘手势会改变整页位移。
+struct SettingsSwipe {
+    private(set) var sheetOffset: CGFloat = 0
+    var shouldFinish: Bool { sheetOffset > 84 }
 
-    static let openingTime = 0.38
-    static let closingTime = 0.24
-
-    var expanded: Bool { self == .opening || self == .open }
-
-    func requesting(_ expand: Bool, reduced: Bool) -> Self {
-        if reduced { return expand ? .open : .closed }
-        if expand == expanded { return self }
-        return expand ? .opening : .closing
+    mutating func drag(dx: CGFloat, dy: CGFloat, width: CGFloat) {
+        guard sheetOffset > 0 || dx > abs(dy) else { return }
+        sheetOffset = min(width, max(0, dx))
     }
 
-    /// 以实际刷新间隔推进。首次创建整张表单可能较慢，单帧不能跨过整段动画。
-    func advance(_ position: Double, elapsed: Double) -> Double {
-        let dt = min(max(elapsed, 0), 1.0 / 30)
-        switch self {
-        case .opening: return min(1, position + dt / Self.openingTime)
-        case .closing: return max(0, position - dt / Self.closingTime)
-        case .closed: return 0
-        case .open: return 1
-        }
-    }
+    mutating func finish(width: CGFloat) { sheetOffset = width }
 }
 
 /// 回观第一页从屏幕左缘向右拖动才返回。其他方向保留给分页与纵向滚动。

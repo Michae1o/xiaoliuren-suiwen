@@ -38,6 +38,7 @@ class RealtimeFogView(context: Context) : KRView(context) {
     override fun setProp(propKey: String, propValue: Any): Boolean {
         if (Build.VERSION.SDK_INT >= 33) {
             when (propKey) {
+                "fogPreview" -> { (fog as FogSurface).preview = propValue.toString() == "true"; return true }
                 "fogSkin" -> { (fog as FogSurface).setSkin(propValue.toString()); return true }
                 "fogMoving" -> { (fog as FogSurface).setMoving(propValue.toString() == "true"); return true }
             }
@@ -67,6 +68,7 @@ private class FogSurface(context: Context) : View(context) {
         null
     }
     private val paint = Paint().apply { shader = this@FogSurface.shader }
+    var preview = false
     private var moving = true
     private var phaseSeconds = 0.0
     private var previousNanos = 0L
@@ -181,7 +183,7 @@ private class FogSurface(context: Context) : View(context) {
     }
 
     private fun savePhase() {
-        if (skinKey.isEmpty() || shader == null) return
+        if (preview || skinKey.isEmpty() || shader == null) return
         savedFrames.edit().putFloat("${skinKey}_seed", seed)
             .putFloat("${skinKey}_phase", phaseSeconds.toFloat()).apply()
     }

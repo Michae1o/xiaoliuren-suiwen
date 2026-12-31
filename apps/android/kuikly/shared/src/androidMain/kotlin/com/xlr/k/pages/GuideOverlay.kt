@@ -298,7 +298,7 @@ internal fun closeGuide(flag: String) {
     Session.guideOn = false
 }
 
-/** 旧 goConfig()：收起引导 → 打开设置 → 送去「大模型」那一栏（已经配好的不动他的服务商） */
+/** 旧 goConfig()：收起引导 → 直达「大模型配置」（已经配好的不动他的服务商） */
 internal fun goConfig() {
     closeGuide("done")
     dismissIme()

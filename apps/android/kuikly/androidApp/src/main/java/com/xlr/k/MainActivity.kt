@@ -110,8 +110,10 @@ class MainActivity : AppCompatActivity() {
         /* 原生震动（shared 侧调 Platform.haptic(level)）：
            0 = 刻度（页间滑动，八卦名每换一格抽一下）· 1 = 钝感（开记录抽屉）· 2 = 重（起卦、记录菜单这类「按下去要有回音」）。
            ⚠ 同 hideIme：回调不在主线程，vibrate 本身线程无所谓，但为了跟 View 侧一致都回主线程。 */
-        com.xlr.k.pages.Platform.haptic = { level ->
+        com.xlr.k.pages.Platform.installHaptics { level ->
             runOnUiThread {
+                // 等主线程执行期间，用户可能已经关掉震动。
+                if (!com.xlr.k.pages.Platform.hapticsEnabled) return@runOnUiThread
                 try {
                     val vib: android.os.Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
                         val mgr = getSystemService(android.os.VibratorManager::class.java)

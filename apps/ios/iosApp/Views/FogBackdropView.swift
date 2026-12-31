@@ -4,13 +4,15 @@ import QuartzCore
 struct FogBackdropView: View {
     @ObservedObject var skin: SkinStore
     var suspended: Bool
+    let preview: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var shown: Int
     @State private var opacity = 1.0
     private struct Transition: Equatable { let level: Int; let reduced: Bool }
 
-    init(skin: SkinStore, suspended: Bool) {
+    init(skin: SkinStore, suspended: Bool, preview: Bool = false) {
+        self.preview = preview
         self.skin = skin
         self.suspended = suspended
         _shown = State(initialValue: skin.fogLevel)
@@ -22,9 +24,9 @@ struct FogBackdropView: View {
             skin.def.bg
             Group {
                 if shown == 2 && XLRRealtimeFog.available {
-                    RealtimeFogRepresentable(skinKey: skin.cur, moving: moving)
+                    RealtimeFogRepresentable(skinKey: skin.cur, moving: moving, preview: preview)
                 } else {
-                    TextureFog(key: skin.cur, level: shown, moving: moving)
+                    TextureFog(key: skin.cur, level: shown, moving: moving, preview: preview)
                         .id("\(skin.cur)-\(shown)")
                 }
             }
@@ -57,10 +59,12 @@ struct FogBackdropView: View {
 private struct RealtimeFogRepresentable: UIViewRepresentable {
     let skinKey: String
     let moving: Bool
+    let preview: Bool
 
     func makeUIView(context: Context) -> XLRRealtimeFog {
         let view = XLRRealtimeFog(frame: UIScreen.main.bounds)
         view.isUserInteractionEnabled = false
+        view.isPreview = preview
         return view
     }
 
@@ -81,6 +85,7 @@ private struct TextureFog: View {
     let key: String
     let level: Int
     let moving: Bool
+    let preview: Bool
     @State private var phase = 0.0
     @State private var started: TimeInterval?
 
@@ -98,7 +103,7 @@ private struct TextureFog: View {
         guard level > 0, started != nil else { return }
         phase = currentPosition()
         started = nil
-        KVStore.put(storageKey, String(phase))
+        if !preview { KVStore.put(storageKey, String(phase)) }
     }
 
     private func layers(at position: Double) -> some View {
@@ -132,6 +137,23 @@ private struct TextureFog: View {
             if on { started = CACurrentMediaTime() } else { pause() }
         }
         .onDisappear { pause() }
+    }
+}
+
+// 主题页使用各自的原始雾纹，静态缩放到卡片内，不启动额外的动画或 Metal 视图。
+struct ThemeMist: View {
+    let skin: SkinDef
+
+    var body: some View {
+        ZStack {
+            skin.bg
+            ForEach(FogCloud.clouds[skin.key] ?? [], id: \.name) { cloud in
+                FogImage(name: cloud.name + "-flow")
+                    .opacity(skin.key == "dh" ? 0.64 : 1)
+            }
+            if skin.key == "xuan" { FogImage(name: "xuan-cinnabar") }
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

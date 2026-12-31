@@ -67,9 +67,25 @@ object Platform {
     var onBack: (() -> Boolean)? = null
     /** 真的退出应用（宿主注入 finish()）：三页上连按两次返回才调它 */
     var exitApp: (() -> Unit)? = null
-    /** 震动反馈：0 = 刻度（页间滑动时八卦名切换那一格），1 = 钝感（打开记录抽屉）。
-     *  宿主没实现就静默跳过（⛔ 别在这里判 typeof，直接 invoke 前判 null）。 */
+    private const val KEY_HAPTICS = "K_HAPTICS_ENABLED"
+    var hapticsEnabled by mutableStateOf(true)
+        private set
+
+    /** 轻、中、重三档共用开关，延时触发的反馈也按触发当下的设置处理。 */
     var haptic: ((Int) -> Unit)? = null
+        private set
+
+    fun installHaptics(perform: (Int) -> Unit) {
+        hapticsEnabled = get?.invoke(KEY_HAPTICS) != "false"
+        haptic = { level -> if (hapticsEnabled) perform(level) }
+    }
+
+    internal fun updateHaptics(enabled: Boolean) {
+        if (hapticsEnabled == enabled) return
+        hapticsEnabled = enabled
+        put?.invoke(KEY_HAPTICS, enabled.toString())
+    }
+
     /** 写一个文件到「下载/道家小六壬/」，返回给用户看的路径（失败 null） */
     var saveFile: ((String, String) -> String?)? = null
     /** 导出时弹系统「保存到…」面板让用户自己挑位置：写完后回调给用户看的文件名，取消/失败 null。

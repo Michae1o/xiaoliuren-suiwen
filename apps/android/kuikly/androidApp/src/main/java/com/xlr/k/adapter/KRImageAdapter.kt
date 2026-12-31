@@ -8,6 +8,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.util.Base64
 import android.util.Log
+import android.util.LruCache
 import com.tencent.kuikly.core.render.android.KuiklyRenderViewContext
 import com.tencent.kuikly.core.render.android.adapter.HRImageLoadOption
 import com.tencent.kuikly.core.render.android.adapter.IKRImageAdapter
@@ -55,11 +56,21 @@ class KRImageAdapter(private val context: Context) : IKRImageAdapter {
         return bitmap?.let { BitmapDrawable(Resources.getSystem(), it) }
     }
 
+    // 仅主题选择器使用缩略图缓存，不改变主页、开屏和全屏雾景的图片精度。
+    private val themeThumbnails = object : LruCache<String, Bitmap>(5 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+
     private fun decodeAssets(option: HRImageLoadOption): Drawable? {
-        val path = option.src.substring(HRImageLoadOption.SCHEME_ASSETS.length)
-        val bytes = context.assets.open(path).use { it.readBytes() }
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, sampleOptions(option))
-        return bitmap?.let { BitmapDrawable(context.resources, it) }
+        val source = option.src.substring(HRImageLoadOption.SCHEME_ASSETS.length)
+        val thumbnail = source.endsWith("#settings-thumb")
+        val path = source.removeSuffix("#settings-thumb")
+        if (thumbnail) themeThumbnails.get(path)?.let { return BitmapDrawable(context.resources, it) }
+        val options = sampleOptions(option)
+        if (thumbnail) options.inSampleSize = 4
+        val bitmap = context.assets.open(path).use { BitmapFactory.decodeStream(it, null, options) } ?: return null
+        if (thumbnail) themeThumbnails.put(path, bitmap)
+        return BitmapDrawable(context.resources, bitmap)
     }
 
     private fun decodeFile(option: HRImageLoadOption): Drawable? {

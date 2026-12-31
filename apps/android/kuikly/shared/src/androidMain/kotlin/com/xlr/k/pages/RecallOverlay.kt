@@ -53,7 +53,7 @@ internal object RecallScreen {
     var closing by mutableStateOf(false)
         private set
 
-    fun enterFromAbout() {
+    fun enterFromDrawer() {
         if (open) return
         dismissIme()
         CardSelection.cancel()

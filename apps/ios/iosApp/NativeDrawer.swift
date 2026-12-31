@@ -258,14 +258,12 @@ final class DrawerModel: ObservableObject {
 struct NativeDrawer: View {
     @ObservedObject var m: AskCardModel          // 只借它的皮肤色
     @ObservedObject var s: DrawerModel
+    let panelWidth: CGFloat
 
     @State private var closing = false
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceTabMotion
     @Environment(\.readingLayout) private var layout
-
-    private var W: CGFloat { UIScreen.main.bounds.width }
-    private var panelW: CGFloat { W * 0.82 }
 
     var body: some View {
         /* ⚠ prog 已拆到 s.progress，抽屉关闭时直接卸载整块液态玻璃面板，避免常驻 82% 屏宽玻璃吃 GPU。 */
@@ -274,8 +272,8 @@ struct NativeDrawer: View {
                 ZStack(alignment: .leading) {
                     DrawerBackdrop(p: s.progress) { close() }
                     panel
-                        .frame(width: panelW)
-                        .modifier(DrawerSlide(p: s.progress, width: panelW))
+                        .frame(width: panelWidth)
+                        .modifier(DrawerSlide(p: s.progress, width: panelWidth))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
@@ -342,7 +340,7 @@ struct NativeDrawer: View {
                 .allowsHitTesting(false)
             content
         }
-        .frame(width: panelW)
+        .frame(width: panelWidth)
         .frame(maxHeight: .infinity)
     }
 
@@ -384,7 +382,7 @@ struct NativeDrawer: View {
             .animation(reduceTabMotion ? nil : xlrSpringUI, value: s.detailId)
             .animation(reduceTabMotion ? nil : xlrSpringUI, value: s.ruleId)
 
-            /* 底部「回收站」胶囊与「设置」入口仅属于列表/回收站层；
+            /* 底部「回收站」胶囊与「回观」「设置」入口仅属于列表/回收站层；
                进入单条卦例或准则详情时全部收起，留出干净完整的阅读与复盘空间。
                进入多选态时原地切换成批量操作栏。 */
             if !inDetail {
@@ -398,7 +396,7 @@ struct NativeDrawer: View {
                 }
             }
         }
-        .frame(width: panelW)
+        .frame(width: panelWidth)
         .clipShape(RightRoundedRect(radius: 26))
     }
 
@@ -617,27 +615,38 @@ struct NativeDrawer: View {
         }.fixedSize(horizontal: true, vertical: false).frame(height: 26)
     }
 
-    /* 设置入口在抽屉**底部**（Kuikly 那版就是这样：48 高一行，齿轮 + 设置 + 缺 Key 小圆点） */
     private var settingsRow: some View {
-        Button(action: {
-            xlrHaptic(.light)
-            s.open = false
-            s.act("close", "")
-            s.act("settings", "")
-        }) {
-            HStack(spacing: 5) {
-                Spacer(minLength: 0)
-                GearGlyph(color: m.dim).frame(width: 11, height: 11)
-                Text("设置").font(.system(size: 12.5)).foregroundColor(m.dim)
-                if !s.modelReady {
-                    Circle().fill(m.accent).frame(width: 5, height: 5)
+        HStack(spacing: 0) {
+            Button {
+                xlrHaptic(.light)
+                s.act("recall", "")
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chart.bar").font(.system(size: 13, weight: .medium))
+                    Text("回观")
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 48)
-            .contentShape(Rectangle())
+            .accessibilityIdentifier("drawer.recall")
+
+            Rectangle().fill(m.line).frame(width: 1, height: 16)
+
+            Button {
+                xlrHaptic(.light)
+                s.act("settings", "")
+            } label: {
+                HStack(spacing: 6) {
+                    GearGlyph(color: m.dim).frame(width: 13, height: 13)
+                    Text("设置")
+                    if !s.modelReady { Circle().fill(m.accent).frame(width: 5, height: 5) }
+                }
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(Rectangle())
+            }
         }
+        .font(.system(size: 13))
+        .foregroundColor(m.dim)
         .buttonStyle(DrawerPressButtonStyle(ink: m.ink))
     }
 
@@ -1407,7 +1416,7 @@ private struct RecDetailView: View {
     private func sendFollow() {
         let q = followQ.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !followBusy, activeReading == nil else { return }
-        if s.noModel { s.act("settings", ""); return }
+        if s.noModel { s.act("modelSettings", ""); return }
         s.act("follow", "\(r.id)|\(q)")
         followQ = ""
     }

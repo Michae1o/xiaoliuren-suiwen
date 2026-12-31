@@ -37,7 +37,7 @@ private fun wave(sec: Float, periodSec: Float, phase: Float): Float =
     sin(2f * PI.toFloat() * (sec / periodSec) + phase)
 
 @Composable
-internal fun SkinFogBackdrop(skin: String) {
+internal fun SkinFogBackdrop(skin: String, preview: Boolean = false) {
     val d = Skin.def
     val level = Skin.fogLevel
     var shownLevel by remember { mutableStateOf(level) }
@@ -59,14 +59,15 @@ internal fun SkinFogBackdrop(skin: String) {
     val foldedDunhuang = skin == "dh" && shownLevel == 1
     val originalPeriod = (skin == "dh" || skin == "mg") && !foldedDunhuang
     val moving = shownLevel > 0 && UiMotion.active && !reduced && !Skin.isFogFrozen(shownLevel) &&
-        !Session.recordsOpen && !Session.settingsOpen && !Session.splashOn && !Session.guideOn &&
-        !RecallScreen.open
+        !Session.splashOn && !Session.guideOn && !RecallScreen.open &&
+        (if (preview) Session.settingsOpen && Session.settingsPage == SettingsPage.MOTION
+         else !Session.recordsOpen && !Session.settingsOpen)
     val clock = remember(skin, shownLevel) { mutableStateOf(if (shownLevel > 0) Skin.fogPngPhase(skin) else 0f) }
     val realtime = shownLevel == 2 && realtimeFogAvailable() && skin in REALTIME_FOG_SKINS
     LaunchedEffect(skin, shownLevel, moving) {
         if (shownLevel == 0 || realtime) return@LaunchedEffect
         if (!moving) {
-            Skin.saveFogPngPhase(skin, clock.value)
+            if (!preview) Skin.saveFogPngPhase(skin, clock.value)
             return@LaunchedEffect
         }
         /* ★ 雾降 30fps（定稿的那条）：
@@ -87,7 +88,7 @@ internal fun SkinFogBackdrop(skin: String) {
         }
     }
     DisposableEffect(skin, shownLevel) {
-        val persistPhase = shownLevel > 0 && !realtime
+        val persistPhase = !preview && shownLevel > 0 && !realtime
         onDispose {
             if (persistPhase) Skin.saveFogPngPhase(skin, clock.value)
         }
@@ -95,8 +96,8 @@ internal fun SkinFogBackdrop(skin: String) {
     val opacity = fade.value // Read during composition so Kuikly updates each transition frame.
     Box(Modifier.fillMaxSize().clipToBounds().background(d.bg)) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = opacity }) {
-            if (!Session.settingsSwiping) key(shownLevel) {
-                if (realtime) RealtimeFog(skin, moving)
+            key(shownLevel) {
+                if (realtime) RealtimeFog(skin, moving, preview)
                 else TextureClouds(skin, clock, originalPeriod, foldedDunhuang)
             }
         }
@@ -107,11 +108,26 @@ internal fun SkinFogBackdrop(skin: String) {
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.fillMaxSize(),
             )
-            com.tencent.kuikly.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                paperGrain(d.ink, com.tencent.kuikly.compose.ui.graphics.Color.White, size.width, size.height)
+            // 设置层保留宣纸的暖雾和朱砂，避免切换时在卦台和设置两层重复绘制数千条纸纤维。
+            if (!preview) {
+                com.tencent.kuikly.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    paperGrain(d.ink, com.tencent.kuikly.compose.ui.graphics.Color.White, size.width, size.height)
+                }
             }
         }
     }
+}
+
+internal fun themeFogTextures(key: String): List<String> = when (key) {
+    "glass" -> listOf("pink-flow", "blue-flow", "violet-flow")
+    "bw" -> listOf("bw-ink-flow", "bw-light-flow")
+    "hei" -> listOf("hei-light-flow", "hei-ink-flow")
+    "xuan" -> listOf("xuan-warm-flow", "xuan-cinnabar")
+    "qing" -> listOf("qing-jade-flow", "qing-blue-flow")
+    "dou" -> listOf("dou-rose-flow", "dou-mauve-flow")
+    "dh" -> listOf("dh-ochre-flow", "dh-mineral-flow", "dh-azurite-flow")
+    "mg" -> listOf("mg-gold-flow", "mg-blue-flow", "mg-ember-flow")
+    else -> emptyList()
 }
 
 /** 仅活动的云层读相位。宣纸底纹、晶面和全屏背景不跟随每个时钟步重组。 */

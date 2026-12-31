@@ -4,6 +4,11 @@ import UIKit
 /// 触摸开始时预热，完成有效操作才触发。连续的翻页刻度复用同一个反馈器。
 @MainActor
 enum TouchFeedback {
+    static let enabledKey = "xlr.hapticsEnabled"
+    private static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+    }
+
     private static let light = UIImpactFeedbackGenerator(style: .light)
     private static let medium = UIImpactFeedbackGenerator(style: .medium)
     private static let heavy = UIImpactFeedbackGenerator(style: .heavy)
@@ -17,11 +22,12 @@ enum TouchFeedback {
     }
 
     static func prepare(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+        guard isEnabled else { return }
         generator(style).prepare()
     }
 
     static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
-        guard UIApplication.shared.applicationState == .active else { return }
+        guard isEnabled, UIApplication.shared.applicationState == .active else { return }
         let feedback = generator(style)
         feedback.impactOccurred()
         if style == .light { feedback.prepare() }

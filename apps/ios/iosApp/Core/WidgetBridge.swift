@@ -277,7 +277,11 @@ enum WidgetSharedStore {
     }
 
     static var hasAppGroupContainer: Bool {
+        #if canImport(Darwin)
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) != nil
+        #else
+        false
+        #endif
     }
 
     static func defaults() -> UserDefaults {

@@ -403,7 +403,7 @@ private fun mixc(a: Color, b: Color, t: Float): Color = Color(
     a.alpha + (b.alpha - a.alpha) * t,
 )
 
-/* 皮肤釉面色片（供设置→外观列表使用）：斜向双色微釉圆角方片，告别靶心圆点。 */
+/* 设置 → 主题与外观的主题色片。 */
 @Composable
 internal fun SkinSwatch(d: SkinDef, w: com.tencent.kuikly.compose.ui.unit.Dp = 18.dp, h: com.tencent.kuikly.compose.ui.unit.Dp = 22.dp) {
     val dSize = minOf(w, h)

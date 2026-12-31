@@ -41,6 +41,14 @@ struct ContentView: View {
                 }
         }
         .ignoresSafeArea(.keyboard)
+        // 设置导航由系统处理安全区和键盘，独立于下面的全屏卦台。
+        .overlay {
+            if let entry = session.settingsEntry {
+                SettingsView(session: session, skin: session.skin, recall: session.recall, entry: entry)
+                    .transition(reduced ? .opacity : .move(edge: .bottom))
+            }
+        }
+        .animation(reduced ? nil : .xlrOut(0.24), value: session.showSettings)
         .task(id: phase) { @MainActor in
             guard phase == .active else { return }
             session.readingBecameActive()
@@ -144,6 +152,7 @@ private struct ContentRootView: View {
     var body: some View {
         GeometryReader { geo in
             let W = max(1, geo.size.width)
+            let drawerWidth = W * 0.82
             let baseOffset = -CGFloat(session.page) * W + pageDragX
             let bottom = layout.askBottom(height: geo.size.height, content: askHeight,
                                           safeBottom: geo.safeAreaInsets.bottom, keyboard: askLift)
@@ -231,14 +240,23 @@ private struct ContentRootView: View {
                     .accessibilityHidden(drawer.open || menu.open || session.showSettings || session.showGuide)
 
                 // 4. 原生记录抽屉（关闭时自动卸载）
-                NativeDrawer(m: ask, s: drawer)
-                    .allowsHitTesting(drawer.open)
+                let drawerCovered = session.showSettings || recall.report != nil
+                NativeDrawer(m: ask, s: drawer, panelWidth: drawerWidth)
+                    .allowsHitTesting(drawer.open && !drawerCovered)
+                    // 保留抽屉位置供返回时显示，但被覆盖时不暴露底层按钮。
+                    .accessibilityElement(children: drawerCovered ? .ignore : .contain)
+                    .accessibilityHidden(drawerCovered)
 
                 // 5. 原生皮肤菜单浮层
                 NativeSkinMenuOverlay(skin: skin.def, menu: menu)
 
-                // 6. 原生全局提示胶囊
-                NativeToastOverlay(m: ask, toast: session.toast).zIndex(9.7)
+                // 6. 提示在当前操作区域内居中，抽屉打开时与底部回收站栏对齐。
+                if !session.showSettings {
+                    NativeToastOverlay(m: ask, toast: toast)
+                        .frame(width: drawer.open && recall.report == nil ? drawerWidth : W)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .zIndex(9.7)
+                }
 
                 // 7. 起卦四拍仪式动画（念起 → 气动 → 成象 → 落卦）
                 if session.castFxPlaying {
@@ -255,20 +273,13 @@ private struct ContentRootView: View {
                 }
 
                 // 8. 首次引导浮层
-                if session.showGuide && !session.showSplash {
+                if session.showGuide && !session.showSplash && !session.showSettings {
                     GuideOverlayView(session: session, d: skin.def)
                         .transition(guideTransition)
                         .zIndex(9.5)
                 }
 
-                // 9. 设置页（全屏滑入，与原版 SettingsOverlay 一致，避免与 Picker sheet 冲突）
-                if session.showSettings {
-                    SettingsView(session: session, skin: skin, recall: session.recall)
-                        .transition(reduced ? .opacity : .move(edge: .bottom))
-                        .zIndex(9)
-                }
-
-                // 10. 开屏动画（二十八宿环绕北斗 + 五段贝塞尔弹跳球 + 形变落卡 + 剥离小球）
+                // 9. 开屏动画（二十八宿环绕北斗 + 五段贝塞尔弹跳球 + 形变落卡 + 剥离小球）
                 if session.showSplash {
                     SplashOverlayView(session: session, d: skin.def, skinKey: skin.cur, sendRect: castRect)
                         .zIndex(10)
@@ -281,7 +292,6 @@ private struct ContentRootView: View {
         .modifier(RecallHost(state: session.recall, d: skin.def, eligible: canOfferRecall(UIScreen.main.bounds.height)))
         .animation(reduced ? nil : .xlrOut(0.24), value: skin.cur)
         .animation(session.showGuide ? .xlrOut(0.34) : .xlrIn(0.22), value: session.showGuide)
-        .animation(session.showSettings ? .xlrOut(0.28) : .xlrIn(0.20), value: session.showSettings)
         .sheet(isPresented: $pickerCenter.show) {
             NativePickerSheet(c: pickerCenter)
         }

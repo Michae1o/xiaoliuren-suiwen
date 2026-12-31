@@ -1,9 +1,7 @@
 import SwiftUI
 import WidgetKit
 
-/// 小组件八皮肤「三维光学琉璃」色板：
-/// 结合 `ContainerRelativeShape` 双层折射厚边（外缘高光丝 + 内侧 2.5pt 柔光玻璃唇边）与深邃渐变底面，
-/// 不做任何框中框，让星盘、北斗与宋体字直接悬浮在同一块通透琉璃内。
+/// 小组件八套皮肤的底色、文字和星图配色。
 struct WidgetPalette {
     let key: String
     let name: String
@@ -129,10 +127,7 @@ struct WidgetPalette {
 }
 
 extension View {
-    /// 三维模压光学液态玻璃底面：
-    /// 1) 柔和左上磨砂漫射 + 深邃底韵；
-    /// 2) `ContainerRelativeShape` 2.5pt 内缩柔光玻璃厚唇（还原弧面玻璃边缘折射体积感）；
-    /// 3) 0.8pt 镜面高光外缘。
+    /// 保留各皮肤的渐变和角落光色，只替换表面高光。整层仍允许 WidgetKit 移除。
     @ViewBuilder
     func xlrWidgetBackground(_ palette: WidgetPalette) -> some View {
         let backdrop = ZStack {
@@ -153,47 +148,56 @@ extension View {
                 startRadius: 8,
                 endRadius: 190
             )
-            // 顶部与左侧微折射光泽带（对齐主端 ReadingPlate 光学曲线）
-            LinearGradient(
-                stops: [
-                    .init(color: .white.opacity(palette.dark ? 0.20 : 0.62), location: 0.0),
-                    .init(color: .white.opacity(palette.dark ? 0.03 : 0.14), location: 0.06),
-                    .init(color: .clear, location: 0.24),
-                    .init(color: .clear, location: 0.88),
-                    .init(color: .white.opacity(palette.dark ? 0.05 : 0.22), location: 1.0)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            // 内层柔光玻璃厚边（模拟模压玻璃圆角弧面折射）
-            ContainerRelativeShape()
-                .inset(by: 2.2)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            .white.opacity(palette.dark ? 0.14 : 0.50),
-                            .white.opacity(palette.dark ? 0.02 : 0.08),
-                            .white.opacity(palette.dark ? 0.09 : 0.30)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.8
+            if #available(iOS 26.0, *) {
+                // 玻璃只覆盖边缘，避免整面折射把青瓷、宣纸等浅色底板提亮成白色。
+                Color.clear
+                    .glassEffect(.clear, in: ContainerRelativeShape())
+                    .environment(\.colorScheme, palette.dark ? .dark : .light)
+                    .mask(ContainerRelativeShape().strokeBorder(lineWidth: 2.5))
+                    .allowsHitTesting(false)
+            } else {
+                // 顶部与左侧微折射光泽带（对齐主端 ReadingPlate 光学曲线）
+                LinearGradient(
+                    stops: [
+                        .init(color: .white.opacity(palette.dark ? 0.20 : 0.62), location: 0.0),
+                        .init(color: .white.opacity(palette.dark ? 0.03 : 0.14), location: 0.06),
+                        .init(color: .clear, location: 0.24),
+                        .init(color: .clear, location: 0.88),
+                        .init(color: .white.opacity(palette.dark ? 0.05 : 0.22), location: 1.0)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
-            // 外层锐利镜面高光唇线
-            ContainerRelativeShape()
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            .white.opacity(palette.dark ? 0.38 : 0.90),
-                            .white.opacity(palette.dark ? 0.08 : 0.28),
-                            .white.opacity(palette.dark ? 0.22 : 0.55)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.8
-                )
+                // 内层柔光玻璃厚边（模拟模压玻璃圆角弧面折射）
+                ContainerRelativeShape()
+                    .inset(by: 2.2)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                .white.opacity(palette.dark ? 0.14 : 0.50),
+                                .white.opacity(palette.dark ? 0.02 : 0.08),
+                                .white.opacity(palette.dark ? 0.09 : 0.30)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.8
+                    )
+                // 外层锐利镜面高光唇线
+                ContainerRelativeShape()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                .white.opacity(palette.dark ? 0.38 : 0.90),
+                                .white.opacity(palette.dark ? 0.08 : 0.28),
+                                .white.opacity(palette.dark ? 0.22 : 0.55)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            }
         }
         if #available(iOS 17.0, *) {
             self.containerBackground(for: .widget) {

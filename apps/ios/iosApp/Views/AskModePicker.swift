@@ -57,8 +57,8 @@ struct AskModePicker: UIViewRepresentable {
 
         @objc func drag(_ pan: UIPanGestureRecognizer) {
             guard let control = pan.view as? UISegmentedControl else { return }
-            let index = AskLayout.mode(at: pan.location(in: control).x, width: control.bounds.width,
-                                       count: control.numberOfSegments) ?? model.mode
+            let index = SegmentLayout.index(at: pan.location(in: control).x, width: control.bounds.width,
+                                            count: control.numberOfSegments) ?? model.mode
             switch pan.state {
             case .began, .changed:
                 dragging = true

@@ -135,11 +135,14 @@ struct NativeRecallView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     @GestureState private var isTouching = false
     @State private var lensKey: String
     @State private var motion = RecallPageMotion()
     @State private var seasonClock = RecallSeasonClock()
     private static let names = ["卦数", "事类", "实际情况"]
+    private static let headerHeight: CGFloat = 44
+    private static let periodWidth: CGFloat = 128
 
     init(report: RecallReport, backOffset: Binding<CGFloat>, onClose: @escaping () -> Void) {
         _backOffset = backOffset
@@ -160,9 +163,9 @@ struct NativeRecallView: View {
         let colors = RecallColors(lens.season)
         let deadline = motion.glide?.end
         GeometryReader { geometry in
-            // TimelineView can publish its content's ideal size. Pin both the timeline and
-            // every rendered scene to the real overlay viewport, not the date/footer's size.
+            // 顶栏独立于星空和分页的逐帧刷新，分段控件从按下到松手始终留在同一层。
             timeline(in: geometry.size, colors: colors, deadline: deadline)
+                .overlay(alignment: .top) { header }
         }
         .onAppear { seasonClock.restart(at: CACurrentMediaTime(), active: scenePhase == .active) }
         .onChange(of: seasonArt) { _ in
@@ -207,7 +210,6 @@ struct NativeRecallView: View {
                                 season: seasonArt, seasonElapsed: seasonClock.elapsed(at: now), reduced: reduceMotion)
                     .ignoresSafeArea()
                 VStack(spacing: 0) {
-                    header(colors)
                     Text(lens.start + "  –  " + lens.end)
                         .font(.caption2.monospacedDigit())
                         .tracking(0.4)
@@ -216,11 +218,13 @@ struct NativeRecallView: View {
                         .padding(.horizontal, 24)
                         .padding(.top, 10)
                         .padding(.bottom, 3)
+                        .accessibilityIdentifier("recall.range")
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: lensKey)
                     pager(position: position, selected: selected, colors: colors)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: lensKey)
                     footer(selected: selected, colors: colors)
                 }
+                .padding(.top, Self.headerHeight)
                 .padding(.bottom, 6)
             }
             .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
@@ -230,46 +234,62 @@ struct NativeRecallView: View {
         .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
     }
 
-    private func header(_ colors: RecallColors) -> some View {
-        LiquidGlassContainer(spacing: 10) {
-            HStack(spacing: 8) {
-                Button(action: {
-                    xlrHaptic(.light)
-                    onClose()
-                }) {
-                    Image(systemName: "arrow.left")
-                        .font(.system(size: 16, weight: .regular))
-                }
-                .nativeGlassButton(.circle)
-                .frame(width: 44, height: 44)
-                .accessibilityLabel("返回")
-                .accessibilityIdentifier("recall.back")
-                Text("回观")
-                    .font(.system(.title3, design: .serif).weight(.medium))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 6)
-                if report.lenses.count > 1 {
-                    Picker("回观周期", selection: Binding(
-                        get: { lensKey },
-                        set: { key in
-                            guard key != lensKey else { return }
-                            xlrHaptic()
-                            withAnimation(reduceMotion ? nil : xlrSpringUI) { lensKey = key }
-                        }
-                    )) {
-                        ForEach(report.lenses) { item in
-                            Text(item.label).tag(item.key)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 112)
-                }
+    private var header: some View {
+        HStack(spacing: 8) {
+            Button(action: {
+                xlrHaptic(.light)
+                onClose()
+            }) {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 16, weight: .regular))
             }
+            .nativeGlassButton(.circle)
+            .frame(width: 44, height: Self.headerHeight)
+            .accessibilityLabel("返回")
+            .accessibilityIdentifier("recall.back")
+            Text("回观")
+                .font(.system(.title3, design: .serif).weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 6)
+            if report.lenses.count > 1 { periodPicker }
         }
         .foregroundStyle(RecallColors.paper)
         .padding(.leading, 12)
         .padding(.trailing, 21)
+    }
+
+    @ViewBuilder private var periodPicker: some View {
+        let picker = Picker("回观周期", selection: Binding(get: { lensKey }, set: selectLens)) {
+            ForEach(report.lenses) { item in
+                Text(item.label).tag(item.key)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .frame(width: Self.periodWidth, height: Self.headerHeight)
+        .contentShape(Rectangle())
+        .accessibilityIdentifier("recall.period")
+
+        if #available(iOS 16.0, *) {
+            // 整格都可点，包括原生轨道上下的留白。拖动和辅助功能仍由 Picker 处理。
+            picker.simultaneousGesture(SpatialTapGesture().onEnded { tap in
+                guard let index = SegmentLayout.index(
+                    at: tap.location.x, width: Self.periodWidth,
+                    count: report.lenses.count, rightToLeft: layoutDirection == .rightToLeft
+                ) else { return }
+                selectLens(report.lenses[index].key)
+            })
+        } else {
+            picker
+        }
+    }
+
+    private func selectLens(_ key: String) {
+        guard key != lensKey else { return }
+        xlrHaptic()
+        withAnimation(reduceMotion ? nil : xlrSpringUI) { lensKey = key }
     }
 
     private func pager(position: Double, selected: Int, colors: RecallColors) -> some View {
@@ -486,7 +506,7 @@ struct NativeRecallReminder: View {
         LiquidGlassContainer(spacing: 10) {
             HStack(spacing: 4) {
                 if hint {
-                    wording("手动回观", "设置 › 关于 › 开始回观")
+                    wording("手动回观", "卦例抽屉 › 回观")
                 } else {
                     Button { finish(open) } label: {
                         wording(item.title, item.message)

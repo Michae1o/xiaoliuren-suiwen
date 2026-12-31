@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// 原生全局提示胶囊（iOS）。
-/// 替换 Kuikly 侧纯黑方块并彻底取消全屏点击拦截：提示显示期间底层交互照常可用。
-/// 桥接：Kotlin → Swift `xlrToast`（`msg`: String）。
+/// 原生提示胶囊。连续操作时只让最后一次提示的计时器控制退场。
 final class ToastModel: ObservableObject {
     @Published var message: String = ""
     @Published var visible: Bool = false
@@ -51,6 +49,7 @@ struct NativeToastOverlay: View {
                         strokeWidth: 0.6
                     )
                     .shadow(color: Color.black.opacity(m.dark ? 0.28 : 0.12), radius: 14, y: 6)
+                    .accessibilityIdentifier("toast.message")
                     .padding(.horizontal, 28)
                     .padding(.bottom, 96)
                     .transition(
@@ -64,7 +63,5 @@ struct NativeToastOverlay: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(toast.visible ? toast.message : "")
     }
 }

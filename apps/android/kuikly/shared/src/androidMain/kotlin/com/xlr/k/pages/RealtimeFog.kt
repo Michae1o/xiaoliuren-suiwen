@@ -9,7 +9,8 @@ import com.tencent.kuikly.core.base.DeclarativeBaseView
 import com.tencent.kuikly.core.base.event.Event
 
 internal class RealtimeFogAttr : Attr() {
-    fun configure(skin: String, moving: Boolean) {
+    fun configure(skin: String, moving: Boolean, preview: Boolean) {
+        "fogPreview" with preview
         "fogSkin" with skin
         "fogMoving" with moving
         touchEnable(false)
@@ -22,11 +23,11 @@ internal class RealtimeFogNode : DeclarativeBaseView<RealtimeFogAttr, Event>() {
 }
 
 @Composable
-internal fun RealtimeFog(skin: String, moving: Boolean) {
+internal fun RealtimeFog(skin: String, moving: Boolean, preview: Boolean) {
     MakeKuiklyComposeNode(
         factory = { RealtimeFogNode() },
         modifier = Modifier.fillMaxSize(),
-        viewUpdate = { node -> node.attr { configure(skin, moving) } },
+        viewUpdate = { node -> node.attr { configure(skin, moving, preview) } },
     )
 }
 

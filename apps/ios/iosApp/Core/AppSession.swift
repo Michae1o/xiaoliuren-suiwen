@@ -40,7 +40,12 @@ final class AppSession: ObservableObject {
     // MARK: - 页面导航与浮层
     /// 0 = 壹·问卦, 1 = 贰·排盘, 2 = 叁·断辞
     @Published var page: Int = 0
-    @Published var showSettings: Bool = false
+    // 从引导或缺配置提示直达模型页时，返回原来的操作位置。
+    enum SettingsEntry { case overview, model }
+    @Published var settingsEntry: SettingsEntry? {
+        didSet { if settingsEntry == nil { revealModelKey = false } }
+    }
+    var showSettings: Bool { settingsEntry != nil }
     @Published var showGuide: Bool = false
     @Published var showSplash: Bool = true
     @Published var splashExiting = false
@@ -276,7 +281,7 @@ final class AppSession: ObservableObject {
         splashExiting = false
         showGuide = false
         cardReveal = true
-        showSettings = false
+        settingsEntry = nil
         castFxPlaying = false
         skinMenu.open = false
         drawer.open = false
@@ -376,7 +381,7 @@ final class AppSession: ObservableObject {
         splashExiting = false
         cardReveal = true
         showGuide = false
-        showSettings = false
+        settingsEntry = nil
         drawer.open = false
 
         switch route {
@@ -573,7 +578,7 @@ final class AppSession: ObservableObject {
         if !miss.isEmpty {
             modelError = miss
             xlrEndEditing()
-            showSettings = true
+            settingsEntry = .model
             pushTopBar()
             return
         }
@@ -614,7 +619,7 @@ final class AppSession: ObservableObject {
             readingJobs.start(id: id, cfg: llmCfg)
         } else if let record = RecStore.record(id: id), let ctx = ReadingPrompt.contextFromRecord(record) {
             let missing = LlmService.missing(llmCfg)
-            guard missing.isEmpty else { handleDrawerAction("settings", ""); return }
+            guard missing.isEmpty else { handleDrawerAction("modelSettings", ""); return }
             let user = ReadingPrompt.readingPrompt(ctx, blocks: JudgeEngine.buildBlocks(ctx))
             readingJobs.start(id: id, cfg: llmCfg, prompt: (AppEnv.sysPrompt, user))
         }
@@ -754,9 +759,12 @@ final class AppSession: ObservableObject {
             refreshDrawer()
         case "close":
             closeDrawer()
-        case "settings":
-            closeDrawer()
-            showSettings = true
+        case "recall":
+            xlrEndEditing()
+            recall.openFromDrawer()
+        case "settings", "modelSettings":
+            xlrEndEditing()
+            settingsEntry = k == "settings" ? .overview : .model
             pushTopBar()
         case "copy":
             if let r = RecStore.record(id: v) {

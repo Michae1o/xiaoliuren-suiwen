@@ -6,6 +6,11 @@ import androidx.compose.runtime.setValue
 import com.xlr.k.judge.Cast
 import com.xlr.k.judge.Context
 
+internal enum class SettingsPage(val title: String) {
+    HOME("设置"), THEME("主题与外观"), MOTION("动效与触感"), MODEL("大模型配置"),
+    BACKUP("备份与恢复"), CLEANUP("存储与清理"), FAQ("常见问题"), CONTACT("联系与反馈"), ABOUT("关于遂问")
+}
+
 /* 一卦的会话状态：问句、背景、起卦方式与取数、起卦结果、判据上下文。
    旧实现挂在 window.__ctx / AskUi 上，这里换成同一进程内的单例。 */
 internal object Session {
@@ -76,6 +81,10 @@ internal object Session {
 
     /* ---- 模型解卦 / 设置 ---- */
     var settingsOpen by mutableStateOf(false)
+        private set
+    var settingsPage by mutableStateOf(SettingsPage.HOME)
+        private set
+    private var directToModel = false
     /** 顶栏那颗皮肤按钮弹出的浮层菜单（早期版本 .skinmenu：贴在按钮下方，点外面关掉） */
     var skinMenuOpen by mutableStateOf(false)
 
@@ -86,9 +95,6 @@ internal object Session {
     var guideZoom by mutableStateOf<String?>(null)
     /* 记录抽屉 */
     var recordsOpen by mutableStateOf(false)
-    /* 设置页是否正被手指拖动（true 时背景雾层整体不挂）：
-       设置页本身不透明、把雾完全盖住，滑动期间白合成 9 层全屏大图纯属浪费。 */
-    var settingsSwiping by mutableStateOf(false)
     /** 「取数方式」那一排在 root 坐标系里的上下边（设计坐标）：根手势判断要不要让位给药丸拖拽用 */
     var segY0 by mutableStateOf(-1f)
     var segY1 by mutableStateOf(-1f)
@@ -98,17 +104,40 @@ internal object Session {
     var recDragging by mutableStateOf(false)
     /* 当前这一卦在卦例本里的 id（'' = 还没记） */
     var recId by mutableStateOf("")
-    // 从解卦、引导跳转时由目标页消费一次。正常打开设置只沿用 settingsTab。
+    // 从引导或缺配置提示跳到模型页时，回到表单顶部。
     var modelEditorRequested by mutableStateOf(false)
 
+    fun openSettings() {
+        settingsPage = SettingsPage.HOME
+        directToModel = false
+        modelEditorRequested = false
+        settingsOpen = true
+    }
+
+    fun selectSetting(page: SettingsPage) {
+        if (settingsOpen) settingsPage = page
+    }
+
     fun openModelSettings() {
-        settingsTab = "llm"
+        if (!settingsOpen) directToModel = true
+        settingsPage = SettingsPage.MODEL
         modelEditorRequested = true
         settingsOpen = true
     }
-    /* 设置顶栏 tab 选中项（llm/skin/data/about/faq/note）
-       ⚠ 别改成 SettingsOverlay 里的局部 remember：这个壳里局部 state 写完不触发重组（实测 2026-10-28） */
-    var settingsTab by mutableStateOf("llm")
+
+    fun backFromSettings() {
+        if (!settingsOpen) return
+        modelEditorRequested = false
+        if (directToModel || settingsPage == SettingsPage.HOME) closeSettings()
+        else settingsPage = SettingsPage.HOME
+    }
+
+    fun closeSettings() {
+        settingsOpen = false
+        modelEditorRequested = false
+        directToModel = false
+    }
+
     // 等待和流式正文共用本次解卦的金光。切页、打开抽屉、重建列表都不重新抽取。
     var askGlow by mutableStateOf<ReadingGlow?>(null)
         private set

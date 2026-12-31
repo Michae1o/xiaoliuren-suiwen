@@ -231,7 +231,7 @@ private fun RootScreen() {
     LaunchedEffect(widgetRoute) {
         val req = widgetRoute ?: return@LaunchedEffect
         clearPendingWidgetRoute(req.seq)
-        Session.settingsOpen = false
+        Session.closeSettings()
         Session.skinMenuOpen = false
         Session.evidenceOpen = false
         Session.picker = null
@@ -470,7 +470,7 @@ private fun RootScreen() {
 /* ---------------- 系统返回键 ----------------
    次序（从最上层往下收）：
      ① 放大图 / 选择面板 / 皮肤菜单 / 断卦依据浮层
-     ② 设置页 ⇒ 收设置，回到「记录抽屉打开」那一态（设置是从抽屉点进来的）
+     ② 设置详情 ⇒ 设置列表 ⇒ 原来的抽屉。直达模型页时直接返回来源
      ③ 记录抽屉打开 ⇒ 收回抽屉
      ④ 壹贰叁页 ⇒ 弹一句「再按一下退出」，2.2 秒内再按才真退（Platform.exitApp）
    ⛔ 别在 Activity 里直接 finish。 */
@@ -504,12 +504,8 @@ internal fun handleBack(): Boolean {
         return true
     }
     if (Session.settingsOpen) {
-        Session.settingsOpen = false
-        Session.modelEditorRequested = false
-        /* 回到「记录抽屉打开」：抽屉直接给满进度（设置在它上面滑走，看不出这一跳） */
-        Session.recDragging = false
-        Session.recProg = 1f
-        Session.recordsOpen = true
+        dismissIme()
+        Session.backFromSettings()
         return true
     }
     if (Session.recordsOpen) {

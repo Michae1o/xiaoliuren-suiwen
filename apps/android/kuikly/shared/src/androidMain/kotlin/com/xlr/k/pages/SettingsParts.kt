@@ -3,7 +3,6 @@ package com.xlr.k.pages
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -12,7 +11,6 @@ import com.tencent.kuikly.compose.animation.core.animateFloatAsState
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.border
-import com.tencent.kuikly.compose.foundation.gestures.detectHorizontalDragGestures
 import com.tencent.kuikly.compose.foundation.layout.Box
 import com.tencent.kuikly.compose.foundation.layout.Column
 import com.tencent.kuikly.compose.foundation.layout.Row
@@ -31,30 +29,29 @@ import com.tencent.kuikly.compose.ui.draw.clipToBounds
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.graphics.SolidColor
 import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
-import com.tencent.kuikly.compose.ui.layout.onGloballyPositioned
-import com.tencent.kuikly.compose.ui.layout.positionInParent
-import com.tencent.kuikly.compose.ui.layout.positionInRoot
-import com.tencent.kuikly.compose.ui.input.pointer.pointerInput
-import com.tencent.kuikly.compose.ui.platform.LocalDensity
 import com.tencent.kuikly.compose.ui.text.TextStyle
 import com.tencent.kuikly.compose.ui.unit.dp
 import com.tencent.kuikly.compose.ui.unit.sp
-import kotlinx.coroutines.launch
-
-/* 设置（旧 apps/mobile-web/src/components/SettingsScreen.jsx）
-   早期版本是一页式：左栏点哪一栏、右栏 scrollIntoView 滚到那一段。
-     要丝滑过渡，**不要总览页**。所以这里是「顶栏 tab + 内容切换」，六个栏各自一份内容。 */
-
-internal data class SetPage(val k: String, val n: String)
-
-internal val SET_PAGES = listOf(
-    SetPage("llm", "大模型"),
-    SetPage("skin", "外观"),
-    SetPage("data", "数据"),
-    SetPage("about", "关于"),
-    SetPage("faq", "常见问题"),
-    SetPage("note", "说明"),
-)
+import com.tencent.kuikly.compose.foundation.Canvas
+import com.tencent.kuikly.compose.foundation.layout.size
+import com.tencent.kuikly.compose.foundation.lazy.LazyColumn
+import com.tencent.kuikly.compose.foundation.lazy.LazyListState
+import com.tencent.kuikly.compose.foundation.lazy.rememberLazyListState
+import com.tencent.kuikly.compose.foundation.selection.toggleable
+import com.tencent.kuikly.compose.ui.geometry.CornerRadius
+import com.tencent.kuikly.compose.ui.geometry.Offset
+import com.tencent.kuikly.compose.ui.geometry.Size
+import com.tencent.kuikly.compose.ui.graphics.Path
+import com.tencent.kuikly.compose.ui.graphics.StrokeJoin
+import com.tencent.kuikly.compose.ui.graphics.StrokeCap
+import com.tencent.kuikly.compose.ui.graphics.drawscope.Stroke
+import com.tencent.kuikly.compose.ui.semantics.Role
+import com.tencent.kuikly.compose.ui.semantics.contentDescription
+import com.tencent.kuikly.compose.ui.semantics.clearAndSetSemantics
+import com.tencent.kuikly.compose.ui.semantics.onClick
+import com.tencent.kuikly.compose.ui.semantics.role
+import com.tencent.kuikly.compose.ui.semantics.semantics
+import com.tencent.kuikly.compose.ui.text.style.TextAlign
 
 @Composable
 internal fun SettingsOverlay() {
@@ -69,334 +66,282 @@ internal fun SettingsOverlay() {
             if (mounted && !reduced) p.animateTo(0f, tween(220, easing = KY_EASE_IO))
             else p.snapTo(0f)
             mounted = false
-            Session.settingsSwiping = false
         }
     }
     if (!mounted) return
 
     // 只滑动当前窗口的高度，避免从 2412dp 外开始，或收起才几帧就看不见。
     val sheetProgress = p.value
-    val tabDp = with(LocalDensity.current) { 1.dp.toPx() }
-
-    /* 选中的栏（挂在 Session 上：局部 remember 在这层壳里写完不触发重组） */
-    val tab = Session.settingsTab
-    val tabIdx = SET_PAGES.indexOfFirst { it.k == tab }.coerceAtLeast(0)
-    var previousTab by remember { mutableStateOf(tabIdx) }
-    var direction by remember { mutableStateOf(0f) }
-    var tabW by remember { mutableStateOf(0f) }
-    val barX = remember { Animatable(0f) }
-    val barW = remember { Animatable(0f) }
-
-    /* 手指按着 / 正在收尾：这段时间内容 alpha 恒为 1（跟手滑动不该看着像在淡出） */
-    var swiping by remember { mutableStateOf(false) }
-    /* 同步给雾层：拖动期间它整层不挂（设置页不透明，雾看不见，白合成 9 层全屏大图） */
-    LaunchedEffect(swiping) { Session.settingsSwiping = swiping }
-
-    /* 点击顶栏按标签所在方向轻推，首次打开只随整页进场。
-       滑动切栏不走这条路（那是下面那条跟手轨道）。 */
-    val cp = remember { Animatable(1f) }
-    /* 这一次切栏是不是滑动划出来的（是 ⇒ 画面已经在正中，别再淡一次，否则会闪一下） */
-    var fromSwipe by remember { mutableStateOf(false) }
-    LaunchedEffect(tab, reduced) {
-        direction = tabIdx.compareTo(previousTab).toFloat()
-        previousTab = tabIdx
-        if (fromSwipe || reduced || direction == 0f) {
-            fromSwipe = false
-            cp.snapTo(1f)
-            swiping = false
-        } else {
-            cp.snapTo(0f)
-            cp.animateTo(1f, tween(220, easing = KY_EASE_OUT))
-        }
+    val page = Session.settingsPage
+    val homeScroll = rememberLazyListState()
+    // 详情退场时保留当前页，结束后再卸载。列表滚动位置保存在这一层。
+    var detail by remember { mutableStateOf(page) }
+    val slide = remember { Animatable(if (page == SettingsPage.HOME) 0f else 1f) }
+    LaunchedEffect(page, reduced) {
+        val opening = page != SettingsPage.HOME
+        if (opening) detail = page
+        val target = if (opening) 1f else 0f
+        if (reduced) slide.snapTo(target)
+        else if (slide.value != target) slide.animateTo(target, tween(240, easing = KY_EASE_OUT))
+        if (!opening) detail = SettingsPage.HOME
     }
-    /* 横滑跟手：内容整个跟着手指走，松手再过阈值翻页（边界有阻尼，收尾 easeOut）。
-       。 */
-    var swDx by remember { mutableStateOf(0f) }
-    var contentW by remember { mutableStateOf(0f) }
-    /* 屏外邻栏（提前挂好，见下面三格轨道的注释） */
-    var warmL by remember { mutableStateOf<String?>(null) }
-    var warmR by remember { mutableStateOf<String?>(null) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var glideJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-
-    /* 收尾动画：跟帧走。⛔ 别再手搓 `delay(16)` 循环 —— 它和渲染帧不对齐，
-       越拖越散，本身就会一阵一阵的。 */
-    fun glideTo(from: Float, target: Float, dur: Int, then: suspend () -> Unit) {
-        glideJob?.cancel()
-        val job = scope.launch {
-            swDx = from
-            val a = Animatable(from)
-            a.animateTo(target, tween(if (UiMotion.reduced) 0 else dur, easing = KY_EASE_OUT)) { swDx = value }
-            swDx = target
-            then()
-        }
-        glideJob = job
-    }
-
-    /* 轻扫判定：原生手势「快划一下就该翻页」，Kuikly 不给 velocity，自己差分攒一个。
-       ⚠ change.uptimeMillis 是毫秒；amount 是像素 ⇒ 单位 px/s。 */
-    var lastMs by remember { mutableStateOf(0L) }
-    var swipeVel by remember { mutableStateOf(0f) }
-
-    /* 邻栏预挂：每次切栏后隔一拍再挂（别跟淡入/换主体抢同一帧）。
-       挡了一帧。提前把左右邻栏挂在屏外一格，滑的时候它已经画好了，翻过去是现成的。
-       ⚠ 这里**不要先置 null**：滑动切栏刚用完邻栏，立刻清掉会让居中那格在换主体前消失一帧
-         ⇒ 屏幕上闪一下上一页。直接覆盖成新邻栏即可。 */
-    LaunchedEffect(tab) {
-        kotlinx.coroutines.delay(340)
-        val i = SET_PAGES.indexOfFirst { it.k == tab }
-        warmL = SET_PAGES.getOrNull(i - 1)?.k
-        warmR = SET_PAGES.getOrNull(i + 1)?.k
-    }
-
-    val setBgTop = Color(
-        red = (KY_BG.red * 0.94f + Skin.def.accent.red * 0.06f).coerceIn(0f, 1f),
-        green = (KY_BG.green * 0.94f + Skin.def.accent.green * 0.06f).coerceIn(0f, 1f),
-        blue = (KY_BG.blue * 0.94f + Skin.def.accent.blue * 0.06f).coerceIn(0f, 1f),
-        alpha = 1f,
-    )
-    val setBgBot = Color(
-        red = (KY_BG.red * 0.93f + Skin.def.jyc.red * 0.07f).coerceIn(0f, 1f),
-        green = (KY_BG.green * 0.93f + Skin.def.jyc.green * 0.07f).coerceIn(0f, 1f),
-        blue = (KY_BG.blue * 0.93f + Skin.def.jyc.blue * 0.07f).coerceIn(0f, 1f),
-        alpha = 1f,
-    )
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
+    val progress = slide.value
+    Box(
+        Modifier.fillMaxSize().clipToBounds()
             .graphicsLayer { translationY = size.height * (1f - sheetProgress) }
-            .background(
-                com.tencent.kuikly.compose.ui.graphics.Brush.verticalGradient(
-                    0f to setBgTop,
-                    0.45f to KY_BG,
-                    1f to setBgBot,
-                )
-            )
+            .background(KY_BG).tapSwallow(),
     ) {
-        Spacer(modifier = Modifier.height(SystemBarSpace.top.dp))
-        /* 早期版本 `.sethead`（legacy.css）：**一行** flex，gap 14、padding 13/22、底下一条细线 ——
-           [← 返回 胶囊] [设置] ── [版本号] */
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(46.dp)
-                .padding(horizontal = 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .height(44.dp)
-                    .pressSpring(scale = 0.95f, haptic = true) { Session.settingsOpen = false }
-                    .padding(vertical = 7.dp)
-                    .glassMaterial(RoundedCornerShape(999.dp), control = true)
-                    .padding(horizontal = 13.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text_(text = "← 返回", fontSize = 13f, lineHeight = 18f, color = KY_INK)
+        // 沿用首页的雾景和宣纸纹理。整页只有一个承载面，不在每一行绘制折光。
+        androidx.compose.runtime.key(Skin.cur) { SkinFogBackdrop(Skin.cur, preview = true) }
+        SettingsScreen(page) {
+            val home = if (detail == SettingsPage.HOME) Modifier else Modifier.clearAndSetSemantics { }
+            Box(Modifier.fillMaxSize().then(home).graphicsLayer { translationX = -size.width * progress }) {
+                SettingsHome(homeScroll)
             }
-            Spacer(modifier = Modifier.width(14.dp))
-            Text_(
-                text = "设置",
-                fontSize = 15f,
-                lineHeight = 22f,
-                weight = 600,
-                letterSpacing = 1.5f,
-                color = KY_INK,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text_(
-                text = "v" + (Platform.version ?: "0.1"),
-                fontSize = 11f,
-                lineHeight = 18f,
-                letterSpacing = 0.66f,
-                color = KY_DIM2,
-            )
+            if (detail != SettingsPage.HOME) {
+                Box(Modifier.fillMaxSize()
+                    .graphicsLayer { translationX = size.width * (1f - progress) }
+                    .tapSwallow()) {
+                    when (detail) {
+                        SettingsPage.THEME -> SkinPage()
+                        SettingsPage.MOTION -> MotionPage()
+                        SettingsPage.MODEL -> LlmPage()
+                        SettingsPage.BACKUP -> DataPage(cleanup = false)
+                        SettingsPage.CLEANUP -> DataPage(cleanup = true)
+                        SettingsPage.FAQ -> FaqPage()
+                        SettingsPage.CONTACT -> ContactPage()
+                        SettingsPage.ABOUT -> AboutPage()
+                        SettingsPage.HOME -> Unit
+                    }
+                }
+            }
         }
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
-        /* 顶栏 tab：一行六格，选中项下面一条强调色细条（滑过去） */
-        Column(modifier = Modifier.fillMaxWidth()) {
-            /* ⚠ 指示条位置**别用坐标反推**：Kuikly 里 positionInRoot/positionInParent 拿到的是相对
-               没和上面的字对齐」，实测中心差 21px ≈ 7dp）。
-               改成：六格等宽（weight 1f，行内不留边距）⇒ 第 i 格的中心 = 行宽/6*(i+0.5)，
-               指示条宽取**文字实测宽**、按这个中心摆，天然压在字下方。 */
-            var rowW by remember { mutableStateOf(0f) }
-            val tabFont = if (rowW > 0f && rowW / tabDp < 342f) 12f else 13f
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onGloballyPositioned { rowW = it.size.width.toFloat() }
-            ) {
-                SET_PAGES.forEach { pg ->
-                    val on = pg.k == tab
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .pressSpring(scale = 0.96f, haptic = !on) {
-                                if (!on) {
-                                    glideJob?.cancel()
-                                    swDx = 0f
-                                    swiping = false
-                                    fromSwipe = false
-                                    Session.settingsTab = pg.k
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text_(
-                            text = pg.n,
-                            fontSize = tabFont,
-                            lineHeight = 20f,
-                            weight = if (on) 500 else 400,
-                            color = if (on) KY_INK else KY_DIM,
-                            maxLines = 1,
-                            modifier = Modifier.onGloballyPositioned {
-                                if (pg.k == tab) tabW = it.size.width.toFloat()
-                            },
-                        )
-                    }
-                }
-            }
-            /* 指示条：第 i 格中心 − 文字半宽 ⇒ 压在这格文字正下方。
-                 ⇒ 不做「当帧瞬移」，也不做原来那 280ms 慢悠悠：**短时长 + 强 ease-out**
-                    （KY_EASE_OUT = cubic-bezier(.22,1,.36,1)：起手就把大部分路走完，尾巴轻轻收住），
-                    看上去是被手带过去、拖一下停稳，而不是「等页面切完才慢慢挪」。 */
-            LaunchedEffect(tabIdx, rowW, tabW, reduced) {
-                if (rowW > 0f && tabW > 0f) {
-                    val cell = rowW / SET_PAGES.size.toFloat()
-                    val tx = cell * tabIdx + (cell - tabW) / 2f
-                    /* ⚠ 两段动画**同时起**：原来先等宽度那 160ms 走完，位置才出发 ⇒ 看着就是「线段慢半拍」。
-                       宽度和位移并发，位移从第一帧就在动，再靠 ease-out 的强起手把大部分路走完。 */
-                    if (reduced || barW.value <= 0f) {
-                        barW.snapTo(tabW)
-                        barX.snapTo(tx)
-                    } else {
-                        launch { barW.animateTo(tabW, tween(150, easing = KY_EASE_OUT)) }
-                        barX.animateTo(tx, tween(190, easing = KY_EASE_OUT))
-                    }
-                }
-            }
-            /* 下划线指示条 */
-            val underlineX = barX.value
-            Box(
-                modifier = Modifier
-                    .height(2.dp)
-                    .width((barW.value / tabDp).dp)
-                    .graphicsLayer { translationX = underlineX }
-                    .background(KY_ACCENT)
-            )
-        }
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(KY_LINE))
-        /* 三格轨道：[上一栏][当前栏][下一栏]。邻栏（warmL/warmR）提前挂在屏外一格，
-           手指一拖它已经画好了 —— 翻过去是现成的，不会现场组合、也就不会卡那一帧。 */
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = if (Platform.imeVisible) 0.dp else SystemBarSpace.bottom.dp)
-                .clipToBounds()
-                .onGloballyPositioned { contentW = it.size.width.toFloat() }
-        ) {
-            warmL?.let { k ->
-                key(k) {
-                    Box(modifier = Modifier.fillMaxSize().graphicsLayer { translationX = swDx - contentW }) {
-                        SetPageBody(k)
-                    }
-                }
-            }
-            warmR?.let { k ->
-                key(k) {
-                    Box(modifier = Modifier.fillMaxSize().graphicsLayer { translationX = swDx + contentW }) {
-                        SetPageBody(k)
-                    }
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        /* 滑动期间不淡（跟手滑看着像淡出很怪）；点 tab 才走 cp 的淡入 */
-                        alpha = if (swiping) 1f else cp.value
-                        translationX = (1f - cp.value) * 14f * density * direction + swDx
-                    }
-                    /* 左右滑切栏：**跟手** —— 内容整个跟着手指走；
-                       拖过头有阻尼压着（越拖越沉），松手过 22% 宽就翻栏，邻栏跟着一起滑到正中。
-                       竖向滚动不受影响（只吃横向手势）。 */
-                    .pointerInput(tab, contentW) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                glideJob?.cancel()
-                                lastMs = 0L
-                                swipeVel = 0f
-                                swiping = true
-                            },
-                            onDragEnd = {
-                                val th = contentW * 0.15f
-                                /* 轻扫也能翻：速度够快 + 至少有 10px 位移（防止纯抖动误判） */
-                                val fast = kotlin.math.abs(swipeVel) > 900f && kotlin.math.abs(swDx) > 10f
-                                if (contentW > 0f && (kotlin.math.abs(swDx) > th || fast)) {
-                                    val dir = if (swDx < 0f) 1 else -1   /* +1 = 往左拖 ⇒ 下一栏 */
-                                    val i = SET_PAGES.indexOfFirst { it.k == tab }
-                                    val j = i + dir
-                                    if (j in SET_PAGES.indices) {
-                                        /* 分两拍，别压在同一帧：
-                                           ① 先滑到邻栏正中（此刻主体在屏外一格）；
-                                           ② 到位后**先换主体**（新栏在屏外开始组合，看不见），
-                                              等两三帧组合完，再把轨道归位。
-                                           ⛔ 原来「换主体 + 归位」同拍 ⇒ 新栏组合那一帧会闪一下上一页
-                                              。 */
-                                        glideTo(swDx, -dir * contentW, 200) {
-                                            fromSwipe = true
-                                            Session.settingsTab = SET_PAGES[j].k
-                                            if (!UiMotion.reduced) kotlinx.coroutines.delay(48)
-                                            swDx = 0f
-                                        }
-                                    } else {
-                                        glideTo(swDx, 0f, 220) { swiping = false }
-                                    }
-                                } else {
-                                    glideTo(swDx, 0f, 220) { swiping = false }
-                                }
-                            },
-                            onDragCancel = { glideTo(swDx, 0f, 220) { swiping = false } },
-                            onHorizontalDrag = { change, amount ->
-                                /* 攒速度（px/s）：轻扫判定用 */
-                                val tNow = change.uptimeMillis
-                                if (lastMs > 0L && tNow > lastMs) {
-                                    val inst = amount * 1000f / (tNow - lastMs).toFloat()
-                                    swipeVel = swipeVel * 0.6f + inst * 0.4f
-                                }
-                                lastMs = tNow
-                                if (contentW <= 0f) return@detectHorizontalDragGestures
-                                val next = swDx + amount
-                                /* 到头（第一栏再往右 / 最后一栏再往左）按阻尼折算，最多让出 18% 宽 */
-                                val i = SET_PAGES.indexOfFirst { it.k == tab }
-                                val atStart = i <= 0 && next > 0f
-                                val atEnd = i >= SET_PAGES.size - 1 && next < 0f
-                                swDx = if (atStart || atEnd) {
-                                    val lim = contentW * 0.18f
-                                    val s = if (next < 0f) -1f else 1f
-                                    s * lim * (1f - 1f / (1f + kotlin.math.abs(next) / (lim * 2.2f)))
-                                } else next
-                            },
-                        )
-                    }
-            ) {
-                key(tab) { SetPageBody(tab) }
-            }
+        if ((progress > 0f && progress < 1f) || !Session.settingsOpen) {
+            Box(Modifier.fillMaxSize().tapSwallow())
         }
     }
 }
 
-/* 设置里的一栏（六选一）。三格轨道里当前栏与左右邻栏都调它 */
 @Composable
-private fun SetPageBody(k: String) {
-    when (k) {
-        "llm" -> LlmPage()
-        "skin" -> SkinPage()
-        "data" -> DataPage()
-        "about" -> AboutPage()
-        "faq" -> FaqPage()
-        "note" -> NotePage()
+private fun SettingsScreen(page: SettingsPage, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(top = SystemBarSpace.top.dp,
+        bottom = if (Platform.imeVisible) 0.dp else SystemBarSpace.bottom.dp)) {
+        Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 14.dp)) {
+            val ink = KY_INK
+            val shape = RoundedCornerShape(Skin.rPill)
+            val back = {
+                dismissIme()
+                Session.backFromSettings()
+            }
+            Box(Modifier.align(Alignment.CenterStart).size(44.dp)
+                .semantics { role = Role.Button; contentDescription = "返回"; onClick { back(); true } }
+                .pressSpring(scale = .96f, haptic = true, onTap = back)
+                .padding(4.dp).clip(shape)
+                .background(glassFill).border(.7.dp, glassEdge, shape),
+                contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(14.dp)) {
+                    val u = size.width / 14f
+                    drawLine(ink, Offset(9.5f * u, 1.5f * u), Offset(4 * u, 7 * u), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+                    drawLine(ink, Offset(4 * u, 7 * u), Offset(9.5f * u, 12.5f * u), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+                }
+            }
+            Text_(page.title, Modifier.align(Alignment.Center), fontSize = 19f, lineHeight = 28f,
+                weight = 500, letterSpacing = 1.8f, serif = true)
+        }
+        val sheet = RoundedCornerShape(Skin.rCard)
+        Box(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 7.dp, bottom = 14.dp)
+            .clip(sheet).background(glassFill.copy(alpha = glassFill.alpha + .16f))
+            .border(.7.dp, glassEdge.copy(alpha = glassEdge.alpha * .75f), sheet)) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsHome(scroll: LazyListState) {
+    val fog = if (Skin.fogFrozen) "雾气已冻结" else when (Skin.fogLevel) {
+        1 -> "轻柔流动"
+        2 -> "实时流雾"
+        else -> "静态雾景"
+    }
+    val model = remember(Session.settingsPage) {
+        val cfg = LlmStore.load()
+        if (LlmStore.missing(cfg).isEmpty()) cfg.model else "未配置"
+    }
+    LazyColumn(state = scroll, modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        item {
+            SettingsGroup("偏好") {
+                SettingsLink(SettingsPage.THEME, Skin.def.name)
+                SettingsDivider()
+                SettingsLink(SettingsPage.MOTION, fog + if (Platform.hapticsEnabled) " · 震动开" else " · 震动关")
+            }
+        }
+        item {
+            SettingsGroup("功能") {
+                SettingsLink(SettingsPage.MODEL, model)
+                SettingsDivider()
+                val checked = Platform.recallSystemNotifications
+                val change: (Boolean) -> Unit = { Platform.setRecallSystemNotifications?.invoke(it) }
+                Row(
+                    Modifier.fillMaxWidth().height(48.dp)
+                        .toggleable(value = checked, role = Role.Switch, onValueChange = change)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SettingsGlyph(null)
+                    Spacer(Modifier.width(12.dp))
+                    Text_("回观系统通知", modifier = Modifier.weight(1f), weight = 500)
+                    GlassSwitch(checked = checked, confirmExternally = true, onChange = change)
+                }
+            }
+        }
+        item {
+            SettingsGroup("数据") {
+                SettingsLink(SettingsPage.BACKUP)
+                SettingsDivider()
+                SettingsLink(SettingsPage.CLEANUP)
+            }
+        }
+        item {
+            SettingsGroup("支持") {
+                SettingsLink(SettingsPage.FAQ)
+                SettingsDivider()
+                SettingsLink(SettingsPage.CONTACT)
+                SettingsDivider()
+                SettingsLink(SettingsPage.ABOUT, Platform.version?.let { "v$it" }.orEmpty())
+            }
+            Spacer(Modifier.height(30.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp)) {
+        Text_(title, Modifier.padding(start = 4.dp, bottom = 5.dp), fontSize = 12.5f,
+            lineHeight = 20f, color = KY_DIM, weight = 500, letterSpacing = 1.5f)
+        content()
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    Box(Modifier.fillMaxWidth().padding(start = 36.dp).height(.5.dp)
+        .background(KY_INK.copy(alpha = .075f)))
+}
+
+@Composable
+private fun SettingsLink(page: SettingsPage, value: String = "") {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick { Session.selectSetting(page); true }
+            }
+            .pressSpring(scale = .985f, haptic = true) { Session.selectSetting(page) }
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsGlyph(page)
+        Spacer(Modifier.width(12.dp))
+        Text_(page.title, fontSize = 15f, maxLines = 1)
+        Spacer(Modifier.width(8.dp))
+        Text_(value, modifier = Modifier.weight(1f), fontSize = 12f, color = KY_DIM,
+            maxLines = 1, align = TextAlign.End)
+        Spacer(Modifier.width(8.dp))
+        val ink = KY_DIM2
+        Canvas(Modifier.size(10.dp, 14.dp)) {
+            val u = size.width / 10f
+            for (y in listOf(2f, 12f)) drawLine(ink, Offset(2.5f * u, y * u), Offset(7.5f * u, 7f * u),
+                strokeWidth = 1.5f * u, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+internal fun SettingsMark(page: SettingsPage) {
+    Box(Modifier.size(24.dp, 30.dp),
+        contentAlignment = Alignment.Center) { SettingsGlyph(page) }
+}
+
+// 设置用线描图标，颜色取当前皮肤。通知开关在首页直接操作，无需进入子页。
+@Composable
+private fun SettingsGlyph(page: SettingsPage?) {
+    if (page == SettingsPage.THEME) {
+        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { SkinGlyph() }
+        return
+    }
+    val ink = KY_ACCENT
+    Canvas(Modifier.size(20.dp)) {
+        val u = size.width / 20f
+        val w = 1.45f * u
+        fun point(x: Float, y: Float) = Offset(x * u, y * u)
+        fun line(x: Float, y: Float, x2: Float, y2: Float) =
+            drawLine(ink, point(x, y), point(x2, y2), strokeWidth = w, cap = StrokeCap.Round)
+        fun arc(x: Float, y: Float, span: Float, start: Float, sweep: Float) =
+            drawArc(ink, start, sweep, false, point(x, y), Size(span * u, span * u), style = Stroke(w, cap = StrokeCap.Round))
+        when (page) {
+            SettingsPage.MOTION -> {
+                line(3f, 9f, 3f, 11f)
+                line(6.5f, 5f, 6.5f, 15f)
+                line(10f, 2f, 10f, 18f)
+                line(13.5f, 6f, 13.5f, 14f)
+                line(17f, 8f, 17f, 12f)
+            }
+            SettingsPage.MODEL -> {
+                val path = Path().apply {
+                    moveTo(8 * u, 4 * u)
+                    quadraticBezierTo(8 * u, 11 * u, 15 * u, 11 * u)
+                    quadraticBezierTo(8 * u, 11 * u, 8 * u, 18 * u)
+                    quadraticBezierTo(8 * u, 11 * u, 1 * u, 11 * u)
+                    quadraticBezierTo(8 * u, 11 * u, 8 * u, 4 * u)
+                    close()
+                }
+                drawPath(path, ink, style = Stroke(w, join = StrokeJoin.Round))
+                line(13f, 4f, 17f, 4f)
+                line(15f, 2f, 15f, 6f)
+            }
+            null -> {
+                arc(5f, 3.5f, 10f, 180f, 180f)
+                line(5f, 8.5f, 3.5f, 14f)
+                line(15f, 8.5f, 16.5f, 14f)
+                line(3.5f, 14f, 16.5f, 14f)
+                arc(8f, 13f, 4f, 24f, 132f)
+                line(10f, 2f, 10f, 3f)
+            }
+            SettingsPage.BACKUP -> {
+                arc(3f, 3f, 14f, 15f, 150f)
+                arc(3f, 3f, 14f, 195f, 150f)
+                line(3.25f, 12f, 3.25f, 16f)
+                line(3.25f, 12f, 7f, 12f)
+                line(16.75f, 8f, 16.75f, 4f)
+                line(16.75f, 8f, 13f, 8f)
+            }
+            SettingsPage.CLEANUP -> {
+                drawRoundRect(ink, point(2f, 4f), Size(16 * u, 12 * u), CornerRadius(2 * u), style = Stroke(w))
+                line(2f, 11f, 18f, 11f)
+                line(5f, 13.5f, 7f, 13.5f)
+                drawCircle(ink, u, point(15f, 13.5f))
+            }
+            SettingsPage.FAQ, SettingsPage.ABOUT -> {
+                drawCircle(ink, 8 * u, point(10f, 10f), style = Stroke(w))
+                if (page == SettingsPage.FAQ) {
+                    arc(7.6f, 5.6f, 4.8f, 190f, 254f)
+                    line(10f, 10.4f, 10f, 11.5f)
+                    drawCircle(ink, u, point(10f, 14.5f))
+                } else {
+                    drawCircle(ink, u, point(10f, 6f))
+                    line(10f, 9f, 10f, 14f)
+                }
+            }
+            SettingsPage.CONTACT -> {
+                drawRoundRect(ink, point(2f, 3f), Size(16 * u, 12 * u), CornerRadius(5 * u), style = Stroke(w))
+                line(7f, 15f, 5f, 18f)
+                line(5f, 18f, 10f, 15f)
+                line(6.5f, 9f, 13.5f, 9f)
+            }
+            else -> Unit
+        }
     }
 }
 
@@ -404,41 +349,95 @@ private fun SetPageBody(k: String) {
 
 @Composable
 internal fun SetSecTitle(t: String, top: Int = 4) {
-    Text_(
-        text = t,
-        fontSize = 12.5f,
-        lineHeight = 20f,
-        weight = 500,
-        modifier = Modifier.padding(top = top.dp, bottom = 6.dp),
-    )
-}
-
-@Composable
-internal fun SetLead(t: String) {
-    Text_(text = t, fontSize = 11.5f, lineHeight = 19f, color = KY_DIM2)
-    Spacer(modifier = Modifier.height(12.dp))
+    Text_(t, fontSize = 15.5f, lineHeight = 24f, weight = 500, letterSpacing = 1.2f, serif = true,
+        modifier = Modifier.padding(top = top.dp, bottom = 10.dp))
 }
 
 @Composable
 internal fun SetHint(t: String) {
-    Text_(
-        text = t,
-        fontSize = 11f,
-        lineHeight = 18f,
-        color = KY_DIM2,
-        modifier = Modifier.padding(top = 6.dp),
-    )
+    Text_(t, fontSize = 13f, lineHeight = 20f, color = KY_DIM, modifier = Modifier.padding(top = 6.dp))
 }
 
 @Composable
 internal fun SetLabel(t: String) {
-    Text_(
-        text = t,
-        fontSize = 11.5f,
-        lineHeight = 18f,
-        color = KY_DIM2,
-        modifier = Modifier.padding(bottom = 5.dp),
-    )
+    Text_(t, fontSize = 13f, lineHeight = 20f, weight = 500, modifier = Modifier.padding(bottom = 8.dp))
+}
+
+internal val settingsWarning: Color
+    get() = when (Skin.cur) {
+        "bw", "hei" -> KY_INK
+        "mg" -> Color(0xFFFFADA0)
+        else -> KY_DANGER
+    }
+
+// 设置使用均匀的低透明度面和分隔线，保留皮肤底色。
+internal val settingsLine: Color get() = KY_INK.copy(alpha = if (Skin.dark) .15f else .11f)
+internal val settingsFill: Color get() = veil(if (Skin.dark) .18f else .42f)
+
+// 以当前皮肤的底色和薄边区分层级，不叠加高光带。
+internal val settingsEdge: Color get() = glassEdge.copy(alpha = if (Skin.dark) .13f else .60f)
+
+@Composable
+internal fun DetailPanel(
+    modifier: Modifier = Modifier,
+    inset: Int = 16,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(modifier.fillMaxWidth().clip(shape).background(settingsFill)
+        .border(.7.dp, settingsEdge, shape).padding(inset.dp)) {
+        content()
+    }
+}
+
+@Composable
+internal fun DetailButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    small: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val tint = when {
+        !enabled -> KY_DIM.copy(alpha = .60f)
+        danger -> settingsWarning
+        primary || small -> KY_ACCENT
+        else -> KY_INK
+    }
+    val shape = RoundedCornerShape(Skin.rPill)
+    val fill = when {
+        !enabled -> KY_INK.copy(alpha = .035f)
+        danger -> settingsWarning.copy(alpha = .075f)
+        primary -> KY_ACCENT_BG2
+        else -> veil(if (Skin.dark) .26f else .57f)
+    }
+    val rim = when {
+        !enabled -> settingsLine
+        danger || primary -> tint.copy(alpha = .34f)
+        else -> settingsEdge
+    }
+    val tap: () -> Unit = {
+        if (enabled) {
+            Platform.haptic?.invoke(if (danger) 1 else 0)
+            onClick()
+        }
+    }
+    Box(modifier.height(44.dp)
+        .semantics(mergeDescendants = true) {
+            role = Role.Button
+            if (enabled) onClick { tap(); true }
+        }
+        .pressSpring(scale = if (enabled) .96f else 1f, onTap = tap)
+        .padding(vertical = if (small) 5.dp else 2.dp)
+        .clip(shape).background(fill)
+        .border(.8.dp, rim, shape)
+        .padding(horizontal = if (small) 11.dp else 13.dp),
+        contentAlignment = Alignment.Center) {
+        Text_(label, fontSize = if (small) 12.5f else 13.5f, lineHeight = 19f, weight = if (primary) 600 else 500,
+            letterSpacing = .4f, color = tint, maxLines = 1)
+    }
 }
 
 @Composable
@@ -446,11 +445,11 @@ internal fun SetField(value: String, onChange: (String) -> Unit, hint: String = 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(42.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(veil(0.55f))
-            .border(Skin.borderW, KY_CARD_LINE, RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .height(46.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(veil(if (Skin.dark) .18f else .5f))
+            .border(.75.dp, settingsLine, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 11.dp)
     ) {
         /* 占位文字得自己画：Kuikly 的 BasicTextField 没有 placeholder 参数。
             占位字一换行就被 .clip() 切掉第二行（截图上是「复盘要用它」的「它」只露上半截）。
@@ -477,7 +476,7 @@ internal fun SetField(value: String, onChange: (String) -> Unit, hint: String = 
     if (hint.isNotEmpty()) SetHint(hint)
 }
 
-/* 设置/记录里所有小按钮共用这一个：
+/* 记录和复盘页使用的按钮：
    · 形状＝整圆胶囊（不是小圆角方块），高度 34 / 紧凑 30；
    · 次按钮**不铺底色**，只留 1px 极淡描边 + 深灰字 —— 原来「白 .55 底 + 白 .8 边」在浅底上是一块糊的灰；
    · 主按钮＝墨色实心 + 米白字，无描边（描边和底同时上就是「三件套」，最显廉价）；
